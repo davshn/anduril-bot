@@ -120,6 +120,66 @@ docker run --rm -it -v ${PWD}:/project -w /project -e HOME=/tmp -e IDF_GIT_SAFE_
 
 Leave the monitor with `Ctrl+]`. For the head, share `COM6` instead and use `-w /project/head`.
 
+## Wake word "Anduril" (test)
+
+The app is the same for every wake word: the detector, its phrases and its threshold live in the `assets` partition at `0x800000`. `scripts/narsil_wake_word.py` turns the build's `build/generated_assets.bin` into one image per candidate, so switching candidates only rewrites that partition.
+
+| Image | Model | Phrases |
+| ----- | ----- | ------- |
+| `build/anduril/anduril-en.bin` | MultiNet7 English | `anduril`, `an do reel`, `ahn doo rill`, `hi ESP` |
+| `build/anduril/anduril-cn.bin` | MultiNet7 Chinese | `an du li er`, `an du li` |
+| `build/anduril/hiesp.bin` | WakeNet (stock) | Hi ESP |
+
+After a [belly build](#2-build), `python scripts/narsil_wake_word.py` in the same container writes them. They use threshold 0.20. `build/anduril/threshold-0.10/` and `build/anduril/threshold-0.30/` hold the same images at 0.10 (hears more, wakes by mistake more) and 0.30 (stricter).
+
+### 1. Keep the board off xiaozhi.me
+
+Until the own server is up, the belly would talk to xiaozhi.me. A saved OTA URL that leads nowhere stops that, but an earlier answer from xiaozhi.me may have left its MQTT server in the board's settings. Erase the settings partition (this also forgets the Wi-Fi network):
+
+```powershell
+& $esptool --port COM5 erase-region 0x9000 0x4000
+```
+
+Then, in the Wi-Fi page of the first boot (`http://192.168.4.1`), pick your network and, under **OTA**, set **Custom OTA URL** to:
+
+```text
+http://127.0.0.1/xiaozhi/ota/
+```
+
+The board points the version check at itself, so it fails without anything leaving the board. It retries with growing waits; press **BOOT** once on the error screen and the belly goes to standby, the only state that listens for the wake word. Each detection then ends with a server error and returns to standby, which is expected.
+
+### 2. Flash a candidate
+
+```powershell
+& $esptool --port COM5 write-flash 0x800000 build/anduril/anduril-en.bin
+```
+
+Open the [logs](#logs). At boot they list the model (`Model 0: mn7_en`) and the phrases. Each detection prints:
+
+```text
+Custom wake word detected: command_id=1, string=anduril, prob=0.412345
+```
+
+`command_id` is the row of the phrase in the table above, starting at 1.
+
+### 3. Test
+
+1. Say "Andúril" 20 times at 1 m and 20 times at 3 m. Note how many are detected and which `command_id` fires.
+2. Talk for 10 minutes as usual, in Spanish, to people and to Claude, with the TV on, and say "Narsil", "anduve" and "Andorra". Note every detection.
+3. Repeat with `anduril-cn.bin`, and with the 0.10 or 0.30 images if the word is missed or wakes by mistake.
+
+To regenerate the images with another threshold, after a belly build:
+
+```powershell
+docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
+  python scripts/narsil_wake_word.py --esp-sr-model-path build/esp-sr-model --threshold 0.15 --out-dir build/anduril/threshold-0.15
+```
+
+### 4. Go back
+
+- Hi ESP: `& $esptool --port COM5 write-flash 0x800000 build/anduril/hiesp.bin`.
+- OTA URL: erase the settings partition again (step 1) and, in the Wi-Fi page, set the own server's OTA URL. A blank field means the default server, xiaozhi.me.
+
 ## Syncing with Xiaozhi
 
 Add Xiaozhi as the `upstream` remote once, then merge it whenever you want its changes:
