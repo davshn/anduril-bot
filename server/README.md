@@ -1,0 +1,162 @@
+# Narsil's voice server on Oracle Cloud
+
+The belly records, compresses and plays; the listening, thinking and speaking happen on a server. This folder runs [xinnan-tech/xiaozhi-esp32-server](https://github.com/xinnan-tech/xiaozhi-esp32-server) in its minimal mode on an Oracle Cloud Always Free VM, so the belly answers with your PC off.
+
+| Step               | Provider                                  | Account you need                                |
+| ------------------ | ----------------------------------------- | ----------------------------------------------- |
+| Speech recognition | `GroqASR` (`whisper-large-v3-turbo`)      | Groq, free tier                                 |
+| Language model     | Claude Haiku 5.5, through `providers/claude/claude.py` | Claude Console organization, linked to the Max plan's API credits |
+| Speech synthesis   | `EdgeTTS`, voice `es-MX-DaliaNeural`      | None                                            |
+
+Nothing in this folder holds a secret. Keys, the path secret and the server's signing key live only on the VM, in `server.env` and `data/.config.yaml`, which `.gitignore` keeps out of the repository.
+
+## How it is protected
+
+The server's README says it has not passed a network security assessment, and its authentication alone does not keep strangers out: with `server.auth.enabled: true`, the WebSocket requires a signed token, but the OTA endpoint hands that token to anyone who asks for it (`core/api/ota_handler.py`). So the server never faces the internet directly.
+
+- **One open port.** Caddy is the only container that publishes a port, 443. The voice server publishes none; Caddy reaches it on the Compose network.
+- **A path secret.** Caddy answers only under `https://<domain>/<path secret>/`, strips the secret, and forwards `/xiaozhi/ota/` and `/xiaozhi/v1/` to the server. Every other path gets 404. The secret lives in the belly's NVS (inside the OTA URL you type in the portal) and on the VM.
+- **Tokens.** `server.auth` stays on with a fixed `auth_key`, so every WebSocket needs the token the OTA answer gave the belly. `allowed_devices` is empty: a device listed there skips the token check, and the default list holds a made-up MAC that anyone could claim. Tokens last a year (`expire_seconds`); the belly gets a new one each time it boots.
+- **TLS.** Caddy gets a Let's Encrypt certificate through the TLS-ALPN challenge on port 443, so port 80 stays closed. The belly validates it with ESP-IDF's certificate bundle; Xiaozhi's firmware accepts `https://` OTA URLs and `wss://` WebSocket URLs (`main/ota.cc`, `docs/ota.md`).
+- **Firewall.** Oracle's security list allows only TCP 22 and 443. On the VM, Oracle's Ubuntu images ship iptables rules that reject inbound traffic other than SSH (`sudo iptables -L INPUT` shows them); Docker publishes 443 through its own chains, so that list needs no new rule. Keep SSH on keys only: `sudo sshd -T | grep passwordauthentication` must print `no`.
+
+- **Logs.** Treat `docker compose logs` as secret. The voice server logs every connection's headers, including the belly's token, and Caddy's error log can show a request's path, secret included, for example when the server is restarting. Caddy keeps no access log. Both containers rotate their logs at 10 MB, three files each.
+
+If the path secret leaks, change it in `server.env` and in `server.websocket`, restart, and type the new OTA URL on the belly. A new `auth_key` invalidates every token at once.
+
+## What leaves the VM
+
+| What                                | Goes to                       |
+| ----------------------------------- | ----------------------------- |
+| Your voice, as audio                | Groq (`api.groq.com`)         |
+| What you said, as text, and history | Anthropic (`api.anthropic.com`) |
+| Narsil's answers, as text           | Microsoft, through EdgeTTS    |
+
+The audio between the belly and the VM now crosses the internet, inside TLS.
+
+One thing does not leave, on purpose. The server's prompt template asks for the device's city and weather; to fill them, it would send the belly's public IP (your home's, which Caddy forwards) to `whois.pconline.com.cn` and the city to QWeather. On a LAN the IP is private and the lookup is skipped; behind Caddy it is not. So the `Dockerfile` builds `narsil-prompt.txt`, the image's own `agent-base-prompt.txt` without those two lines and the rules that refer to them, and `prompt_template` selects it. The build fails if a newer image changes those lines. Groq's [data page](https://console.groq.com/docs/your-data) says it "does not retain customer data for inference requests" by default, and keeps logs for "up to 30 days" only for reliability and abuse monitoring.
+
+## The accounts
+
+### Oracle Cloud
+
+- **Shape.** `VM.Standard.A1.Flex` (Arm), 2 OCPUs and 12 GB, Ubuntu 24.04 (aarch64). Oracle's [Always Free resources](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm) page gives "the first 1,500 OCPU hours and 9,000 GB hours per month for free", "equivalent to 2 OCPUs and 12 GB of memory", plus 200 GB of boot and block volume and 10 TB of outbound data a month. The server's images are built for `linux/arm64`.
+- **Home region.** Always Free instances exist only in your home region, which you pick at sign-up. If it answers "out of host capacity", the same page calls it "a temporary lack of Always Free shapes": try another availability domain or try later.
+- **Idle reclamation.** The same page says idle Always Free instances "may be reclaimed": during 7 days, 95th-percentile CPU under 20 %, network under 20 % and memory under 20 %. A voice server for one bot is idle like that. The owner chose to upgrade the account to Pay As You Go, which keeps Always Free resources free; set a budget alert so anything above the free limits is noticed.
+- **Card.** Oracle's [Free Tier page](https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier.htm): "most users need a mobile phone number and a credit card", and "Your credit card will not be charged unless you upgrade your account."
+
+### Groq, for speech recognition
+
+`GroqASR` sends each sentence you say to Groq's OpenAI-compatible endpoint, `https://api.groq.com/openai/v1/audio/transcriptions`, with `whisper-large-v3-turbo`, a multilingual model.
+
+- Groq's [rate limits page](https://console.groq.com/docs/rate-limits) shows 20 requests a minute, 2,000 a day and 7,200 audio seconds an hour for `whisper-large-v3-turbo`, far more than one bot uses; your organization's exact free-plan values are at [console.groq.com/settings/limits](https://console.groq.com/settings/limits).
+- Groq's [billing FAQ](https://console.groq.com/docs/billing-faqs) asks for a payment method only "to upgrade from the Free tier to the Developer tier".
+- On the paid tier it costs $0.04 per hour of audio, with a minimum of 10 seconds per request ([speech-to-text docs](https://console.groq.com/docs/speech-to-text)).
+
+Create the key at [console.groq.com/keys](https://console.groq.com/keys) and put it in `ASR.GroqASR.api_key`.
+
+The Claude API cannot do this step: Anthropic's [models overview](https://platform.claude.com/docs/en/about-claude/models/overview) lists "text and image input, text output" for all current models, and no audio input.
+
+### Without any speech account: Vosk on the VM
+
+`VoskASR` recognizes speech on the VM itself, so your voice never leaves it. The server's image already includes `vosk`. [Vosk's model list](https://alphacephei.com/vosk/models) has two Spanish models (Apache 2.0):
+
+| Model                     | Size  | Word error rate (cv / mtedx / mls) | Memory                                 |
+| ------------------------- | ----- | ---------------------------------- | -------------------------------------- |
+| `vosk-model-small-es-0.42` | 39 MB | 16.02 / 16.72 / 11.21              | About 300 MB, per Vosk's general note  |
+| `vosk-model-es-0.42`       | 1.4 GB | 7.50 / 10.05 / 5.84               | Big models "require up to 16Gb"        |
+
+The small model fits easily (the whole server measured about 250 MB with it loaded, on a PC) and misses about one word in six; Whisper on Groq is more accurate. The big model may not fit beside the server in 12 GB. Vosk's output has no punctuation. To switch:
+
+```sh
+cd ~/anduril-bot/server
+curl -fLO https://alphacephei.com/vosk/models/vosk-model-small-es-0.42.zip
+unzip vosk-model-small-es-0.42.zip -d models/vosk && rm vosk-model-small-es-0.42.zip
+```
+
+Then set `selected_module.ASR: VoskASR` in `data/.config.yaml` (its `model_path` is already there) and run `docker compose restart xiaozhi-esp32-server`.
+
+### Anthropic, for Claude
+
+The provider calls the Claude API with an API key from a [Claude Console](https://platform.claude.com/) organization. A Claude subscription is not an API key, but a Max plan comes with API credits: Anthropic's [Monthly API credits for Max, Ultra, and Team plans](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans) gives Max "$100" a month for "any available Claude model on the Claude Platform", after "seven days on the plan". They do not roll over, and "usage is never charged to your Claude plan".
+
+1. On claude.ai, open **Settings → Billing**, and in the **API credits** section select **Link organization**. Pick an organization or create one, review the terms, and link it.
+2. In the Claude Console, in that organization, create a key at [Settings → API keys](https://platform.claude.com/settings/keys), named for where it lives, such as `narsil-bot-oracle`.
+3. Put the key in `LLM.ClaudeLLM.api_key`.
+
+Do not buy credits or turn on auto-reload in that organization. Then the month's $100 is a hard cap: once it is spent, "API requests stop until your next monthly credits arrive", and Narsil answers with the server's error phrase until the next billing cycle.
+
+The model is `claude-haiku-5-5` with `effort: low`: a voice answer is short, and Haiku starts speaking sooner. At $0.10 per million input tokens and $0.50 per million output tokens, a turn costs a small fraction of a cent, so $100 a month is far more than a desk bot spends. Claude Opus 5.5 (`claude-opus-5-5`, $4 and $20) is the workshop's choice in guide 5 and the one-line alternative: set `model_name: claude-opus-5-5` and `fallbacks: default`, which lets the API retry a refused answer on another model in the same call (beta `server-side-fallback-2026-07-01`). Haiku has no server-side fallback, so it keeps `fallbacks: none`. Check Anthropic's [pricing page](https://platform.claude.com/docs/en/about-claude/pricing) before relying on these prices.
+
+## Deploy
+
+You need a domain or subdomain you control, here the made-up `voice.example.com`.
+
+1. **Create the VM.** In the Oracle console, create an instance with the `VM.Standard.A1.Flex` shape, 2 OCPUs and 12 GB, the Canonical Ubuntu 24.04 aarch64 image, a public IPv4 address, and your SSH public key.
+2. **Open 443.** In the VM's subnet, open its security list and add an ingress rule: source `0.0.0.0/0`, TCP, destination port 443. Leave the existing rule for port 22.
+3. **Point the domain.** At your DNS provider, add an `A` record from `voice.example.com` to the VM's public IP. Wait until `nslookup voice.example.com` returns it.
+4. **Copy this folder and prepare the VM.**
+
+   ```powershell
+   ssh ubuntu@<vm-ip> "git clone https://github.com/davshn/anduril-bot.git"
+   ssh ubuntu@<vm-ip> "sh anduril-bot/server/setup-vm.sh"
+   ```
+
+   The script installs Docker from Docker's own repository and creates `server.env` and `data/.config.yaml` from the examples, with mode 600, a fresh path secret in both and a fresh `auth_key`. It never overwrites them, and it stops if a `CHANGE-ME` placeholder is left. Log out and back in once, so your user can run `docker`.
+
+5. **Fill in the rest on the VM.** With `nano`, in `~/anduril-bot/server`:
+   - `server.env`: your domain as `BOT_DOMAIN`, and an email for Let's Encrypt as `ACME_EMAIL`.
+   - `data/.config.yaml`: your domain in `server.websocket` (in place of `voice.example.com`), your `timezone_offset`, the Groq key and the Anthropic key.
+
+6. **Start it.**
+
+   ```sh
+   cd ~/anduril-bot/server
+   docker compose up -d --build
+   docker compose logs -f
+   ```
+
+   Caddy reports `certificate obtained successfully`, and the server reports `初始化组件: llm成功 ClaudeLLM` ("component initialized: llm succeeded").
+
+7. **Check the OTA URL.** `grep BOT_PATH_SECRET server.env` prints the path secret. Open `https://voice.example.com/<path secret>/xiaozhi/ota/` in a browser. It answers `OTA接口运行正常` ("the OTA interface is working normally") followed by the `wss://` address it sends to devices. `https://voice.example.com/` alone answers 404.
+8. **Point the belly at it.** If the belly already has your Wi-Fi, press its BOOT button while it is still starting up to enter Wi-Fi setup. Join `Xiaozhi-XXXX`, open `http://192.168.4.1`, and in the **Advanced** tab type the OTA URL from step 7. Save; the belly restarts.
+9. **Talk.** Say "Hi ESP" and ask "¿quién eres?". `docker compose logs -f xiaozhi-esp32-server` shows the belly connecting, the recognized text, and the answer.
+
+### Updating
+
+```sh
+cd ~/anduril-bot && git pull
+cd server && docker compose up -d --build
+```
+
+Your `server.env` and `data/` are not tracked, so a pull leaves them alone. Before moving to a newer server image in the `Dockerfile`, read its `config.yaml` for new settings, as the server's deployment guide asks.
+
+## Test locally
+
+On a PC with Docker, Caddy's internal certificate authority stands in for Let's Encrypt:
+
+```powershell
+cd server
+Copy-Item server.env.example server.env
+New-Item -ItemType Directory -Force data, models/vosk | Out-Null
+Copy-Item config.example.yaml data/.config.yaml
+Add-Content server.env "CADDY_TLS=internal"
+(Get-Content server.env) -replace "voice.example.com", "localhost" | Set-Content server.env
+$env:HTTPS_PORT = "8443"
+docker compose up -d --build
+curl.exe -k https://localhost:8443/CHANGE-ME-run-openssl-rand-hex-24/xiaozhi/ota/
+```
+
+The server starts without real keys; only a conversation needs them. `docker compose down` stops it.
+
+## Host tests
+
+The provider's conversion and request logic has unit tests that need no SDK and no key:
+
+```sh
+python -m unittest discover -s server/tests -v
+```
+
+## Later: home automation
+
+The server has an `mcp_endpoint` setting and a Home Assistant plugin. Neither is set up here; a Home Assistant instance at home would need its own way to be reached from the VM, such as an outbound tunnel, and is a milestone of its own.

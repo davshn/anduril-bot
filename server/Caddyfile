@@ -1,0 +1,36 @@
+{
+	email {$ACME_EMAIL}
+	auto_https disable_redirects
+}
+
+(tls_acme) {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+}
+
+(tls_internal) {
+	tls internal
+}
+
+{$BOT_DOMAIN} {
+	import tls_{$CADDY_TLS:acme}
+
+	handle_path /{$BOT_PATH_SECRET}/* {
+		handle /xiaozhi/v1/* {
+			reverse_proxy xiaozhi-esp32-server:8000
+		}
+		handle /xiaozhi/ota/* {
+			reverse_proxy xiaozhi-esp32-server:8003
+		}
+		handle {
+			respond 404
+		}
+	}
+
+	handle {
+		respond 404
+	}
+}

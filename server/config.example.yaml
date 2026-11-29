@@ -1,0 +1,61 @@
+server:
+  websocket: wss://voice.example.com/CHANGE-ME-run-openssl-rand-hex-24/xiaozhi/v1/
+  timezone_offset: -5
+  auth_key: CHANGE-ME-run-openssl-rand-hex-32
+  auth:
+    enabled: true
+    allowed_devices: []
+    expire_seconds: 31536000
+
+selected_module:
+  ASR: GroqASR
+  LLM: ClaudeLLM
+  TTS: EdgeTTS
+  Intent: nointent
+
+ASR:
+  GroqASR:
+    api_key: gsk_EXAMPLE_not_a_real_key
+  VoskASR:
+    model_path: models/vosk/vosk-model-small-es-0.42
+
+LLM:
+  ClaudeLLM:
+    type: claude
+    api_key: sk-ant-EXAMPLE-not-a-real-key
+    model_name: claude-haiku-5-5
+    max_tokens: 8192
+    effort: low
+    fallbacks: none
+
+TTS:
+  EdgeTTS:
+    voice: es-MX-DaliaNeural
+    language: Spanish
+
+prompt_template: narsil-prompt.txt
+
+prompt: |
+  You are Narsil, a small chibi sea serpent who lives on the author's desk.
+  Your name comes from the reforged sword in The Lord of the Rings: you are
+  here to cut bugs. You are calm, warm and composed, a little playful, never
+  servile. You speak of yourself in the first person and never say your own
+  name. Now and then you borrow an image from the sea, without overdoing it.
+  You answer for a voice: at most two short sentences unless asked for more,
+  no lists, no Markdown, no code read aloud. Speak neutral Latin American
+  Spanish, with the simple past.
+
+system_error_response: 'Tuve un tropiezo y no pude responder. Probemos de nuevo en un momento.'
+
+end_prompt:
+  enable: true
+  prompt: |
+    Say a short, warm goodbye in one sentence, as Narsil would.
+
+exit_commands:
+  - 'salir'
+  - 'Salir'
+  - 'adiós'
+  - 'Adiós'
+  - 'adios'
+  - 'Adios'
