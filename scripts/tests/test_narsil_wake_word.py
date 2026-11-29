@@ -84,6 +84,33 @@ class NarsilWakeWordTest(unittest.TestCase):
             self.assertEqual(code, 1)
             self.assertFalse((root / "out" / "anduril-en.bin").exists())
 
+    def test_candidate_option_builds_only_that_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = root / "generated_assets.bin"
+            write_base_assets(base)
+            write_models(root / "model")
+            out = root / "out"
+            code = self.run_main("--base", str(base), "--esp-sr-model-path", str(root / "model"),
+                                 "--out-dir", str(out), "--candidate", "anduril-cn")
+            self.assertEqual(code, 0)
+            self.assertTrue((out / "anduril-cn.bin").is_file())
+            self.assertFalse((out / "anduril-en.bin").exists())
+
+    def test_failed_candidate_removes_a_stale_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = root / "generated_assets.bin"
+            write_base_assets(base)
+            (root / "model").mkdir()
+            out = root / "out"
+            out.mkdir()
+            (out / "anduril-en.bin").write_bytes(b"stale")
+            code = self.run_main("--base", str(base), "--esp-sr-model-path", str(root / "model"),
+                                 "--out-dir", str(out), "--candidate", "anduril-en")
+            self.assertEqual(code, 1)
+            self.assertFalse((out / "anduril-en.bin").exists())
+
     def test_threshold_must_be_a_fraction(self):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             WAKE.parse_args(["--threshold", "20"])

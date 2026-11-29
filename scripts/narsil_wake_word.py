@@ -18,6 +18,7 @@ from build_default_assets import configure_assets_models  # noqa: E402
 
 PROJECT_DIR = SCRIPTS_DIR.parent
 ASSETS_PARTITION_SIZE = 8 * 1024 * 1024
+LISTEN_WINDOW_MS = 3000
 RESTORE_IMAGE = "hiesp"
 
 CANDIDATES = {
@@ -45,7 +46,7 @@ CANDIDATES = {
 def multinet_model_info(candidate, threshold):
     return {
         "language": candidate["language"],
-        "duration": 3000,
+        "duration": LISTEN_WINDOW_MS,
         "threshold": threshold,
         "commands": [
             {"command": command, "text": text, "action": "wake"}
@@ -118,6 +119,7 @@ def main(argv=None):
             build_candidate(name, args.base, output, args.esp_sr_model_path, args.threshold,
                             args.idf_target, args.name_length)
         except (ValueError, OSError) as error:
+            output.unlink(missing_ok=True)
             print(f"{name}: {error}", file=sys.stderr)
             return 1
         phrases = ", ".join(command for command, _ in CANDIDATES[name]["commands"])
