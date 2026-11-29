@@ -1,0 +1,131 @@
+#include "link_proto.h"
+
+#include <string.h>
+
+#define MAX_FIELDS 4
+
+const char *const LINK_POSE_NAMES[LINK_POSES] = {"parada", "trabajando", "necesita", "terminado", "error"};
+
+static const char *const VOICES[] = {"idle", "listening", "speaking"};
+
+void link_reader_reset(link_reader_t *reader)
+{
+    reader->len = 0;
+    reader->overflow = false;
+}
+
+int link_pose_index(const char *pose)
+{
+    for (int i = 0; i < LINK_POSES; i++) {
+        if (strcmp(pose, LINK_POSE_NAMES[i]) == 0) {
+            return i;
+        }
+    }
+    return -1;
+}
+
+static bool known_voice(const char *voice)
+{
+    for (size_t i = 0; i < sizeof(VOICES) / sizeof(VOICES[0]); i++) {
+        if (strcmp(voice, VOICES[i]) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static int hex_digit(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    return -1;
+}
+
+static int split(char *body, char **fields)
+{
+    int count = 0;
+    char *p = body;
+    while (true) {
+        if (count == MAX_FIELDS) {
+            return -1;
+        }
+        fields[count++] = p;
+        char *comma = strchr(p, ',');
+        if (comma == NULL) {
+            return count;
+        }
+        *comma = '\0';
+        p = comma + 1;
+    }
+}
+
+static bool apply(char *body, head_state_t *state)
+{
+    char *fields[MAX_FIELDS];
+    int count = split(body, fields);
+    if (count < 2 || strcmp(fields[0], "N1") != 0) {
+        return false;
+    }
+    if (strcmp(fields[1], "P") == 0 && count == 4) {
+        const char *stage = fields[3];
+        if (link_pose_index(fields[2]) < 0 || strlen(stage) != 1 || stage[0] < '1' || stage[0] > '5') {
+            return false;
+        }
+        strcpy(state->pose, fields[2]);
+        state->stage = stage[0] - '0';
+        return true;
+    }
+    if (strcmp(fields[1], "V") == 0 && count == 3) {
+        if (!known_voice(fields[2])) {
+            return false;
+        }
+        strcpy(state->voice, fields[2]);
+        return true;
+    }
+    return false;
+}
+
+static bool parse_line(char *line, size_t len, head_state_t *state)
+{
+    if (len < 4 || line[0] != '$' || line[len - 3] != '*') {
+        return false;
+    }
+    int high = hex_digit(line[len - 2]);
+    int low = hex_digit(line[len - 1]);
+    if (high < 0 || low < 0) {
+        return false;
+    }
+    uint8_t sum = 0;
+    for (size_t i = 1; i < len - 3; i++) {
+        sum ^= (uint8_t)line[i];
+    }
+    if (sum != (uint8_t)(high << 4 | low)) {
+        return false;
+    }
+    line[len - 3] = '\0';
+    return apply(line + 1, state);
+}
+
+bool link_reader_feed(link_reader_t *reader, uint8_t byte, head_state_t *state)
+{
+    if (byte == '$') {
+        link_reader_reset(reader);
+    }
+    if (byte == '\r') {
+        return false;
+    }
+    if (byte != '\n') {
+        if (reader->len < LINK_MAX_LINE) {
+            reader->line[reader->len++] = (char)byte;
+        } else {
+            reader->overflow = true;
+        }
+        return false;
+    }
+    bool complete = !reader->overflow;
+    size_t len = reader->len;
+    reader->line[len] = '\0';
+    link_reader_reset(reader);
+    return complete && strlen(reader->line) == len && parse_line(reader->line, len, state);
+}

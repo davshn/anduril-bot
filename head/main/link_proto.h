@@ -1,0 +1,27 @@
+#pragma once
+
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define LINK_MAX_LINE 64
+#define LINK_HELLO    "$N1,H*1B\n"
+#define LINK_POSES    5
+
+typedef struct {
+    char pose[16];
+    int stage;
+    char voice[12];
+} head_state_t;
+
+typedef struct {
+    char line[LINK_MAX_LINE + 1];
+    size_t len;
+    bool overflow;
+} link_reader_t;
+
+extern const char *const LINK_POSE_NAMES[LINK_POSES];
+
+void link_reader_reset(link_reader_t *reader);
+bool link_reader_feed(link_reader_t *reader, uint8_t byte, head_state_t *state);
+int link_pose_index(const char *pose);

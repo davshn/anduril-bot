@@ -1,0 +1,246 @@
+"""Run the Narsil belly-to-head UART protocol code (guide 10) on the host."""
+
+import os
+import shlex
+import shutil
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+
+HEAD_DRIVER = r'''
+#include <stdio.h>
+#include <string.h>
+#include "link_proto.h"
+
+static head_state_t state;
+static link_reader_t reader;
+
+static int feed(const char *bytes)
+{
+    int valid = 0;
+    for (const char *c = bytes; *c; c++) {
+        if (link_reader_feed(&reader, (uint8_t)*c, &state)) valid++;
+    }
+    return valid;
+}
+
+static const char *line(const char *body)
+{
+    static char out[160];
+    unsigned sum = 0;
+    for (const char *c = body; *c; c++) sum ^= (unsigned char)*c;
+    snprintf(out, sizeof(out), "$%s*%02X\n", body, sum);
+    return out;
+}
+
+static void show(const char *name, int valid)
+{
+    printf("%s=%d,%s,%d,%s\n", name, valid, state.pose, state.stage, state.voice);
+}
+
+int main(void)
+{
+    head_state_t initial = {"parada", 1, "idle"};
+    state = initial;
+    link_reader_reset(&reader);
+
+    show("guide_pose", feed("$N1,P,necesita,2*33\n"));
+    show("guide_voice", feed("$N1,V,listening*40\n"));
+    show("wrong_checksum", feed("$N1,P,necesita,2*34\n"));
+    show("lowercase_hex", feed("$N1,V,idle*2d\n"));
+    show("crlf", feed("$N1,V,speaking*25\r\n"));
+    show("garbage_before", feed("xx\x01$N1,P,parada,1*35\n"));
+    show("restart_on_dollar", feed("$N1,P,ter$N1,V,listening*40\n"));
+    show("version_2", feed(line("N2,V,idle")));
+    show("unknown_pose", feed(line("N1,P,dormida,1")));
+    show("stage_0", feed(line("N1,P,error,0")));
+    show("stage_6", feed(line("N1,P,error,6")));
+    show("stage_12", feed(line("N1,P,error,12")));
+    show("missing_stage", feed(line("N1,P,error")));
+    show("extra_field", feed(line("N1,V,idle,x")));
+    show("unknown_voice", feed(line("N1,V,shouting")));
+    show("unknown_type", feed(line("N1,B,50")));
+    show("hello_ignored", feed("$N1,H*1B\n"));
+    show("no_checksum", feed("$N1,V,idle\n"));
+    show("empty_line", feed("\n"));
+    show("too_long", feed(line("N1,V,idle,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")));
+    show("long_garbage", feed("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\n"));
+    show("after_overflow", feed(line("N1,P,terminado,5")));
+    show("two_lines", feed("$N1,P,error,3*48\n$N1,V,idle*2D\n"));
+    printf("pose_index_parada=%d\n", link_pose_index("parada"));
+    printf("pose_index_error=%d\n", link_pose_index("error"));
+    printf("pose_index_unknown=%d\n", link_pose_index("dormida"));
+    return 0;
+}
+'''
+
+BELLY_DRIVER = r'''
+#include <cstdio>
+#include <string>
+#include "narsil/head_protocol.h"
+
+static std::string Escape(const std::string& text) {
+    std::string out;
+    for (char c : text) {
+        if (c == '\n') {
+            out += "\\n";
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+
+static int Feed(HeadHelloDetector& detector, const std::string& bytes) {
+    int hellos = 0;
+    for (char c : bytes) {
+        if (detector.Feed(static_cast<uint8_t>(c))) {
+            hellos++;
+        }
+    }
+    return hellos;
+}
+
+int main() {
+    std::printf("hello_line=%s\n", Escape(HeadLine("N1,H")).c_str());
+    std::printf("pose_line=%s\n", Escape(HeadPoseLine("parada", 1)).c_str());
+    std::printf("pose_line_2=%s\n", Escape(HeadPoseLine("necesita", 2)).c_str());
+    std::printf("voice_listening=%s\n", Escape(HeadVoiceLine("listening")).c_str());
+    std::printf("voice_speaking=%s\n", Escape(HeadVoiceLine("speaking")).c_str());
+    std::printf("voice_idle=%s\n", Escape(HeadVoiceLine("idle")).c_str());
+
+    const struct {
+        const char* name;
+        DeviceState state;
+    } states[] = {
+        {"unknown", kDeviceStateUnknown},
+        {"starting", kDeviceStateStarting},
+        {"wifi_configuring", kDeviceStateWifiConfiguring},
+        {"idle", kDeviceStateIdle},
+        {"connecting", kDeviceStateConnecting},
+        {"listening", kDeviceStateListening},
+        {"speaking", kDeviceStateSpeaking},
+        {"notifying", kDeviceStateNotifying},
+        {"upgrading", kDeviceStateUpgrading},
+        {"activating", kDeviceStateActivating},
+        {"audio_testing", kDeviceStateAudioTesting},
+        {"fatal_error", kDeviceStateFatalError},
+    };
+    for (const auto& entry : states) {
+        std::printf("state_%s=%s,%s\n", entry.name, HeadPoseForState(entry.state, "terminado"),
+                    HeadVoiceForState(entry.state));
+    }
+
+    HeadHelloDetector detector;
+    std::printf("hello=%d\n", Feed(detector, "$N1,H*1B\n"));
+    std::printf("hello_crlf=%d\n", Feed(detector, "$N1,H*1B\r\n"));
+    std::printf("hello_after_garbage=%d\n", Feed(detector, "\x01\xff$N1,H*1B\n"));
+    std::printf("hello_wrong_checksum=%d\n", Feed(detector, "$N1,H*1C\n"));
+    std::printf("hello_other_line=%d\n", Feed(detector, "$N1,V,idle*2D\n"));
+    std::printf("hello_after_long_garbage=%d\n", Feed(detector, std::string(200, 'z') + "$N1,H*1B\n"));
+    std::printf("hello_too_long=%d\n", Feed(detector, "$N1,H*1B" + std::string(70, ' ') + "\n"));
+    return 0;
+}
+'''
+
+HEAD_EXPECTED = {
+    "guide_pose": "1,necesita,2,idle",
+    "guide_voice": "1,necesita,2,listening",
+    "wrong_checksum": "0,necesita,2,listening",
+    "lowercase_hex": "1,necesita,2,idle",
+    "crlf": "1,necesita,2,speaking",
+    "garbage_before": "1,parada,1,speaking",
+    "restart_on_dollar": "1,parada,1,listening",
+    "version_2": "0,parada,1,listening",
+    "unknown_pose": "0,parada,1,listening",
+    "stage_0": "0,parada,1,listening",
+    "stage_6": "0,parada,1,listening",
+    "stage_12": "0,parada,1,listening",
+    "missing_stage": "0,parada,1,listening",
+    "extra_field": "0,parada,1,listening",
+    "unknown_voice": "0,parada,1,listening",
+    "unknown_type": "0,parada,1,listening",
+    "hello_ignored": "0,parada,1,listening",
+    "no_checksum": "0,parada,1,listening",
+    "empty_line": "0,parada,1,listening",
+    "too_long": "0,parada,1,listening",
+    "long_garbage": "0,parada,1,listening",
+    "after_overflow": "1,terminado,5,listening",
+    "two_lines": "2,error,3,idle",
+    "pose_index_parada": "0",
+    "pose_index_error": "4",
+    "pose_index_unknown": "-1",
+}
+
+BELLY_EXPECTED = {
+    "hello_line": "$N1,H*1B\\n",
+    "pose_line": "$N1,P,parada,1*35\\n",
+    "pose_line_2": "$N1,P,necesita,2*33\\n",
+    "voice_listening": "$N1,V,listening*40\\n",
+    "voice_speaking": "$N1,V,speaking*25\\n",
+    "voice_idle": "$N1,V,idle*2D\\n",
+    "state_unknown": "terminado,idle",
+    "state_starting": "trabajando,idle",
+    "state_wifi_configuring": "necesita,idle",
+    "state_idle": "terminado,idle",
+    "state_connecting": "trabajando,idle",
+    "state_listening": "terminado,listening",
+    "state_speaking": "terminado,speaking",
+    "state_notifying": "terminado,idle",
+    "state_upgrading": "trabajando,idle",
+    "state_activating": "trabajando,idle",
+    "state_audio_testing": "necesita,listening",
+    "state_fatal_error": "error,idle",
+    "hello": "1",
+    "hello_crlf": "1",
+    "hello_after_garbage": "1",
+    "hello_wrong_checksum": "0",
+    "hello_other_line": "0",
+    "hello_after_long_garbage": "1",
+    "hello_too_long": "0",
+}
+
+
+def run_driver(compiler_env, default, source, suffix, args):
+    compiler = shlex.split(os.environ.get(compiler_env, default))
+    if not compiler or shutil.which(compiler[0]) is None:
+        raise unittest.SkipTest(f"requires a host compiler ({default})")
+    with tempfile.TemporaryDirectory() as directory:
+        driver = Path(directory) / f"driver{suffix}"
+        driver.write_text(source)
+        binary = Path(directory) / "driver"
+        subprocess.run(
+            [*compiler, "-Wall", "-Wextra", "-Werror", *args, str(driver), "-o", str(binary)],
+            check=True,
+        )
+        output = subprocess.run([str(binary)], check=True, capture_output=True, text=True).stdout
+    return dict(line.split("=", 1) for line in output.splitlines())
+
+
+class HeadLinkProtocolTest(unittest.TestCase):
+    def test_head_parses_guide_lines_and_rejects_bad_ones(self):
+        results = run_driver(
+            "CC",
+            "cc",
+            HEAD_DRIVER,
+            ".c",
+            ["-std=c11", f"-I{ROOT / 'head' / 'main'}", str(ROOT / "head" / "main" / "link_proto.c")],
+        )
+        self.assertEqual(results, HEAD_EXPECTED)
+
+    def test_belly_formats_lines_maps_states_and_detects_hello(self):
+        results = run_driver(
+            "CXX",
+            "c++",
+            BELLY_DRIVER,
+            ".cc",
+            ["-std=c++17", f"-I{ROOT / 'main'}", str(ROOT / "main" / "narsil" / "head_protocol.cc")],
+        )
+        self.assertEqual(results, BELLY_EXPECTED)
+
+
+if __name__ == "__main__":
+    unittest.main()
