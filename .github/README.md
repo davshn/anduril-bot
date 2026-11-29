@@ -4,12 +4,13 @@ Firmware for the Narsil desk bot, built in the workshop at [narsil.davshn.tech/e
 
 - **Belly**: Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3. It runs [Xiaozhi](https://github.com/78/xiaozhi-esp32), and this repository is a fork of it: the root of the tree is Xiaozhi.
 - **Head**: ESP32-S3-LCD-1.3-C under its prism cube, with its own firmware in [`head/`](../head/).
+- **Voice server**: xinnan-tech's xiaozhi-esp32-server on an Oracle Cloud VM, with Claude as the brain, deployed from [`server/`](../server/README.md).
 
 This README lives in `.github/` so that Xiaozhi's own `README.md` stays untouched and merges from upstream stay clean.
 
 ## Current milestone: both boards run
 
-- The belly runs Xiaozhi built for the 4.3-inch board in Spanish (`es-ES`, wake word "Hi ESP"), with one fix to boot on ESP-IDF 6 (see [Syncing with Xiaozhi](#syncing-with-xiaozhi)). It joins your Wi-Fi and waits for the own server, which comes in a later milestone.
+- The belly runs Xiaozhi built for the 4.3-inch board in Spanish (`es-ES`, wake word "Hi ESP"), with one fix to boot on ESP-IDF 6 (see [Syncing with Xiaozhi](#syncing-with-xiaozhi)). It joins your Wi-Fi and talks to the bot's own voice server, deployed from [`server/`](../server/README.md).
 - The head shows Narsil under the cube: a red alignment square for three seconds, then Narsil on black, mirrored for the prism.
 
 The boards are not connected to each other yet. Each one gets its own USB-C data cable.
@@ -69,8 +70,8 @@ If the board does not answer, hold **BOOT**, press **RESET**, release **BOOT**, 
 1. Plug the speaker (8 Ω 2 W, GH1.25 plug) into the belly's speaker connector.
 2. On your phone, join the Wi-Fi network `Xiaozhi-` followed by four characters.
 3. Open `http://192.168.4.1`, choose your Wi-Fi network, enter its password and save.
-4. Leave the **Advanced** tab's OTA URL empty for now. Without its own server the belly reaches Xiaozhi's official service, shows an activation code for [xiaozhi.me](https://xiaozhi.me) and waits there. That is the end of this milestone: the bot does not use a xiaozhi.me account. Once the own server exists (guide 4 of the workshop), its OTA URL goes in this field, for example `http://192.168.1.50:8003/xiaozhi/ota/`. The server address is saved on the device and never in this repository.
-5. With the own server running, say "Hi ESP": the belly switches to listening and answers.
+4. In the **Advanced** tab, type the OTA URL of the bot's own voice server, set up in [`server/`](../server/README.md): `https://<your domain>/<path secret>/xiaozhi/ota/`. With the field empty, the belly reaches Xiaozhi's official service, shows an activation code for [xiaozhi.me](https://xiaozhi.me) and waits there; the bot does not use a xiaozhi.me account. The OTA URL is saved on the device and never in this repository.
+5. With the voice server running, say "Hi ESP": the belly switches to listening and answers.
 
 ## Head
 

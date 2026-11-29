@@ -1,0 +1,38 @@
+name: narsil-voice
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: 10m
+    max-file: "3"
+
+services:
+  xiaozhi-esp32-server:
+    build: .
+    image: narsil-xiaozhi-server
+    container_name: xiaozhi-esp32-server
+    restart: unless-stopped
+    logging: *logging
+    volumes:
+      - ./data:/opt/xiaozhi-esp32-server/data
+      - ./models/vosk:/opt/xiaozhi-esp32-server/models/vosk:ro
+      - ./providers/claude/claude.py:/opt/xiaozhi-esp32-server/core/providers/llm/claude/claude.py:ro
+
+  caddy:
+    image: caddy:2.10
+    container_name: narsil-caddy
+    restart: unless-stopped
+    logging: *logging
+    depends_on:
+      - xiaozhi-esp32-server
+    env_file: server.env
+    ports:
+      - "${HTTPS_PORT:-443}:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+
+volumes:
+  caddy_data:
+  caddy_config:
