@@ -141,7 +141,7 @@ With both boards wired and powered, on the head's cube:
 1. **Boot.** Press **RESET** on the belly. While it boots and looks for its voice server, the head shows Narsil working (`trabajando`).
 2. **Idle.** Without a voice server the belly keeps waiting on its server check. Press **BOOT** on the belly once: it goes idle and the head shows Narsil standing (`parada`).
 3. **Wake word.** Say "Hi ESP", or press **BOOT** again. The head shows `trabajando` for a moment while the belly tries to connect, then `parada` again when the connection fails.
-4. **Blue dot.** Press **RESET** on the belly and then **BOOT** while it is still booting, before it joins your Wi-Fi: the belly enters Wi-Fi setup and the head shows Narsil waiting (`necesita`). Press **BOOT** again to start the belly's audio test: a blue dot appears under Narsil. Press **BOOT** once more: the dot goes away. Press **RESET** to leave Wi-Fi setup.
+4. **Blue dot.** Press **RESET** on the belly and then **BOOT** within a second or two, while it is still booting and before it joins your Wi-Fi: the belly enters Wi-Fi setup and the head shows Narsil waiting (`necesita`). Press **BOOT** again to start the belly's audio test: a blue dot appears under Narsil. Press **BOOT** once more: the dot goes away. Press **RESET** to leave Wi-Fi setup.
 5. **Head reboot.** Unplug the head's USB cable and plug it back. After the red alignment square, the head shows the belly's current pose at once.
 6. **Belly unplugged.** Unplug the belly's USB cable. Within 15 seconds the head dims, keeping Narsil on screen. Plug the belly back: the head returns to full brightness as soon as the belly boots.
 

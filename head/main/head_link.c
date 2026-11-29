@@ -32,7 +32,9 @@ void head_link_init(void)
     link_reader_reset(&reader);
 
     uart_write_bytes(BELLY_UART, LINK_HELLO, strlen(LINK_HELLO));
-    ESP_ERROR_CHECK(uart_wait_tx_done(BELLY_UART, pdMS_TO_TICKS(100)));
+    if (uart_wait_tx_done(BELLY_UART, pdMS_TO_TICKS(100)) != ESP_OK) {
+        ESP_LOGW(TAG, "hello may be cut short");
+    }
     ESP_ERROR_CHECK(gpio_reset_pin(BELLY_UART_TX));
     ESP_ERROR_CHECK(gpio_pullup_dis(BELLY_UART_TX));
     ESP_LOGI(TAG, "hello sent on GPIO%d, listening on GPIO%d; TX released", BELLY_UART_TX, BELLY_UART_RX);

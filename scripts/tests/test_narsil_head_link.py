@@ -27,6 +27,15 @@ static int feed(const char *bytes)
     return valid;
 }
 
+static int feed_n(const char *bytes, size_t len)
+{
+    int valid = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (link_reader_feed(&reader, (uint8_t)bytes[i], &state)) valid++;
+    }
+    return valid;
+}
+
 static const char *line(const char *body)
 {
     static char out[160];
@@ -70,6 +79,14 @@ int main(void)
     show("long_garbage", feed("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\n"));
     show("after_overflow", feed(line("N1,P,terminado,5")));
     show("two_lines", feed("$N1,P,error,3*48\n$N1,V,idle*2D\n"));
+    show("embedded_nul", feed_n("$N1,V,spea\0king*25\n", 19));
+    show("empty_pose", feed(line("N1,P,,1")));
+    show("empty_stage", feed(line("N1,P,parada,")));
+    show("empty_voice", feed(line("N1,V,")));
+    show("trailing_comma", feed(line("N1,P,parada,1,")));
+    show("only_star", feed("$*\n"));
+    show("only_dollar", feed("$\n"));
+    show("empty_body", feed("$*00\n"));
     printf("pose_index_parada=%d\n", link_pose_index("parada"));
     printf("pose_index_error=%d\n", link_pose_index("error"));
     printf("pose_index_unknown=%d\n", link_pose_index("dormida"));
@@ -142,6 +159,7 @@ int main() {
     std::printf("hello_other_line=%d\n", Feed(detector, "$N1,V,idle*2D\n"));
     std::printf("hello_after_long_garbage=%d\n", Feed(detector, std::string(200, 'z') + "$N1,H*1B\n"));
     std::printf("hello_too_long=%d\n", Feed(detector, "$N1,H*1B" + std::string(70, ' ') + "\n"));
+    std::printf("hello_with_nul=%d\n", Feed(detector, std::string("$N1,H\0*1B\n", 10)));
     return 0;
 }
 '''
@@ -170,6 +188,14 @@ HEAD_EXPECTED = {
     "long_garbage": "0,parada,1,listening",
     "after_overflow": "1,terminado,5,listening",
     "two_lines": "2,error,3,idle",
+    "embedded_nul": "0,error,3,idle",
+    "empty_pose": "0,error,3,idle",
+    "empty_stage": "0,error,3,idle",
+    "empty_voice": "0,error,3,idle",
+    "trailing_comma": "0,error,3,idle",
+    "only_star": "0,error,3,idle",
+    "only_dollar": "0,error,3,idle",
+    "empty_body": "0,error,3,idle",
     "pose_index_parada": "0",
     "pose_index_error": "4",
     "pose_index_unknown": "-1",
@@ -201,6 +227,7 @@ BELLY_EXPECTED = {
     "hello_other_line": "0",
     "hello_after_long_garbage": "1",
     "hello_too_long": "0",
+    "hello_with_nul": "0",
 }
 
 
