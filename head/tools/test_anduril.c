@@ -1,5 +1,10 @@
-// Host-side tests for head/main/anduril.c.
-// Build and run: gcc -std=c11 -Wall -Werror -Ihead/main head/tools/test_anduril.c head/main/anduril.c -lm
+// Host-side tests for head/main/anduril.c, run from the repository root:
+//
+//   gcc -std=c11 -Wall -Wextra -Werror -Ihead/main -o t head/tools/test_anduril.c head/main/anduril.c -lm
+//   ./t head/main/anduril.bin
+//
+// The argument is the committed art, so a bad regeneration fails here instead
+// of leaving the head dark.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -56,6 +61,43 @@ static size_t make_art(uint8_t *buf)
     return (size_t)(p - buf);
 }
 
+// Loads a copy of the art with one 16-bit header field replaced.
+static bool load_patched(const uint8_t *buf, size_t len, size_t at, uint16_t value)
+{
+    uint8_t copy[256];
+    memcpy(copy, buf, len);
+    put16(copy + at, value);
+    anduril_art_t art;
+    return anduril_load(&art, copy, len);
+}
+
+static void check_real_art(const char *path)
+{
+    FILE *f = fopen(path, "rb");
+    CHECK(f != NULL);
+    if (f == NULL) {
+        return;
+    }
+    static uint8_t data[512 * 1024];
+    size_t len = fread(data, 1, sizeof(data), f);
+    fclose(f);
+
+    anduril_art_t art;
+    bool loaded = anduril_load(&art, data, len);
+    CHECK(loaded);
+    if (!loaded) {
+        return;
+    }
+    CHECK(art.gem_count == 2);
+    static uint16_t frame[ANDURIL_SCREEN * ANDURIL_SCREEN];
+    anduril_render(&art, 0, frame);
+    int lit = 0;
+    for (int i = 0; i < ANDURIL_SCREEN * ANDURIL_SCREEN; i++) {
+        lit += frame[i] != 0;
+    }
+    CHECK(lit > ANDURIL_SCREEN * ANDURIL_SCREEN / 10);
+}
+
 static uint16_t *find_sprite(uint16_t *frame, int *x0, int *y0)
 {
     for (int y = 0; y < ANDURIL_SCREEN; y++) {
@@ -80,8 +122,14 @@ static uint32_t first_ms(bool closed)
     return UINT32_MAX;
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
+    if (argc != 2) {
+        fprintf(stderr, "usage: test_anduril <anduril.bin>\n");
+        return EXIT_FAILURE;
+    }
+    check_real_art(argv[1]);
+
     uint8_t buf[256];
     size_t len = make_art(buf);
     anduril_art_t art;
@@ -96,6 +144,33 @@ int main(void)
     CHECK(!anduril_load(&art, buf, len));
     buf[0] = 'A';
     CHECK(!anduril_load(&art, buf, 10));
+    CHECK(!anduril_load(&art, buf, len + 1));
+
+    // Every header bound is enforced: these checks keep anduril_render in bounds.
+    CHECK(!load_patched(buf, len, 4, 2));    // version
+    CHECK(!load_patched(buf, len, 6, 0));    // width
+    CHECK(!load_patched(buf, len, 6, 241));  // width above the screen
+    CHECK(!load_patched(buf, len, 8, 0));    // height
+    CHECK(!load_patched(buf, len, 8, 241));  // height above the screen
+    CHECK(!load_patched(buf, len, 10, 3));   // eyes stick out on the right
+    CHECK(!load_patched(buf, len, 12, 4));   // eyes stick out at the bottom
+    CHECK(!load_patched(buf, len, 14, 0));   // eyes with no width
+    CHECK(!load_patched(buf, len, 18, 5));   // too many gems
+    CHECK(!load_patched(buf, len, 20, 3));   // gem sticks out on the right
+    CHECK(!load_patched(buf, len, 22, 3));   // gem sticks out at the bottom
+    CHECK(!load_patched(buf, len, 26, 0));   // gem with no height
+
+    // Blink schedule: 150 ms closed starting 300 ms before each 4.3 s cycle
+    // ends, plus an earlier one 300 ms before that in every third cycle.
+    CHECK(!anduril_eyes_closed(3999));
+    CHECK(anduril_eyes_closed(4000));
+    CHECK(anduril_eyes_closed(4149));
+    CHECK(!anduril_eyes_closed(4150));
+    CHECK(!anduril_eyes_closed(3700));
+    CHECK(!anduril_eyes_closed(2 * 4300 + 3699));
+    CHECK(anduril_eyes_closed(2 * 4300 + 3700));
+    CHECK(!anduril_eyes_closed(2 * 4300 + 3850));
+    CHECK(anduril_eyes_closed(2 * 4300 + 4000));
 
     CHECK(anduril_load(&art, buf, len));
     static uint16_t frame[ANDURIL_SCREEN * ANDURIL_SCREEN];

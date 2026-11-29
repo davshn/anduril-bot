@@ -41,11 +41,11 @@ docker run --rm -v ${PWD}:/project -w /project -e HOME=/tmp `
 
 ## Tests and preview
 
-The animation code is tested on the computer, from the repository root:
+The animation code is tested on the computer, from the repository root. The tests also load the committed `main/anduril.bin`, so run them after regenerating it:
 
 ```powershell
 docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
-  sh -c "gcc -std=c11 -Wall -Wextra -Werror -Ihead/main -o /tmp/t head/tools/test_anduril.c head/main/anduril.c -lm && /tmp/t"
+  sh -c "gcc -std=c11 -Wall -Wextra -Werror -Ihead/main -o /tmp/t head/tools/test_anduril.c head/main/anduril.c -lm && /tmp/t head/main/anduril.bin"
 ```
 
 To watch the animation without the hardware, render it with the head's own code and turn the frames into a video with ffmpeg:

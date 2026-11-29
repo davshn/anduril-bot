@@ -8,6 +8,8 @@
 #define FLOAT_MS       3200
 #define BLINK_MS       4300
 #define BLINK_LEN_MS   150
+#define BLINK_LEAD_MS  300  // the blink starts this long before the cycle ends
+#define DOUBLE_GAP_MS  300  // in a double blink, the first one starts this much earlier
 #define GEM_MS         2400
 #define GEM_MAX_LIGHT  150  // out of 256: how close to white the gems get
 #define PI             3.14159265f
@@ -80,11 +82,12 @@ bool anduril_eyes_closed(uint32_t ms)
 {
     uint32_t cycle = ms / BLINK_MS;
     uint32_t phase = ms % BLINK_MS;
-    uint32_t blink = BLINK_MS - 300;
+    uint32_t blink = BLINK_MS - BLINK_LEAD_MS;
+    uint32_t first = blink - DOUBLE_GAP_MS;
     bool closed = phase >= blink && phase < blink + BLINK_LEN_MS;
     // Every third blink is a double blink.
-    bool second = cycle % 3 == 2 && phase >= blink - 300 && phase < blink - 300 + BLINK_LEN_MS;
-    return closed || second;
+    bool double_blink = cycle % 3 == 2 && phase >= first && phase < first + BLINK_LEN_MS;
+    return closed || double_blink;
 }
 
 static int gem_light(uint32_t ms)
