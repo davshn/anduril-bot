@@ -13,7 +13,7 @@ This README lives in `.github/` so that Xiaozhi's own `README.md` stays untouche
 - The belly runs Xiaozhi built for the 4.3-inch board in Spanish (`es-ES`, wake word "Hi ESP"), with one fix to boot on ESP-IDF 6 (see [Syncing with Xiaozhi](#syncing-with-xiaozhi)). It joins your Wi-Fi and talks to the bot's own voice server, deployed from [`server/`](../server/README.md).
 - The head shows Narsil under the cube: a red alignment square for three seconds, then Narsil on black, mirrored for the prism.
 
-The boards are not connected to each other yet. Each one gets its own USB-C data cable.
+Three Dupont wires join the two boards, so the head follows the belly: Narsil's pose changes with Xiaozhi's state and a dot shows when the belly listens or speaks (see [Belly to head link](#belly-to-head-link)). Each board still gets its own USB-C data cable.
 
 ## What you need on the PC
 
@@ -102,6 +102,53 @@ The head boots right after flashing, so the red square is usually gone before th
 
 If the colors look like a negative, or red and blue are swapped, report that too: both are one-line changes in `head/main/main.c`.
 
+## Belly to head link
+
+The belly tells the head what to draw over a serial link (UART1, 115200 baud, 8N1), in short text lines such as `$N1,P,trabajando,1*38`. Both boards need the firmware of this repository built and flashed as above.
+
+### Wiring
+
+Unplug both USB cables first, then connect three female-female Dupont wires between the belly's 40-pin header and the head's pins:
+
+| Wire   | Belly (ESP32-P4) | Head (ESP32-S3) |
+| ------ | ---------------- | --------------- |
+| Data → | GPIO4 (TX)       | GPIO13 (RX)     |
+| Data ← | GPIO5 (RX)       | GPIO14 (TX)     |
+| Ground | GND              | GND             |
+
+Never connect the 3V3 pins: each board is powered by its own USB cable. TX goes to RX on the other side.
+
+Keep both boards powered while the wires are in place. The head releases its TX wire after its boot message, but the belly drives its TX wire all the time, and a powered pin wired to an unpowered chip can feed it through its protection diodes.
+
+### What the head shows
+
+| Belly (Xiaozhi state)                              | Pose on the head | Dot   |
+| -------------------------------------------------- | ---------------- | ----- |
+| Booting, checking its server, connecting, updating | `trabajando`     | none  |
+| Wi-Fi setup mode                                   | `necesita`       | none  |
+| Audio test (in Wi-Fi setup mode)                   | `necesita`       | blue  |
+| Idle                                               | `parada`         | none  |
+| Listening                                          | `parada`         | blue  |
+| Speaking                                           | `parada`         | green |
+| Fatal error                                        | `error`          | none  |
+
+The belly sends a line whenever this changes and every five seconds anyway. After 15 seconds without a valid line the head dims to 20 %, keeping the last pose. Narsil's stage is always 1 for now.
+
+### Check it
+
+With both boards wired and powered, on the head's cube:
+
+1. **Boot.** Press **RESET** on the belly. While it boots and looks for its voice server, the head shows Narsil working (`trabajando`).
+2. **Idle.** Without a voice server the belly keeps waiting on its server check. Press **BOOT** on the belly once: it goes idle and the head shows Narsil standing (`parada`).
+3. **Wake word.** Say "Hi ESP", or press **BOOT** again. The head shows `trabajando` for a moment while the belly tries to connect, then `parada` again when the connection fails.
+4. **Blue dot.** Press **RESET** on the belly and then **BOOT** while it is still booting, before it joins your Wi-Fi: the belly enters Wi-Fi setup and the head shows Narsil waiting (`necesita`). Press **BOOT** again to start the belly's audio test: a blue dot appears under Narsil. Press **BOOT** once more: the dot goes away. Press **RESET** to leave Wi-Fi setup.
+5. **Head reboot.** Unplug the head's USB cable and plug it back. After the red alignment square, the head shows the belly's current pose at once.
+6. **Belly unplugged.** Unplug the belly's USB cable. Within 15 seconds the head dims, keeping Narsil on screen. Plug the belly back: the head returns to full brightness as soon as the belly boots.
+
+The blue dot while you talk and the green dot while Narsil answers need the voice server of [`server/`](../server/README.md).
+
+If the head never changes and dims after 15 seconds, swap the two data wires. The belly's log (see [Logs](#logs)) prints `Head link on UART1` at boot and `Head: pose …, voice …` at every change; the head's log prints `showing stage … pose … voice …`.
+
 ## Logs
 
 esptool does not open a serial monitor. Any serial terminal at 115200 baud on the board's COM port shows the boot log, or run ESP-IDF's monitor through the serial bridge that ships next to `esptool.exe`:
@@ -133,6 +180,8 @@ git merge upstream/main
 Narsil's own changes go in new files or in `head/`, never over an existing board's configuration: Xiaozhi's custom board guide warns that OTA can replace a modified stock board with the official firmware.
 
 The belly builds from `main/boards/waveshare/esp32-p4-wifi6-touch-lcd/narsil.json`, a Narsil-owned copy of the two 4.3-inch variants of that folder's `config.json` that adds `CONFIG_ESP_HOSTED_MEMPOOL_PREFER_SPIRAM=y`, as Xiaozhi's M5Stack Tab5 already does. Without it, ESP-Hosted cannot allocate its SDIO buffer pool in internal RAM on ESP-IDF 6 and the belly reboots in a loop with `assert failed: sdio_mempool_create`. Being a separate file, it never conflicts with upstream; after a merge, compare it with the 4.3-inch entries in `config.json` and copy over any change.
+
+The belly's side of the head link lives in `main/narsil/`. Three small hooks in Xiaozhi's files turn it on, all behind `CONFIG_NARSIL_HEAD_LINK`, which only `narsil.json` sets: a `Narsil` menu at the end of `main/Kconfig.projbuild`, one `if (CONFIG_NARSIL_HEAD_LINK)` block in `main/CMakeLists.txt`, and the `StartHeadLink()` call in `main/main.cc`. If a merge conflicts there, keep both sides.
 
 ## License
 
