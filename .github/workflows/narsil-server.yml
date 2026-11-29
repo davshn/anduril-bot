@@ -1,0 +1,42 @@
+name: Narsil server
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'server/**'
+      - 'head/tools/**'
+      - '.github/workflows/narsil-server.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'server/**'
+      - 'head/tools/**'
+      - '.github/workflows/narsil-server.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Test server and lint scripts
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Unit tests
+        run: python3 -m unittest discover -s server/tests -v
+
+      - name: ShellCheck
+        run: |
+          shellcheck --version
+          shellcheck --severity=warning server/*.sh head/tools/*.sh

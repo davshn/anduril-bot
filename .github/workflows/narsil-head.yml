@@ -1,0 +1,68 @@
+name: Narsil head
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - 'head/**'
+      - '!head/**/*.md'
+      - '.github/workflows/narsil-head.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'head/**'
+      - '!head/**/*.md'
+      - '.github/workflows/narsil-head.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build:
+    name: Build head (ESP32-S3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container:
+      image: espressif/idf:release-v6.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Restore ccache
+        uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: head-ccache-${{ github.sha }}
+          restore-keys: |
+            head-ccache-
+
+      - name: Build
+        shell: bash
+        working-directory: head
+        run: |
+          source "$IDF_PATH/export.sh"
+          export IDF_CCACHE_ENABLE=1
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
+          export CCACHE_BASEDIR="$GITHUB_WORKSPACE"
+          export CCACHE_COMPILERCHECK=content
+          export CCACHE_MAXSIZE=500M
+          ccache --zero-stats
+          idf.py set-target esp32s3
+          idf.py build
+          idf.py merge-bin
+          ccache --show-stats
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: narsil-head_${{ github.sha }}
+          path: head/build/merged-binary.bin
+          if-no-files-found: error
+          retention-days: 14
