@@ -57,6 +57,14 @@ docker run --rm -v ${PWD}:/project -w /project -e HOME=/tmp -e IDF_GIT_SAFE_DIR=
 
 The result is `build/merged-binary.bin`. The first build downloads the image and the components; on Windows it takes close to an hour, because Docker reads the mounted folder slowly. After a change of ESP-IDF version, run `idf.py fullclean` in the container before building again.
 
+To build in about 16 minutes instead of close to an hour, copy the repository into the container's own filesystem, build there, and copy only the result back. Every run starts from a clean build, and it leaves no `managed_components` on the PC, so the [wake word script](#wake-word-anduril-test) needs a regular build first:
+
+```powershell
+docker run --rm -v ${PWD}:/src -e HOME=/tmp -e IDF_GIT_SAFE_DIR=/project `
+  espressif/idf:release-v6.1 `
+  sh -c 'mkdir /project && tar -C /src --exclude=./build --exclude=./managed_components -cf - . | tar -C /project -xf - && cd /project && python scripts/build.py waveshare/esp32-p4-wifi6-touch-lcd -c narsil.json --name esp32-p4-wifi6-touch-lcd-4.3 --language es-ES && mkdir -p /src/build && cp build/merged-binary.bin /src/build/'
+```
+
 ### 3. Flash
 
 ```powershell

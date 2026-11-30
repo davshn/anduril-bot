@@ -62,7 +62,7 @@ To regenerate it, from the repository root:
 ```powershell
 docker run --rm -v ${PWD}:/project -w /project -e HOME=/tmp `
   espressif/idf:release-v6.1 `
-  sh -c "pip install --quiet pillow && python head/tools/make-anduril.py head/art/anduril-open.png head/art/anduril-blink.png head/main/anduril.bin"
+  sh -c "pip install --quiet pillow==13.0.0 && python head/tools/make-anduril.py head/art/anduril-open.png head/art/anduril-blink.png head/main/anduril.bin"
 ```
 
 ## Tests and preview
