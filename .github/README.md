@@ -139,4 +139,4 @@ The belly builds from `main/boards/waveshare/esp32-p4-wifi6-touch-lcd/narsil.jso
 
 ## License
 
-MIT, like Xiaozhi (see [`LICENSE`](../LICENSE)). The head's art and where it comes from are described in [`head/README.md`](../head/README.md).
+MIT, like Xiaozhi (see [`LICENSE`](../LICENSE)), including the head's Anduril art; where that art comes from is described in [`head/README.md`](../head/README.md).

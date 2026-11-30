@@ -27,8 +27,8 @@ The prism cube reflects the screen, and black reflects nothing, so black is tran
 
 ## Art and licenses
 
-- The code in this folder is MIT, like the rest of the repository.
-- `art/anduril-open.png` and `art/anduril-blink.png` were generated with Google Gemini, using the art of [davshn/narsil-pet](https://github.com/davshn/narsil-pet) as a style reference. The blink version was made by editing the open one, so both line up pixel for pixel except for the eyes.
+- Everything in this folder is MIT, like the rest of the repository: the code, the art in `art/`, and the generated `main/anduril.bin`. So are the concept images in [`concepts/anduril/`](../concepts/anduril/).
+- `art/anduril-open.png` and `art/anduril-blink.png` were generated with Google Gemini, using the art of [davshn/narsil-pet](https://github.com/davshn/narsil-pet) as a style reference only: no narsil-pet pixels are copied. The GPL-3.0-or-later `faces.bin` that earlier versions of the head built from narsil-pet's art is gone; it remains only in the git history, under its own license. The blink version was made by editing the open one, so both line up pixel for pixel except for the eyes.
 - `main/anduril.bin` is generated from those two images. The script crops the face, scales it to fit 220 × 200, brightens it (dark browns and greens look dim in the cube), forces the background to pure black, finds the eyes by comparing both images, and finds the gems by their amber color.
 
 To regenerate it, from the repository root:
