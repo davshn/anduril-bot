@@ -1020,6 +1020,9 @@ else()
 endif()
 
 # Auto Select Additional Sources
+if (CONFIG_NARSIL_HEAD_LINK)
+    list(APPEND SOURCES "narsil/head_link.cc" "narsil/head_protocol.cc")
+endif ()
 if (CONFIG_USE_ESP_BLUFI_WIFI_PROVISIONING)
     list(APPEND SOURCES "boards/common/blufi.cpp")
 endif ()

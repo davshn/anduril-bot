@@ -1,0 +1,96 @@
+#include "head_link.h"
+
+#include <driver/gpio.h>
+#include <driver/uart.h>
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+#include <string>
+
+#include "application.h"
+#include "head_protocol.h"
+
+#define TAG "HeadLink"
+
+namespace {
+
+constexpr uart_port_t kUart = UART_NUM_1;
+constexpr int kTxGpio = CONFIG_NARSIL_HEAD_LINK_TX_GPIO;
+constexpr int kRxGpio = CONFIG_NARSIL_HEAD_LINK_RX_GPIO;
+constexpr int kRxBufferSize = 256;
+constexpr TickType_t kPollPeriod = pdMS_TO_TICKS(100);
+constexpr TickType_t kRepeatPeriod = pdMS_TO_TICKS(5000);
+constexpr const char* kBasePose = "parada";
+constexpr int kBaseStage = 1;
+
+void Send(const std::string& line) { uart_write_bytes(kUart, line.data(), line.size()); }
+
+void HeadLinkTask(void*) {
+    HeadHelloDetector hello;
+    std::string sent_pose;
+    std::string sent_voice;
+    TickType_t last_sent = 0;
+    bool send_now = true;
+    while (true) {
+        uint8_t buffer[32];
+        int count;
+        while ((count = uart_read_bytes(kUart, buffer, sizeof(buffer), 0)) > 0) {
+            for (int i = 0; i < count; i++) {
+                if (hello.Feed(buffer[i])) {
+                    ESP_LOGI(TAG, "Hello from the head");
+                    send_now = true;
+                }
+            }
+        }
+
+        DeviceState state = Application::GetInstance().GetDeviceState();
+        const char* pose = HeadPoseForState(state, kBasePose);
+        const char* voice = HeadVoiceForState(state);
+        TickType_t now = xTaskGetTickCount();
+        if (send_now || sent_pose != pose || sent_voice != voice ||
+            now - last_sent >= kRepeatPeriod) {
+            if (sent_pose != pose || sent_voice != voice) {
+                ESP_LOGI(TAG, "Head: pose %s, voice %s", pose, voice);
+            }
+            Send(HeadPoseLine(pose, kBaseStage));
+            Send(HeadVoiceLine(voice));
+            sent_pose = pose;
+            sent_voice = voice;
+            last_sent = now;
+            send_now = false;
+        }
+        vTaskDelay(kPollPeriod);
+    }
+}
+
+}  // namespace
+
+void StartHeadLink() {
+    uart_config_t config = {};
+    config.baud_rate = 115200;
+    config.data_bits = UART_DATA_8_BITS;
+    config.parity = UART_PARITY_DISABLE;
+    config.stop_bits = UART_STOP_BITS_1;
+    config.flow_ctrl = UART_HW_FLOWCTRL_DISABLE;
+    config.source_clk = UART_SCLK_DEFAULT;
+    esp_err_t err = uart_driver_install(kUart, kRxBufferSize, 0, 0, nullptr, 0);
+    if (err == ESP_OK) {
+        err = uart_param_config(kUart, &config);
+    }
+    if (err == ESP_OK) {
+        err = uart_set_pin(kUart, kTxGpio, kRxGpio, UART_PIN_NO_CHANGE, UART_PIN_NO_CHANGE);
+    }
+    if (err == ESP_OK) {
+        err = gpio_pullup_en(static_cast<gpio_num_t>(kRxGpio));
+    }
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "UART setup failed: %s", esp_err_to_name(err));
+        return;
+    }
+    if (xTaskCreate(HeadLinkTask, "head_link", 4096, nullptr, 2, nullptr) != pdPASS) {
+        ESP_LOGE(TAG, "Failed to start the head link task");
+        return;
+    }
+    ESP_LOGI(TAG, "Head link on UART1, TX GPIO%d, RX GPIO%d", kTxGpio, kRxGpio);
+}

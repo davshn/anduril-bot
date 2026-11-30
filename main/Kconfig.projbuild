@@ -1249,3 +1249,22 @@ menu "TAIJIPAI_S3_CONFIG"
 endmenu
 
 endmenu
+
+menu "Narsil"
+    config NARSIL_HEAD_LINK
+        bool "UART link to the Narsil head"
+        default n
+        help
+            Send Narsil's pose and voice state to the holographic head over
+            UART1, as the line protocol of the Narsil bot guide 10 describes.
+
+    config NARSIL_HEAD_LINK_TX_GPIO
+        int "Head link TX GPIO"
+        depends on NARSIL_HEAD_LINK
+        default 4
+
+    config NARSIL_HEAD_LINK_RX_GPIO
+        int "Head link RX GPIO"
+        depends on NARSIL_HEAD_LINK
+        default 5
+endmenu

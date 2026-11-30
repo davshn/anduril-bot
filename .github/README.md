@@ -13,7 +13,7 @@ This README lives in `.github/` so that Xiaozhi's own `README.md` stays untouche
 - The belly runs Xiaozhi built for the 4.3-inch board in Spanish (`es-ES`, wake word "Hi ESP"), with one fix to boot on ESP-IDF 6 (see [Syncing with Xiaozhi](#syncing-with-xiaozhi)). It joins your Wi-Fi and talks to the bot's own voice server, deployed from [`server/`](../server/README.md).
 - The head shows Anduril, Narsil's earth-serpent sister, under the cube: a red alignment square for three seconds, then her face animated on black (floating, blinking, glowing gems), mirrored for the prism.
 
-The boards are not connected to each other yet. Each one gets its own USB-C data cable.
+Three Dupont wires join the two boards, so the head follows the belly: a dot shows under Anduril when the belly listens or speaks, and the head dims when the belly goes quiet (see [Belly to head link](#belly-to-head-link)). Each board still gets its own USB-C data cable.
 
 ## What you need on the PC
 
@@ -102,6 +102,53 @@ The head boots right after flashing, so the red square is usually gone before th
 5. After the red square goes away she floats gently up and down, blinks every few seconds, and the gems on her hood pulse. Smooth motion with no tearing band means the frame rate holds.
 
 If the colors look like a negative, or red and blue are swapped, report that too: both are one-line changes in `head/main/main.c`.
+
+## Belly to head link
+
+The belly tells the head what to draw over a serial link (UART1, 115200 baud, 8N1), in short text lines such as `$N1,P,trabajando,1*38`. Both boards need the firmware of this repository built and flashed as above.
+
+### Wiring
+
+Unplug both USB cables first, then connect three female-female Dupont wires between the belly's 40-pin header and the head's pins:
+
+| Wire   | Belly (ESP32-P4) | Head (ESP32-S3) |
+| ------ | ---------------- | --------------- |
+| Data → | GPIO4 (TX)       | GPIO13 (RX)     |
+| Data ← | GPIO5 (RX)       | GPIO14 (TX)     |
+| Ground | GND              | GND             |
+
+Never connect the 3V3 pins: each board is powered by its own USB cable. TX goes to RX on the other side.
+
+Keep both boards powered while the wires are in place. The head releases its TX wire after its boot message, but the belly drives its TX wire all the time, and a powered pin wired to an unpowered chip can feed it through its protection diodes.
+
+### What the head shows
+
+The head animates Anduril all the time. The link adds a dot under her and controls the backlight:
+
+| Belly (Xiaozhi state)                              | Pose sent    | Dot   |
+| -------------------------------------------------- | ------------ | ----- |
+| Booting, checking its server, connecting, updating | `trabajando` | none  |
+| Wi-Fi setup mode                                   | `necesita`   | none  |
+| Audio test (in Wi-Fi setup mode)                   | `necesita`   | blue  |
+| Idle                                               | `parada`     | none  |
+| Listening                                          | `parada`     | blue  |
+| Speaking                                           | `parada`     | green |
+| Fatal error                                        | `error`      | none  |
+
+The belly sends a line whenever this changes and every five seconds anyway. After 15 seconds without a valid line the head dims to 20 %, still animating. The pose and the stage (always 1 for now) travel on the link and show in the head's log, but the head has one face, so they do not change the picture yet.
+
+### Check it
+
+With both boards wired and powered, on the head's cube:
+
+1. **Link alive.** Press **RESET** on the belly, wait for it to boot, then leave it alone for a minute. The head stays at full brightness: the belly's repeats keep it awake.
+2. **Blue dot.** Press **RESET** on the belly and then **BOOT** within a second or two, while it is still booting and before it joins your Wi-Fi: the belly enters Wi-Fi setup. Press **BOOT** again to start the belly's audio test: a blue dot appears under Anduril. Press **BOOT** once more: the dot goes away.
+3. **Head reboot.** Start the audio test again (one press of **BOOT**), then unplug the head's USB cable and plug it back. Right after the red alignment square, the blue dot is back: the head asked the belly for its state. Press **BOOT** to end the test and **RESET** to leave Wi-Fi setup.
+4. **Belly unplugged.** Unplug the belly's USB cable. Within 15 seconds the head dims, with Anduril still moving. Plug the belly back: the head returns to full brightness as soon as the belly boots.
+
+The blue dot while you talk and the green dot while Anduril answers need the voice server of [`server/`](../server/README.md).
+
+If the head dims 15 seconds after every boot, swap the two data wires. The belly's log (see [Logs](#logs)) prints `Head link on UART1` at boot and `Head: pose …, voice …` at every change; the head's log prints `belly says stage … pose … voice …`, which also shows the pose changes: booting gives `trabajando`, **BOOT** while it waits for its server gives `parada`, and "Hi ESP" without a server gives a moment of `trabajando`.
 
 ## Logs
 
@@ -201,6 +248,8 @@ git merge upstream/main
 Narsil's own changes go in new files or in `head/`, never over an existing board's configuration: Xiaozhi's custom board guide warns that OTA can replace a modified stock board with the official firmware.
 
 The belly builds from `main/boards/waveshare/esp32-p4-wifi6-touch-lcd/narsil.json`, a Narsil-owned copy of the two 4.3-inch variants of that folder's `config.json` that adds `CONFIG_ESP_HOSTED_MEMPOOL_PREFER_SPIRAM=y`, as Xiaozhi's M5Stack Tab5 already does. Without it, ESP-Hosted cannot allocate its SDIO buffer pool in internal RAM on ESP-IDF 6 and the belly reboots in a loop with `assert failed: sdio_mempool_create`. Being a separate file, it never conflicts with upstream; after a merge, compare it with the 4.3-inch entries in `config.json` and copy over any change.
+
+The belly's side of the head link lives in `main/narsil/`. Three small hooks in Xiaozhi's files turn it on, all behind `CONFIG_NARSIL_HEAD_LINK`, which only `narsil.json` sets: a `Narsil` menu at the end of `main/Kconfig.projbuild`, one `if (CONFIG_NARSIL_HEAD_LINK)` block in `main/CMakeLists.txt`, and the `StartHeadLink()` call in `main/main.cc`. If a merge conflicts there, keep both sides.
 
 ## License
 
