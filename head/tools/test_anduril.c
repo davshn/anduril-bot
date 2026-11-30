@@ -28,8 +28,9 @@ static uint8_t *put16(uint8_t *p, uint16_t v)
     return p + 2;
 }
 
-// A 4 x 4 sprite: base pixels 0x1111, a 2 x 1 blink patch 0x2222 at (1, 1),
+// A 4 x 4 sprite: base pixels 0x1234, a 2 x 1 blink patch 0x5678 at (1, 1),
 // and one 2 x 2 gem at (2, 2) whose mask covers only its top-left pixel.
+// The two bytes of each color differ, so a swapped byte order shows up.
 static size_t make_art(uint8_t *buf)
 {
     uint8_t *p = buf;
@@ -48,12 +49,12 @@ static size_t make_art(uint8_t *buf)
     p = put16(p, 2);
     p = put16(p, 2);
     for (int i = 0; i < 16; i++) {
-        *p++ = 0x11;
-        *p++ = 0x11;
+        *p++ = 0x12;
+        *p++ = 0x34;
     }
     for (int i = 0; i < 2; i++) {
-        *p++ = 0x22;
-        *p++ = 0x22;
+        *p++ = 0x56;
+        *p++ = 0x78;
     }
     const uint8_t mask[4] = {1, 0, 0, 0};
     memcpy(p, mask, 4);
@@ -96,6 +97,13 @@ static void check_real_art(const char *path)
         lit += frame[i] != 0;
     }
     CHECK(lit > ANDURIL_SCREEN * ANDURIL_SCREEN / 10);
+}
+
+// The panel takes RGB565 big-endian bytes: high byte first in memory.
+static bool is_px(const uint16_t *px, uint8_t hi, uint8_t lo)
+{
+    const uint8_t *b = (const uint8_t *)px;
+    return b[0] == hi && b[1] == lo;
 }
 
 static uint16_t *find_sprite(uint16_t *frame, int *x0, int *y0)
@@ -184,9 +192,9 @@ int main(int argc, char **argv)
     CHECK(s != NULL);
     if (s != NULL) {
         CHECK(x0 == (ANDURIL_SCREEN - 4) / 2);
-        CHECK(s[1 * ANDURIL_SCREEN + 1] == 0x1111);
-        CHECK(s[2 * ANDURIL_SCREEN + 3] == 0x1111);
-        CHECK(s[3 * ANDURIL_SCREEN + 3] == 0x1111);
+        CHECK(is_px(&s[1 * ANDURIL_SCREEN + 1], 0x12, 0x34));
+        CHECK(is_px(&s[2 * ANDURIL_SCREEN + 3], 0x12, 0x34));
+        CHECK(is_px(&s[3 * ANDURIL_SCREEN + 3], 0x12, 0x34));
     }
 
     // Eyes closed: the blink patch replaces the eye rectangle only.
@@ -196,10 +204,10 @@ int main(int argc, char **argv)
     s = find_sprite(frame, &x0, &y0);
     CHECK(s != NULL);
     if (s != NULL) {
-        CHECK(s[1 * ANDURIL_SCREEN + 1] == 0x2222);
-        CHECK(s[1 * ANDURIL_SCREEN + 2] == 0x2222);
-        CHECK(s[1 * ANDURIL_SCREEN + 0] == 0x1111);
-        CHECK(s[2 * ANDURIL_SCREEN + 1] == 0x1111);
+        CHECK(is_px(&s[1 * ANDURIL_SCREEN + 1], 0x56, 0x78));
+        CHECK(is_px(&s[1 * ANDURIL_SCREEN + 2], 0x56, 0x78));
+        CHECK(is_px(&s[1 * ANDURIL_SCREEN + 0], 0x12, 0x34));
+        CHECK(is_px(&s[2 * ANDURIL_SCREEN + 1], 0x12, 0x34));
     }
 
     // Gems pulse: the masked pixel brightens over time, unmasked ones never change.
@@ -213,9 +221,18 @@ int main(int argc, char **argv)
         uint16_t gem = s[2 * ANDURIL_SCREEN + 2];
         lo = gem < lo ? gem : lo;
         hi = gem > hi ? gem : hi;
-        CHECK(s[2 * ANDURIL_SCREEN + 3] == 0x1111);
+        CHECK(is_px(&s[2 * ANDURIL_SCREEN + 3], 0x12, 0x34));
     }
     CHECK(hi > lo);
+
+    // Gem light math: off at 0 ms; at the peak (1.2 s) each RGB565 channel of
+    // 0x1234 (r 2, g 17, b 20) moves 150/256 of the way to white: r 18, g 43, b 26.
+    anduril_render(&art, 0, frame);
+    s = find_sprite(frame, &x0, &y0);
+    CHECK(s != NULL && is_px(&s[2 * ANDURIL_SCREEN + 2], 0x12, 0x34));
+    anduril_render(&art, 1200, frame);
+    s = find_sprite(frame, &x0, &y0);
+    CHECK(s != NULL && is_px(&s[2 * ANDURIL_SCREEN + 2], 0x95, 0x7A));
 
     // The face floats: the offset moves both ways and stays small.
     int min = 0, max = 0;

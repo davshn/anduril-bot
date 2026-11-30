@@ -23,7 +23,7 @@ The prism cube reflects the screen, and black reflects nothing, so black is tran
 
 - `main/anduril.bin` holds three layers: the face, a patch with the eyes closed, and a mask for each gem.
 - `main/anduril.c` composes each frame from those layers: it moves the face, pastes the closed eyes over the open ones during a blink, and lightens the gem pixels. It is plain C with no ESP-IDF calls, so the same code runs in host-side tests and previews.
-- `main/main.c` sends each frame to the panel over SPI at 20 MHz. A full 240 × 240 frame is 115 KB, so the head draws about 20 frames per second.
+- `main/main.c` sends each frame to the panel over SPI at 20 MHz. A full 240 × 240 frame is 115 KB, so the head draws about 20 frames per second. If `anduril.bin` fails to load, it blinks the red square forever instead, so a broken build is visible without a serial cable.
 
 ## Art and licenses
 

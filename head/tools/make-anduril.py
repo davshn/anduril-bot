@@ -37,6 +37,12 @@ def to_rgb565_be(pixels):
     return bytes(out)
 
 
+def flat_pixels(img):
+    # Newer Pillow deprecates getdata() for get_flattened_data(); older Pillow only has getdata().
+    flat = getattr(img, "get_flattened_data", None)
+    return flat() if flat else img.getdata()
+
+
 def bbox(points):
     xs = [p[0] for p in points]
     ys = [p[1] for p in points]
@@ -128,8 +134,8 @@ def main():
     out += struct.pack("<H", len(gems))
     for rect, _ in gems:
         out += struct.pack("<HHHH", *rect)
-    out += to_rgb565_be(base.get_flattened_data())
-    out += to_rgb565_be(blink.crop((ex, ey, ex + ew, ey + eh)).get_flattened_data())
+    out += to_rgb565_be(flat_pixels(base))
+    out += to_rgb565_be(flat_pixels(blink.crop((ex, ey, ex + ew, ey + eh))))
     for _, mask in gems:
         out += mask
     with open(sys.argv[3], "wb") as f:

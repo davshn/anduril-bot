@@ -101,6 +101,8 @@ The head boots right after flashing, so the red square is usually gone before th
 4. Anduril's face is upright and centered, with no glowing rectangle around her and no band of noise at an edge. From the side you see the desk through the cube.
 5. After the red square goes away she floats gently up and down, blinks every few seconds, and the gems on her hood pulse. Smooth motion with no tearing band means the frame rate holds.
 
+If the red square keeps blinking on its own and Anduril never appears, the head could not load its art (`head/main/anduril.bin`); the boot log says `anduril.bin is malformed`. Regenerate it as described in [`head/README.md`](../head/README.md), run its tests, and build again.
+
 If the colors look like a negative, or red and blue are swapped, report that too: both are one-line changes in `head/main/main.c`.
 
 ## Logs

@@ -111,26 +111,53 @@ static void face_init(void)
     assert(frame != NULL);
 }
 
-static void draw(const anduril_art_t *art, uint32_t ms, bool test)
+static void red_square(void)
 {
-    anduril_render(art, ms, frame);
-    for (int y = 8; test && y < 28; y++) {
+    for (int y = 8; y < 28; y++) {
         for (int x = 8; x < 28; x++) {
             frame[y * SIZE + x] = color(0xFF0000);
         }
     }
+}
+
+static void send(void)
+{
     ESP_ERROR_CHECK(esp_lcd_panel_draw_bitmap(panel, 0, 0, SIZE, SIZE, frame));
     xSemaphoreTake(sent, portMAX_DELAY);
 }
 
+static void draw(const anduril_art_t *art, uint32_t ms, bool test)
+{
+    anduril_render(art, ms, frame);
+    if (test) {
+        red_square();
+    }
+    send();
+}
+
+// Without valid art the head would stay dark, so it blinks the red square
+// instead: a visible sign that anduril.bin is broken.
+static void __attribute__((noreturn)) show_load_error(void)
+{
+    backlight(100);
+    for (bool on = true;; on = !on) {
+        memset(frame, 0, SIZE * SIZE * 2);
+        if (on) {
+            red_square();
+        }
+        send();
+        vTaskDelay(pdMS_TO_TICKS(500));
+    }
+}
+
 void app_main(void)
 {
+    face_init();
     anduril_art_t art;
     if (!anduril_load(&art, anduril_start, anduril_end - anduril_start)) {
         ESP_LOGE(TAG, "anduril.bin is malformed");
-        return;
+        show_load_error();
     }
-    face_init();
     draw(&art, 0, true);
     backlight(100);
     ESP_LOGI(TAG, "alignment check: red square must appear top-left in the cube");
