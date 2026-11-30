@@ -1,6 +1,6 @@
 # Anduril head
 
-Firmware for the ESP32-S3-LCD-1.3-C (ST7789, 240 × 240, under the prism cube). It shows a red alignment square for three seconds, then Anduril, Narsil's earth-serpent sister, animated on a pure black background and mirrored for the prism: her face floats up and down, she blinks (every third blink is a double blink), and the two amber gems on her hood pulse. Over the UART link the belly adds a dot under her while it listens or speaks, and the head dims when the belly goes quiet.
+Firmware for the ESP32-S3-LCD-1.3-C (ST7789, 240 × 240, under the prism cube). It shows Anduril, Narsil's earth-serpent sister, animated on a pure black background and mirrored for the prism: her face floats up and down, she blinks (every third blink is a double blink), and the two amber gems on her hood pulse. A red alignment square shows in a corner over the animation for the first ten seconds after boot and for ten seconds after each press of the BOOT button, which also brings a dimmed head back to full brightness. Over the UART link the belly adds a dot under her while it listens or speaks, and the head dims when the belly goes quiet.
 
 Build, flash, wiring and checks are in the repository [README](../.github/README.md).
 
@@ -41,6 +41,7 @@ From Waveshare's schematic `ESP32S3_1.3inch.pdf`:
 | Backlight | 20   |
 | UART1 RX  | 13   |
 | UART1 TX  | 14   |
+| BOOT key  | 0    |
 
 ## How the animation works
 

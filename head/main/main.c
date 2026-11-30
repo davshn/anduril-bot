@@ -1,6 +1,7 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <string.h>
+#include "driver/gpio.h"
 #include "driver/ledc.h"
 #include "driver/spi_master.h"
 #include "esp_heap_caps.h"
@@ -22,6 +23,7 @@
 #define PIN_DC       38
 #define PIN_RST      42
 #define PIN_BL       20
+#define PIN_BOOT     0
 #define SIZE         ANDURIL_SCREEN
 #define DOT_Y        222
 #define DOT_RADIUS   6
@@ -29,6 +31,7 @@
 #define SPEAKING     0x22B573
 #define DIM_AFTER_US (15 * 1000 * 1000)
 #define DIM_PERCENT  20
+#define SQUARE_US    (10 * 1000 * 1000)
 
 static const char *TAG = "head";
 
@@ -118,6 +121,16 @@ static void face_init(void)
     assert(frame != NULL);
 }
 
+static void boot_key_init(void)
+{
+    gpio_config_t key = {
+        .pin_bit_mask = 1ULL << PIN_BOOT,
+        .mode = GPIO_MODE_INPUT,
+        .pull_up_en = GPIO_PULLUP_ENABLE,
+    };
+    ESP_ERROR_CHECK(gpio_config(&key));
+}
+
 static void draw_dot(const char *voice)
 {
     uint32_t rgb = strcmp(voice, "listening") == 0 ? LISTENING : strcmp(voice, "speaking") == 0 ? SPEAKING : 0;
@@ -161,23 +174,36 @@ void app_main(void)
     }
     head_state_t state = {"parada", 1, "idle"};
     face_init();
+    boot_key_init();
     draw(&art, 0, state.voice, true);
     backlight(100);
     ESP_LOGI(TAG, "alignment check: red square must appear top-left in the cube");
-    vTaskDelay(pdMS_TO_TICKS(3000));
     ESP_LOGI(TAG, "animating Anduril");
 
     head_link_init();
     head_state_t shown = state;
     int64_t start = esp_timer_get_time();
     int64_t last_line = start;
+    int64_t square_until = start + SQUARE_US;
     bool dim = false;
+    bool was_pressed = false;
     for (;;) {
         bool got_line = false;
         while (head_link_poll(&state, 0)) {
             got_line = true;
         }
         int64_t now = esp_timer_get_time();
+        bool pressed = gpio_get_level(PIN_BOOT) == 0;
+        if (pressed && !was_pressed) {
+            square_until = now + SQUARE_US;
+            last_line = now;
+            if (dim) {
+                backlight(100);
+                dim = false;
+            }
+            ESP_LOGI(TAG, "BOOT pressed: showing the alignment square");
+        }
+        was_pressed = pressed;
         if (got_line) {
             last_line = now;
             if (dim) {
@@ -194,6 +220,6 @@ void app_main(void)
             dim = true;
             ESP_LOGW(TAG, "no line from the belly for 15 s: dimmed to %d%%", DIM_PERCENT);
         }
-        draw(&art, (uint32_t)((now - start) / 1000), state.voice, false);
+        draw(&art, (uint32_t)((now - start) / 1000), state.voice, now < square_until);
     }
 }
