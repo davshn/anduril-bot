@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Write Narsil assets images that wake the belly with "Anduril" through MultiNet.
+
+The app binary is the same for WakeNet and MultiNet: the detector, its language,
+threshold and phrases come from the assets partition. Each candidate is a copy of
+the stock build/generated_assets.bin whose speech models are replaced.
+"""
+
+import argparse
+import shutil
+import sys
+from pathlib import Path
+
+SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPTS_DIR))
+
+from build_default_assets import configure_assets_models  # noqa: E402
+
+PROJECT_DIR = SCRIPTS_DIR.parent
+ASSETS_PARTITION_SIZE = 8 * 1024 * 1024
+LISTEN_WINDOW_MS = 3000
+RESTORE_IMAGE = "hiesp"
+
+CANDIDATES = {
+    "anduril-en": {
+        "model": "mn7_en",
+        "language": "en",
+        "commands": [
+            ("anduril", "Anduril"),
+            ("an do reel", "Anduril"),
+            ("ahn doo rill", "Anduril"),
+            ("hi ESP", "Hi ESP"),
+        ],
+    },
+    "anduril-cn": {
+        "model": "mn7_cn",
+        "language": "cn",
+        "commands": [
+            ("an du li er", "Anduril"),
+            ("an du li", "Anduril"),
+        ],
+    },
+}
+
+
+def multinet_model_info(candidate, threshold):
+    return {
+        "language": candidate["language"],
+        "duration": LISTEN_WINDOW_MS,
+        "threshold": threshold,
+        "commands": [
+            {"command": command, "text": text, "action": "wake"}
+            for command, text in candidate["commands"]
+        ],
+    }
+
+
+def build_candidate(name, base_assets, output, model_path, threshold, idf_target, name_length):
+    candidate = CANDIDATES[name]
+    model_dirs = [
+        Path(model_path) / "multinet_model" / candidate["model"],
+        Path(model_path) / "multinet_model" / "fst",
+    ]
+    for model_dir in model_dirs:
+        if not model_dir.is_dir():
+            raise ValueError(f"MultiNet model directory not found: {model_dir}")
+    configure_assets_models(
+        str(base_assets),
+        str(output),
+        [],
+        [str(model_dir) for model_dir in model_dirs],
+        idf_target=idf_target,
+        multinet_model_info=multinet_model_info(candidate, threshold),
+        name_length=name_length,
+        max_size=ASSETS_PARTITION_SIZE,
+    )
+
+
+def threshold_value(text):
+    value = float(text)
+    if not 0 < value < 1:
+        raise argparse.ArgumentTypeError("threshold must be between 0 and 1, for example 0.20")
+    return value
+
+
+def parse_args(argv):
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--base", type=Path, default=PROJECT_DIR / "build" / "generated_assets.bin",
+                        help="Stock assets image produced by the normal build")
+    parser.add_argument("--esp-sr-model-path", type=Path,
+                        default=PROJECT_DIR / "managed_components" / "espressif__esp-sr" / "model",
+                        help="ESP-SR model directory")
+    parser.add_argument("--out-dir", type=Path, default=PROJECT_DIR / "build" / "anduril",
+                        help="Directory for the generated images")
+    parser.add_argument("--threshold", type=threshold_value, default=0.20,
+                        help="MultiNet detection threshold (default 0.20)")
+    parser.add_argument("--idf-target", default="esp32p4")
+    parser.add_argument("--name-length", type=int, default=32,
+                        help="Assets filename field length of the base image")
+    parser.add_argument("--candidate", choices=sorted(CANDIDATES), action="append",
+                        help="Build only this candidate (repeatable)")
+    return parser.parse_args(argv)
+
+
+def main(argv=None):
+    args = parse_args(argv)
+    if not args.base.is_file():
+        print(f"Base assets not found: {args.base}. Run scripts/build.py first.", file=sys.stderr)
+        return 1
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+
+    restore = args.out_dir / f"{RESTORE_IMAGE}.bin"
+    shutil.copyfile(args.base, restore)
+    print(f"{restore} ({restore.stat().st_size} bytes): stock Hi ESP assets")
+
+    for name in args.candidate or sorted(CANDIDATES):
+        output = args.out_dir / f"{name}.bin"
+        try:
+            build_candidate(name, args.base, output, args.esp_sr_model_path, args.threshold,
+                            args.idf_target, args.name_length)
+        except (ValueError, OSError) as error:
+            output.unlink(missing_ok=True)
+            print(f"{name}: {error}", file=sys.stderr)
+            return 1
+        phrases = ", ".join(command for command, _ in CANDIDATES[name]["commands"])
+        print(f"{output} ({output.stat().st_size} bytes): {CANDIDATES[name]['model']}, "
+              f"threshold {args.threshold:.2f}, phrases: {phrases}")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
