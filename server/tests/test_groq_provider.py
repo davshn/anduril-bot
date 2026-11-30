@@ -3,6 +3,7 @@ import importlib.util
 import os
 import sys
 import tempfile
+import threading
 import types
 import unittest
 from pathlib import Path
@@ -48,15 +49,28 @@ class FakeResponse:
         return self._payload
 
 
+class FakeTimeout(Exception):
+    pass
+
+
 class FakeRequests:
     def __init__(self):
         self.calls = []
         self.response = FakeResponse(200, {"text": "¿Quién eres?"})
+        self.hook = None
 
-    def post(self, url, files=None, data=None, headers=None):
+    def post(self, url, files=None, data=None, headers=None, timeout=None):
         self.calls.append(
-            {"url": url, "file": files["file"].read(), "data": data, "headers": headers}
+            {
+                "url": url,
+                "file": files["file"].read(),
+                "data": data,
+                "headers": headers,
+                "timeout": timeout,
+            }
         )
+        if self.hook:
+            return self.hook()
         return self.response
 
 
@@ -87,6 +101,7 @@ class GroqProviderTest(unittest.TestCase):
     def setUp(self):
         LOGGER.records.clear()
         REQUESTS.calls.clear()
+        REQUESTS.hook = None
         REQUESTS.response = FakeResponse(200, {"text": "¿Quién eres?"})
         handle, self.wav = tempfile.mkstemp(suffix=".wav")
         os.write(handle, b"RIFF-audio")
@@ -120,6 +135,7 @@ class GroqProviderTest(unittest.TestCase):
                     "file": b"RIFF-audio",
                     "data": {"model": "whisper-large-v3-turbo", "language": "es"},
                     "headers": {"Authorization": f"Bearer {API_KEY}"},
+                    "timeout": 15,
                 }
             ],
         )
@@ -141,6 +157,49 @@ class GroqProviderTest(unittest.TestCase):
         provider = self.make(language="es")
         self.assertEqual(self.transcribe(provider), ("", None))
         self.assertTrue(any(level == "error" and "401" in m for level, m in LOGGER.records))
+
+    def test_uses_the_configured_timeout(self):
+        provider = self.make(language="es", timeout=30)
+        self.transcribe(provider)
+        self.assertEqual(REQUESTS.calls[0]["timeout"], 30)
+
+    def test_timeout_returns_no_text_and_logs_it_without_the_key(self):
+        def time_out():
+            raise FakeTimeout("Read timed out. (read timeout=15)")
+
+        REQUESTS.hook = time_out
+        provider = self.make(language="es")
+        self.assertEqual(self.transcribe(provider), ("", None))
+        self.assertTrue(
+            any(level == "error" and "timed out" in m for level, m in LOGGER.records)
+        )
+        self.assertFalse(any(API_KEY in message for _, message in LOGGER.records))
+
+    def test_the_request_does_not_block_the_event_loop(self):
+        released = threading.Event()
+        seen = {}
+
+        def wait_for_the_loop():
+            seen["thread"] = threading.get_ident()
+            seen["released"] = released.wait(timeout=2)
+            return FakeResponse(200, {"text": "hola"})
+
+        REQUESTS.hook = wait_for_the_loop
+        provider = self.make(language="es")
+        artifacts = types.SimpleNamespace(file_path=self.wav)
+
+        async def scenario():
+            task = asyncio.create_task(
+                provider.speech_to_text([], "session", artifacts)
+            )
+            await asyncio.sleep(0)
+            released.set()
+            return threading.get_ident(), await task
+
+        loop_thread, result = asyncio.run(scenario())
+        self.assertEqual(result, ("hola", self.wav))
+        self.assertTrue(seen["released"])
+        self.assertNotEqual(seen["thread"], loop_thread)
 
     def test_without_audio_it_sends_nothing(self):
         provider = self.make(language="es")
