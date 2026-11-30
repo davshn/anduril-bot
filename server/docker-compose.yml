@@ -17,6 +17,7 @@ services:
       - ./data:/opt/xiaozhi-esp32-server/data
       - ./models/vosk:/opt/xiaozhi-esp32-server/models/vosk:ro
       - ./providers/claude/claude.py:/opt/xiaozhi-esp32-server/core/providers/llm/claude/claude.py:ro
+      - ./providers/groq/groq.py:/opt/xiaozhi-esp32-server/core/providers/asr/groq.py:ro
 
   caddy:
     image: caddy:2.10
