@@ -12,6 +12,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "anduril.h"
 #include "head_link.h"
 
 #define LCD_HOST     SPI2_HOST
@@ -21,7 +22,7 @@
 #define PIN_DC       38
 #define PIN_RST      42
 #define PIN_BL       20
-#define SIZE         240
+#define SIZE         ANDURIL_SCREEN
 #define DOT_Y        222
 #define DOT_RADIUS   6
 #define LISTENING    0x3B8BFF
@@ -31,8 +32,8 @@
 
 static const char *TAG = "head";
 
-extern const uint8_t faces_start[] asm("_binary_faces_bin_start");
-extern const uint8_t faces_end[] asm("_binary_faces_bin_end");
+extern const uint8_t anduril_start[] asm("_binary_anduril_bin_start");
+extern const uint8_t anduril_end[] asm("_binary_anduril_bin_end");
 
 static esp_lcd_panel_handle_t panel;
 static SemaphoreHandle_t sent;
@@ -117,22 +118,6 @@ static void face_init(void)
     assert(frame != NULL);
 }
 
-static const uint8_t *find_face(int stage, int pose, int *w, int *h, int *stride)
-{
-    int index = (stage - 1) * LINK_POSES + pose;
-    const uint8_t *p = faces_start;
-    for (int i = 0; p + 12 <= faces_end; i++) {
-        *w = p[4] | p[5] << 8;
-        *h = p[6] | p[7] << 8;
-        *stride = p[8] | p[9] << 8;
-        if (i == index) {
-            return p + 12 + *stride * *h <= faces_end ? p + 12 : NULL;
-        }
-        p += 12 + *stride * *h;
-    }
-    return NULL;
-}
-
 static void draw_dot(const char *voice)
 {
     uint32_t rgb = strcmp(voice, "listening") == 0 ? LISTENING : strcmp(voice, "speaking") == 0 ? SPEAKING : 0;
@@ -149,22 +134,10 @@ static void draw_dot(const char *voice)
     }
 }
 
-static void draw(const head_state_t *state, bool test)
+static void draw(const anduril_art_t *art, uint32_t ms, const char *voice, bool test)
 {
-    memset(frame, 0, SIZE * SIZE * 2);
-    int pose = link_pose_index(state->pose);
-    int w, h, stride;
-    const uint8_t *pixels = pose < 0 ? NULL : find_face(state->stage, pose, &w, &h, &stride);
-    if (pixels != NULL && w <= SIZE && h <= SIZE - 20) {
-        int x0 = (SIZE - w) / 2;
-        int y0 = (SIZE - h) / 2 - 10;
-        for (int y = 0; y < h; y++) {
-            memcpy(&frame[(y0 + y) * SIZE + x0], pixels + y * stride, w * 2);
-        }
-    } else {
-        ESP_LOGE(TAG, "face stage %d pose %s not found in faces.bin", state->stage, state->pose);
-    }
-    draw_dot(state->voice);
+    anduril_render(art, ms, frame);
+    draw_dot(voice);
     for (int y = 8; test && y < 28; y++) {
         for (int x = 8; x < 28; x++) {
             frame[y * SIZE + x] = color(0xFF0000);
@@ -181,36 +154,46 @@ static bool same(const head_state_t *a, const head_state_t *b)
 
 void app_main(void)
 {
+    anduril_art_t art;
+    if (!anduril_load(&art, anduril_start, anduril_end - anduril_start)) {
+        ESP_LOGE(TAG, "anduril.bin is malformed");
+        return;
+    }
     head_state_t state = {"parada", 1, "idle"};
     face_init();
-    draw(&state, true);
+    draw(&art, 0, state.voice, true);
     backlight(100);
     ESP_LOGI(TAG, "alignment check: red square must appear top-left in the cube");
     vTaskDelay(pdMS_TO_TICKS(3000));
-    draw(&state, false);
-    head_state_t shown = state;
-    ESP_LOGI(TAG, "showing stage 1 pose parada");
+    ESP_LOGI(TAG, "animating Anduril");
 
     head_link_init();
-    int64_t last_line = esp_timer_get_time();
+    head_state_t shown = state;
+    int64_t start = esp_timer_get_time();
+    int64_t last_line = start;
     bool dim = false;
-    while (true) {
-        if (head_link_poll(&state, 200)) {
-            last_line = esp_timer_get_time();
+    for (;;) {
+        bool got_line = false;
+        while (head_link_poll(&state, 0)) {
+            got_line = true;
+        }
+        int64_t now = esp_timer_get_time();
+        if (got_line) {
+            last_line = now;
             if (dim) {
                 backlight(100);
                 dim = false;
                 ESP_LOGI(TAG, "belly is back: full brightness");
             }
             if (!same(&state, &shown)) {
-                draw(&state, false);
                 shown = state;
-                ESP_LOGI(TAG, "showing stage %d pose %s voice %s", state.stage, state.pose, state.voice);
+                ESP_LOGI(TAG, "belly says stage %d pose %s voice %s", state.stage, state.pose, state.voice);
             }
-        } else if (!dim && esp_timer_get_time() - last_line > DIM_AFTER_US) {
+        } else if (!dim && now - last_line > DIM_AFTER_US) {
             backlight(DIM_PERCENT);
             dim = true;
             ESP_LOGW(TAG, "no line from the belly for 15 s: dimmed to %d%%", DIM_PERCENT);
         }
+        draw(&art, (uint32_t)((now - start) / 1000), state.voice, false);
     }
 }

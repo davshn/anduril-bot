@@ -46,11 +46,8 @@ bool head_link_poll(head_state_t *state, int timeout_ms)
     const TickType_t wait = pdMS_TO_TICKS(timeout_ms);
     while (true) {
         TickType_t elapsed = xTaskGetTickCount() - start;
-        if (elapsed >= wait) {
-            return false;
-        }
         uint8_t byte;
-        if (uart_read_bytes(BELLY_UART, &byte, 1, wait - elapsed) != 1) {
+        if (uart_read_bytes(BELLY_UART, &byte, 1, elapsed < wait ? wait - elapsed : 0) != 1) {
             return false;
         }
         if (link_reader_feed(&reader, byte, state)) {

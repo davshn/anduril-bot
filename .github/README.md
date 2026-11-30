@@ -1,6 +1,6 @@
 # anduril-bot
 
-Firmware for the Narsil desk bot, built in the workshop at [narsil.davshn.tech/es/bot](https://narsil.davshn.tech/es/bot). The workshop calls this repository `narsil-bot`; it is named `anduril-bot` so the robot gets a name of its own, distinct from the Narsil assistant on the computer, and "Anduril" will be its wake word in a later milestone. The character on its screens is still Narsil.
+Firmware for the Narsil desk bot, built in the workshop at [narsil.davshn.tech/es/bot](https://narsil.davshn.tech/es/bot). The workshop calls this repository `narsil-bot`; it is named `anduril-bot` so the robot gets a name of its own, distinct from the Narsil assistant on the computer, and "Anduril" will be its wake word in a later milestone. Its head shows Anduril, Narsil's earth-serpent sister.
 
 - **Belly**: Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3. It runs [Xiaozhi](https://github.com/78/xiaozhi-esp32), and this repository is a fork of it: the root of the tree is Xiaozhi.
 - **Head**: ESP32-S3-LCD-1.3-C under its prism cube, with its own firmware in [`head/`](../head/).
@@ -11,9 +11,9 @@ This README lives in `.github/` so that Xiaozhi's own `README.md` stays untouche
 ## Current milestone: both boards run
 
 - The belly runs Xiaozhi built for the 4.3-inch board in Spanish (`es-ES`, wake word "Hi ESP"), with one fix to boot on ESP-IDF 6 (see [Syncing with Xiaozhi](#syncing-with-xiaozhi)). It joins your Wi-Fi and talks to the bot's own voice server, deployed from [`server/`](../server/README.md).
-- The head shows Narsil under the cube: a red alignment square for three seconds, then Narsil on black, mirrored for the prism.
+- The head shows Anduril, Narsil's earth-serpent sister, under the cube: a red alignment square for three seconds, then her face animated on black (floating, blinking, glowing gems), mirrored for the prism.
 
-Three Dupont wires join the two boards, so the head follows the belly: Narsil's pose changes with Xiaozhi's state and a dot shows when the belly listens or speaks (see [Belly to head link](#belly-to-head-link)). Each board still gets its own USB-C data cable.
+Three Dupont wires join the two boards, so the head follows the belly: a dot shows under Anduril when the belly listens or speaks, and the head dims when the belly goes quiet (see [Belly to head link](#belly-to-head-link)). Each board still gets its own USB-C data cable.
 
 ## What you need on the PC
 
@@ -96,9 +96,10 @@ docker run --rm -v ${PWD}:/project -w /project/head -e HOME=/tmp -e IDF_GIT_SAFE
 The head boots right after flashing, so the red square is usually gone before the cube is in place. Put the cube on the screen first, then unplug the head's USB cable and plug it back in. Look at it from the front, at eye level.
 
 1. Turn the cube on the screen until the image looks bright from the front. A dim image means the cube is turned the wrong way: its diagonal face is throwing the reflection to another side. Only check with the cube in the bright position; from any other side, left, right, up and down can be swapped.
-2. For three seconds Narsil stands in the middle with a red square in a corner.
+2. For three seconds Anduril sits in the middle with a red square in a corner.
 3. The red square must appear in the **top-left** corner as you see it in the cube. In any other corner one or both mirror axes are wrong. Tell us which corner you see and the firmware gets adjusted.
-4. Narsil stands upright, centered, with no glowing rectangle around her and no band of noise at an edge. From the side you see the desk through the cube.
+4. Anduril's face is upright and centered, with no glowing rectangle around her and no band of noise at an edge. From the side you see the desk through the cube.
+5. After the red square goes away she floats gently up and down, blinks every few seconds, and the gems on her hood pulse. Smooth motion with no tearing band means the frame rate holds.
 
 If the colors look like a negative, or red and blue are swapped, report that too: both are one-line changes in `head/main/main.c`.
 
@@ -122,32 +123,32 @@ Keep both boards powered while the wires are in place. The head releases its TX 
 
 ### What the head shows
 
-| Belly (Xiaozhi state)                              | Pose on the head | Dot   |
-| -------------------------------------------------- | ---------------- | ----- |
-| Booting, checking its server, connecting, updating | `trabajando`     | none  |
-| Wi-Fi setup mode                                   | `necesita`       | none  |
-| Audio test (in Wi-Fi setup mode)                   | `necesita`       | blue  |
-| Idle                                               | `parada`         | none  |
-| Listening                                          | `parada`         | blue  |
-| Speaking                                           | `parada`         | green |
-| Fatal error                                        | `error`          | none  |
+The head animates Anduril all the time. The link adds a dot under her and controls the backlight:
 
-The belly sends a line whenever this changes and every five seconds anyway. After 15 seconds without a valid line the head dims to 20 %, keeping the last pose. Narsil's stage is always 1 for now.
+| Belly (Xiaozhi state)                              | Pose sent    | Dot   |
+| -------------------------------------------------- | ------------ | ----- |
+| Booting, checking its server, connecting, updating | `trabajando` | none  |
+| Wi-Fi setup mode                                   | `necesita`   | none  |
+| Audio test (in Wi-Fi setup mode)                   | `necesita`   | blue  |
+| Idle                                               | `parada`     | none  |
+| Listening                                          | `parada`     | blue  |
+| Speaking                                           | `parada`     | green |
+| Fatal error                                        | `error`      | none  |
+
+The belly sends a line whenever this changes and every five seconds anyway. After 15 seconds without a valid line the head dims to 20 %, still animating. The pose and the stage (always 1 for now) travel on the link and show in the head's log, but the head has one face, so they do not change the picture yet.
 
 ### Check it
 
 With both boards wired and powered, on the head's cube:
 
-1. **Boot.** Press **RESET** on the belly. While it boots and looks for its voice server, the head shows Narsil working (`trabajando`).
-2. **Idle.** Without a voice server the belly keeps waiting on its server check. Press **BOOT** on the belly once: it goes idle and the head shows Narsil standing (`parada`).
-3. **Wake word.** Say "Hi ESP", or press **BOOT** again. The head shows `trabajando` for a moment while the belly tries to connect, then `parada` again when the connection fails.
-4. **Blue dot.** Press **RESET** on the belly and then **BOOT** within a second or two, while it is still booting and before it joins your Wi-Fi: the belly enters Wi-Fi setup and the head shows Narsil waiting (`necesita`). Press **BOOT** again to start the belly's audio test: a blue dot appears under Narsil. Press **BOOT** once more: the dot goes away. Press **RESET** to leave Wi-Fi setup.
-5. **Head reboot.** Unplug the head's USB cable and plug it back. After the red alignment square, the head shows the belly's current pose at once.
-6. **Belly unplugged.** Unplug the belly's USB cable. Within 15 seconds the head dims, keeping Narsil on screen. Plug the belly back: the head returns to full brightness as soon as the belly boots.
+1. **Link alive.** Press **RESET** on the belly, wait for it to boot, then leave it alone for a minute. The head stays at full brightness: the belly's repeats keep it awake.
+2. **Blue dot.** Press **RESET** on the belly and then **BOOT** within a second or two, while it is still booting and before it joins your Wi-Fi: the belly enters Wi-Fi setup. Press **BOOT** again to start the belly's audio test: a blue dot appears under Anduril. Press **BOOT** once more: the dot goes away.
+3. **Head reboot.** Start the audio test again (one press of **BOOT**), then unplug the head's USB cable and plug it back. Right after the red alignment square, the blue dot is back: the head asked the belly for its state. Press **BOOT** to end the test and **RESET** to leave Wi-Fi setup.
+4. **Belly unplugged.** Unplug the belly's USB cable. Within 15 seconds the head dims, with Anduril still moving. Plug the belly back: the head returns to full brightness as soon as the belly boots.
 
-The blue dot while you talk and the green dot while Narsil answers need the voice server of [`server/`](../server/README.md).
+The blue dot while you talk and the green dot while Anduril answers need the voice server of [`server/`](../server/README.md).
 
-If the head never changes and dims after 15 seconds, swap the two data wires. The belly's log (see [Logs](#logs)) prints `Head link on UART1` at boot and `Head: pose …, voice …` at every change; the head's log prints `showing stage … pose … voice …`.
+If the head dims 15 seconds after every boot, swap the two data wires. The belly's log (see [Logs](#logs)) prints `Head link on UART1` at boot and `Head: pose …, voice …` at every change; the head's log prints `belly says stage … pose … voice …`, which also shows the pose changes: booting gives `trabajando`, **BOOT** while it waits for its server gives `parada`, and "Hi ESP" without a server gives a moment of `trabajando`.
 
 ## Logs
 
@@ -185,4 +186,4 @@ The belly's side of the head link lives in `main/narsil/`. Three small hooks in 
 
 ## License
 
-MIT, like Xiaozhi (see [`LICENSE`](../LICENSE)). The head's `faces.bin` is made from narsil-pet's art and is GPL-3.0-or-later; see [`head/README.md`](../head/README.md).
+MIT, like Xiaozhi (see [`LICENSE`](../LICENSE)). The head's art and where it comes from are described in [`head/README.md`](../head/README.md).
