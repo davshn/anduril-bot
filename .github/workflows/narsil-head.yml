@@ -35,6 +35,11 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v7
 
+      - name: Test animation code on the host
+        run: |
+          gcc -std=c11 -Wall -Wextra -Werror -Ihead/main -o "$RUNNER_TEMP/test_anduril" head/tools/test_anduril.c head/main/anduril.c -lm
+          "$RUNNER_TEMP/test_anduril" head/main/anduril.bin
+
       - name: Restore ccache
         uses: actions/cache@v6
         with:

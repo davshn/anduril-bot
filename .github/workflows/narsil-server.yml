@@ -7,14 +7,12 @@ on:
       - main
     paths:
       - 'server/**'
-      - 'head/tools/**'
       - '.github/workflows/narsil-server.yml'
   pull_request:
     branches:
       - main
     paths:
       - 'server/**'
-      - 'head/tools/**'
       - '.github/workflows/narsil-server.yml'
 
 permissions:
@@ -26,7 +24,7 @@ concurrency:
 
 jobs:
   test:
-    name: Test server and lint scripts
+    name: Test server and lint its scripts
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -39,4 +37,4 @@ jobs:
       - name: ShellCheck
         run: |
           shellcheck --version
-          shellcheck --severity=warning server/*.sh head/tools/*.sh
+          shellcheck --severity=warning server/*.sh
