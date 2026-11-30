@@ -4,7 +4,7 @@ The belly records, compresses and plays; the listening, thinking and speaking ha
 
 | Step               | Provider                                  | Account you need                                |
 | ------------------ | ----------------------------------------- | ----------------------------------------------- |
-| Speech recognition | `GroqASR` (`whisper-large-v3-turbo`)      | Groq, free tier                                 |
+| Speech recognition | `GroqASR` (`whisper-large-v3-turbo`, Spanish), through `providers/groq/groq.py` | Groq, free tier                                 |
 | Language model     | Claude Haiku 5.5, through `providers/claude/claude.py` | Claude Console organization, linked to the Max plan's API credits |
 | Speech synthesis   | `EdgeTTS`, voice `es-MX-DaliaNeural`      | None                                            |
 
@@ -54,6 +54,16 @@ One thing does not leave, on purpose. The server's prompt template asks for the 
 - On the paid tier it costs $0.04 per hour of audio, with a minimum of 10 seconds per request ([speech-to-text docs](https://console.groq.com/docs/speech-to-text)).
 
 Create the key at [console.groq.com/keys](https://console.groq.com/keys) and put it in `ASR.GroqASR.api_key`.
+
+The server's own `GroqASR` (`core/providers/asr/openai.py` in the image) sends only the model, so Whisper guesses the language of every sentence. Groq's [speech-to-text docs](https://console.groq.com/docs/speech-to-text) say that "supplying the input language in ISO-639-1 format will improve accuracy and latency". So `providers/groq/groq.py`, mounted into the image as the `groq` ASR type, extends that provider to send `language` too, and the example config sets `type: groq` and `language: es`. Without `language`, it sends none, like the original.
+
+To check which language the server sends, without printing the rest of the log (it holds the belly's token):
+
+```sh
+docker compose logs xiaozhi-esp32-server 2>&1 | grep -F "ASR language"
+```
+
+It prints `ASR language: es`, or `ASR language: auto` when `language` is not set. No line means `type: groq` is missing and the original provider is running.
 
 The Claude API cannot do this step: Anthropic's [models overview](https://platform.claude.com/docs/en/about-claude/models/overview) lists "text and image input, text output" for all current models, and no audio input.
 
@@ -129,7 +139,7 @@ cd ~/anduril-bot && git pull
 cd server && docker compose up -d --build
 ```
 
-Your `server.env` and `data/` are not tracked, so a pull leaves them alone. Before moving to a newer server image in the `Dockerfile`, read its `config.yaml` for new settings, as the server's deployment guide asks.
+Your `server.env` and `data/` are not tracked, so a pull leaves them alone, and a new setting in `config.example.yaml` reaches the VM only when you add it to `data/.config.yaml` yourself. For example, a server set up before Spanish was pinned needs `type: groq` and `language: es` under `ASR.GroqASR`. Before moving to a newer server image in the `Dockerfile`, read its `config.yaml` for new settings, as the server's deployment guide asks.
 
 ## Test locally
 
@@ -151,7 +161,7 @@ The server starts without real keys; only a conversation needs them. `docker com
 
 ## Host tests
 
-The provider's conversion and request logic has unit tests that need no SDK and no key:
+The Claude and Groq providers' request logic has unit tests that need no SDK, no server image and no key:
 
 ```sh
 python -m unittest discover -s server/tests -v

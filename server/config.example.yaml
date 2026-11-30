@@ -15,7 +15,9 @@ selected_module:
 
 ASR:
   GroqASR:
+    type: groq
     api_key: gsk_EXAMPLE_not_a_real_key
+    language: es
   VoskASR:
     model_path: models/vosk/vosk-model-small-es-0.42
 
