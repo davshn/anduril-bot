@@ -16,7 +16,7 @@ class ASRProvider(OpenAIASRProvider):
     def __init__(self, config: dict, delete_audio_file: bool):
         super().__init__(config, delete_audio_file)
         self.language = config.get("language") or None
-        self.timeout = config.get("timeout") or DEFAULT_TIMEOUT_SECONDS
+        self.timeout = float(config.get("timeout") or DEFAULT_TIMEOUT_SECONDS)
         logger.bind(tag=TAG).info(f"ASR language: {self.language or 'auto'}")
 
     def _transcribe(self, file_path, data):

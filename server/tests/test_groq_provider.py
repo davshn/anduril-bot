@@ -163,6 +163,13 @@ class GroqProviderTest(unittest.TestCase):
         self.transcribe(provider)
         self.assertEqual(REQUESTS.calls[0]["timeout"], 30)
 
+    def test_a_quoted_timeout_is_a_number_and_a_bad_one_fails_at_startup(self):
+        provider = self.make(language="es", timeout="30")
+        self.transcribe(provider)
+        self.assertEqual(REQUESTS.calls[0]["timeout"], 30.0)
+        with self.assertRaises(ValueError):
+            self.make(language="es", timeout="soon")
+
     def test_timeout_returns_no_text_and_logs_it_without_the_key(self):
         def time_out():
             raise FakeTimeout("Read timed out. (read timeout=15)")
