@@ -11,7 +11,7 @@ This README lives in `.github/` so that Xiaozhi's own `README.md` stays untouche
 ## Current milestone: both boards run
 
 - The belly runs Xiaozhi built for the 4.3-inch board in Spanish (`es-ES`, wake word "Hi ESP"), with one fix to boot on ESP-IDF 6 (see [Syncing with Xiaozhi](#syncing-with-xiaozhi)). It joins your Wi-Fi and talks to the bot's own voice server, deployed from [`server/`](../server/README.md).
-- The head shows Anduril, Narsil's earth-serpent sister, under the cube: a red alignment square for three seconds, then her face animated on black (floating, blinking, glowing gems), mirrored for the prism.
+- The head shows Anduril, Narsil's earth-serpent sister, under the cube: her face animated on black (floating, blinking, glowing gems), mirrored for the prism, with a red alignment square for the first ten seconds and again on each press of its BOOT button.
 
 Three Dupont wires join the two boards, so the head follows the belly: a dot shows under Anduril when the belly listens or speaks, and the head dims when the belly goes quiet (see [Belly to head link](#belly-to-head-link)). Each board still gets its own USB-C data cable.
 
@@ -57,6 +57,14 @@ docker run --rm -v ${PWD}:/project -w /project -e HOME=/tmp -e IDF_GIT_SAFE_DIR=
 
 The result is `build/merged-binary.bin`. The first build downloads the image and the components; on Windows it takes close to an hour, because Docker reads the mounted folder slowly. After a change of ESP-IDF version, run `idf.py fullclean` in the container before building again.
 
+To build in about 16 minutes instead of close to an hour, copy the repository into the container's own filesystem, build there, and copy only the result back. Every run starts from a clean build, and it leaves no `managed_components` on the PC, so the [wake word script](#wake-word-anduril-test) needs a regular build first:
+
+```powershell
+docker run --rm -v ${PWD}:/src -e HOME=/tmp -e IDF_GIT_SAFE_DIR=/project `
+  espressif/idf:release-v6.1 `
+  sh -c 'mkdir /project && tar -C /src --exclude=./build --exclude=./managed_components -cf - . | tar -C /project -xf - && cd /project && python scripts/build.py waveshare/esp32-p4-wifi6-touch-lcd -c narsil.json --name esp32-p4-wifi6-touch-lcd-4.3 --language es-ES && mkdir -p /src/build && cp build/merged-binary.bin /src/build/'
+```
+
 ### 3. Flash
 
 ```powershell
@@ -93,13 +101,13 @@ docker run --rm -v ${PWD}:/project -w /project/head -e HOME=/tmp -e IDF_GIT_SAFE
 
 ### 3. Check the alignment
 
-The head boots right after flashing, so the red square is usually gone before the cube is in place. Put the cube on the screen first, then unplug the head's USB cable and plug it back in. Look at it from the front, at eye level.
+Put the cube on the screen, then press the head's **BOOT** button: the red square shows again for ten seconds; press it again whenever you need it. Look at it from the front, at eye level.
 
 1. Turn the cube on the screen until the image looks bright from the front. A dim image means the cube is turned the wrong way: its diagonal face is throwing the reflection to another side. Only check with the cube in the bright position; from any other side, left, right, up and down can be swapped.
-2. For three seconds Anduril sits in the middle with a red square in a corner.
+2. Anduril floats in the middle with a red square in a corner.
 3. The red square must appear in the **top-left** corner as you see it in the cube. In any other corner one or both mirror axes are wrong. Tell us which corner you see and the firmware gets adjusted.
 4. Anduril's face is upright and centered, with no glowing rectangle around her and no band of noise at an edge. From the side you see the desk through the cube.
-5. After the red square goes away she floats gently up and down, blinks every few seconds, and the gems on her hood pulse. Smooth motion with no tearing band means the frame rate holds.
+5. After ten seconds the red square goes away. She keeps floating gently up and down, blinks every few seconds, and the gems on her hood pulse. Smooth motion with no tearing band means the frame rate holds.
 
 If the colors look like a negative, or red and blue are swapped, report that too: both are one-line changes in `head/main/main.c`.
 
@@ -135,7 +143,7 @@ The head animates Anduril all the time. The link adds a dot under her and contro
 | Speaking                                           | `parada`     | green |
 | Fatal error                                        | `error`      | none  |
 
-The belly sends a line whenever this changes and every five seconds anyway. After 15 seconds without a valid line the head dims to 20 %, still animating. The pose and the stage (always 1 for now) travel on the link and show in the head's log, but the head has one face, so they do not change the picture yet.
+The belly sends a line whenever this changes and every five seconds anyway. After 15 seconds without a valid line the head dims to 20 %, still animating; a press of the head's **BOOT** button brings it back to full brightness for another 15 seconds. The pose and the stage (always 1 for now) travel on the link and show in the head's log, but the head has one face, so they do not change the picture yet.
 
 ### Check it
 
@@ -143,7 +151,7 @@ With both boards wired and powered, on the head's cube:
 
 1. **Link alive.** Press **RESET** on the belly, wait for it to boot, then leave it alone for a minute. The head stays at full brightness: the belly's repeats keep it awake.
 2. **Blue dot.** Press **RESET** on the belly and then **BOOT** within a second or two, while it is still booting and before it joins your Wi-Fi: the belly enters Wi-Fi setup. Press **BOOT** again to start the belly's audio test: a blue dot appears under Anduril. Press **BOOT** once more: the dot goes away.
-3. **Head reboot.** Start the audio test again (one press of **BOOT**), then unplug the head's USB cable and plug it back. Right after the red alignment square, the blue dot is back: the head asked the belly for its state. Press **BOOT** to end the test and **RESET** to leave Wi-Fi setup.
+3. **Head reboot.** Start the audio test again (one press of **BOOT**), then unplug the head's USB cable and plug it back. Right after boot, while the red alignment square still shows, the blue dot is back: the head asked the belly for its state. Press **BOOT** to end the test and **RESET** to leave Wi-Fi setup.
 4. **Belly unplugged.** Unplug the belly's USB cable. Within 15 seconds the head dims, with Anduril still moving. Plug the belly back: the head returns to full brightness as soon as the belly boots.
 
 The blue dot while you talk and the green dot while Anduril answers need the voice server of [`server/`](../server/README.md).
