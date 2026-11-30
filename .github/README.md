@@ -1,26 +1,100 @@
-# anduril-bot
+# Anduril
 
-Firmware for the Narsil desk bot, built in the workshop at [narsil.davshn.tech/es/bot](https://narsil.davshn.tech/es/bot). The workshop calls this repository `narsil-bot`; it is named `anduril-bot` so the robot gets a name of its own, distinct from the Narsil assistant on the computer, and "Anduril" will be its wake word in a later milestone. Its head shows Anduril, Narsil's earth-serpent sister.
+<p align="center">
+  <img src="../concepts/anduril/anduril-head-animation.gif" width="200" alt="Anduril floating, blinking, with her hood gems pulsing">
+</p>
 
-- **Belly**: Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3. It runs [Xiaozhi](https://github.com/78/xiaozhi-esp32), and this repository is a fork of it: the root of the tree is Xiaozhi.
-- **Head**: ESP32-S3-LCD-1.3-C under its prism cube, with its own firmware in [`head/`](../head/).
-- **Voice server**: xinnan-tech's xiaozhi-esp32-server on an Oracle Cloud VM, with Claude as the brain, deployed from [`server/`](../server/README.md).
+> **Narsil Workshop · [narsil.davshn.tech/en/bot](https://narsil.davshn.tech/en/bot)**
+>
+> A free workshop, in English, Spanish, Italian, French, and Brazilian Portuguese, that teaches step by step how to build this desk bot: an ESP32-P4 touch screen in the belly and a holographic ESP32-S3 head, talking through Xiaozhi and Claude on your own server. No sign-up, no analytics, and it never asks for tokens or keys. The workshop calls this repository `narsil-bot`.
 
-This README lives in `.github/` so that Xiaozhi's own `README.md` stays untouched and merges from upstream stay clean.
+Anduril is a chibi earth serpent who lives on your desk: a king cobra of wood and moss, with a leafy hood, big amber eyes, and two faceted amber gems where other cobras have eye spots. You talk to her and she answers out loud, with Claude as her brain. Her face floats inside a glass prism cube above her body, as if she were a hologram, and her body is a touch screen that will show what [Narsil](https://github.com/davshn/narsil-pet), her sea-serpent sister on your computer, is doing.
 
-## Current milestone: both boards run
+Her name comes from *The Lord of the Rings*: Andúril is Narsil reforged, the broken sword made whole again. Narsil lives in the Claude Code prompt; Anduril is Narsil forged into a body of earth and amber.
 
-- The belly runs Xiaozhi built for the 4.3-inch board in Spanish (`es-ES`, wake word "Hi ESP"), with one fix to boot on ESP-IDF 6 (see [Syncing with Xiaozhi](#syncing-with-xiaozhi)). It joins your Wi-Fi and talks to the bot's own voice server, deployed from [`server/`](../server/README.md).
-- The head shows Anduril, Narsil's earth-serpent sister, under the cube: her face animated on black (floating, blinking, glowing gems), mirrored for the prism, with a red alignment square for the first ten seconds and again on each press of its BOOT button.
+It is **open source** firmware, released under the [MIT](#license) license, and a fork of [Xiaozhi](https://github.com/78/xiaozhi-esp32): the root of this tree is Xiaozhi, and Anduril's own parts live beside it.
 
-Three Dupont wires join the two boards, so the head follows the belly: a dot shows under Anduril when the belly listens or speaks, and the head dims when the belly goes quiet (see [Belly to head link](#belly-to-head-link)). Each board still gets its own USB-C data cable.
+> **Language note:** Anduril listens and speaks in Spanish, and the poses she receives from the belly keep their Spanish names (`parada`, `trabajando`, `necesita`…). This README shows them as they appear in the code, with their English meaning next to them.
 
-## What you need on the PC
+## Contents
+
+- [What Anduril does](#what-anduril-does)
+- [How she looks](#how-she-looks)
+- [What you need](#what-you-need)
+- [Installation](#installation)
+  - [1. Choose her voice server](#1-choose-her-voice-server)
+  - [2. The belly](#2-the-belly)
+  - [3. The head](#3-the-head)
+  - [4. Join belly and head](#4-join-belly-and-head)
+- [Logs](#logs)
+- [Wake word "Anduril" (test)](#wake-word-anduril-test)
+- [Syncing with Xiaozhi](#syncing-with-xiaozhi)
+- [Development](#development)
+- [Other Narsil projects](#other-narsil-projects)
+- [License](#license)
+
+## What Anduril does
+
+Anduril is two boards joined by three wires. The **belly** does everything that touches the network and holds every secret; the **head** only draws what the belly tells it.
+
+| Part | Board | Job |
+| --- | --- | --- |
+| **Belly** | Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 | Listens, talks to the voice server, plays the answer, and tells the head what to show. Runs Xiaozhi. |
+| **Head** | ESP32-S3-LCD-1.3-C under its prism cube | Draws Anduril's face, mirrored for the prism. Its own firmware lives in [`head/`](../head/README.md). |
+| **Voice server** | Your own VM, or Xiaozhi's official service | Turns your voice into text, asks the brain, and speaks the answer back. See [Choose her voice server](#1-choose-her-voice-server). |
+
+### What she does today
+
+- **She talks.** Say the wake word, "Hi ESP", and ask her anything in Spanish. On your own server, Claude answers and an Edge voice (`es-MX-DaliaNeural`) says it.
+- **She has a face.** Under the cube, Anduril floats gently up and down, blinks every few seconds (every third blink is a double one), and the gems on her hood pulse with amber light.
+- **Her face follows her body.** A blue dot shows under her while she listens and a green one while she speaks. When the belly goes quiet, the head dims to 20 % and keeps animating; it lights up again as soon as the belly is back.
+
+### What she will do
+
+Each item is a guide of the [workshop's bot path](https://narsil.davshn.tech/en/bot). They are not built in this repository yet.
+
+| Feature | What it adds |
+| --- | --- |
+| **Her own name** | "Anduril" as the wake word, instead of "Hi ESP". The candidates are being tested: see [Wake word "Anduril"](#wake-word-anduril-test). |
+| **Her own voice** | A personality of her own in the server's prompt. Today the server speaks with Narsil's (`server/config.example.yaml`). |
+| **Narsil's alerts** | The belly follows the same ntfy topic as Narsil's phone alerts, so you see when a Claude Code conversation finishes, needs you, or fails. |
+| **Your pull requests** | The belly lists the GitHub pull requests waiting for your review, with a read-only token. |
+| **Her own screen** | A belly screen of her own: a status strip, the alerts, the pull requests, and a settings screen. |
+| **One pose per state** | A face for each pose the belly already sends: **parada** (idle), **trabajando** (working), **necesita** (needs you), **terminado** (done), and **error**. |
+
+Later, the server's MCP endpoint and Home Assistant plugin could let her control your home; that is a milestone of its own.
+
+## How she looks
+
+The prism reflects the screen, and black reflects nothing, so black is transparent and her face seems to float inside the cube. The art is brightened on purpose: dark browns and greens look dim through the glass.
+
+| Moment | Under the cube |
+| --- | :---: |
+| **Awake**: floating, her gems pulsing | <img src="../head/art/anduril-open.png" width="140" alt="Anduril with her eyes open"> |
+| **Blink**: every few seconds | <img src="../head/art/anduril-blink.png" width="140" alt="Anduril blinking"> |
+| **Listening** | Her face, with a blue dot under her |
+| **Speaking** | Her face, with a green dot under her |
+| **Belly quiet** | Her face at 20 % brightness, still moving |
+| **Alignment** | A red square in a corner, for ten seconds after boot and after each press of the head's **BOOT** button |
+
+The video in [`concepts/anduril/`](../concepts/anduril/) shows the animation as the head draws it. The concept sheets beside it show how her design was chosen.
+
+## What you need
+
+### The parts
+
+- 1 × Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 (the belly).
+- 1 × ESP32-S3-LCD-1.3-C, with its case and prism cube (the head).
+- 3 × female-female Dupont wires.
+- 1 × speaker with a GH1.25 2-pin plug, 8 Ω 2 W. The microphones are already on the belly.
+- 2 × USB-C **data** cables, one per board. Charge-only cables have no data lines.
+
+### On the PC
 
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/), to build. ESP-IDF itself runs in Espressif's image `espressif/idf:release-v6.1`, the `release/v6.1` branch that Xiaozhi requires.
 - [esptool](https://github.com/espressif/esptool/releases), to flash from Windows: download `esptool-<version>-windows-amd64.zip` from the latest release and unzip it. Docker on Windows cannot reach USB serial ports, so flashing happens outside the container.
 
-Find each board's COM port in Device Manager: unplug the board, plug it back in, and the port that disappears and comes back is the one. If no port appears, try another cable; charge-only cables have no data lines.
+Find each board's COM port in Device Manager: unplug the board, plug it back in, and the port that disappears and comes back is the one. If no port appears, try another cable.
 
 All commands below run in PowerShell from the root of this repository. They call esptool through `$esptool`; set it once per PowerShell window to where you unzipped it, for example:
 
@@ -28,9 +102,45 @@ All commands below run in PowerShell from the root of this repository. They call
 $esptool = "$env:USERPROFILE\Downloads\esptool-v5.7.0-windows-amd64\esptool-windows-amd64\esptool.exe"
 ```
 
-## Belly
+## Installation
 
-### 1. Check the chip revision
+Four steps: pick where her voice is processed, flash the belly, flash the head, and wire them together. The belly and the head work on their own, so you can stop after any step and check it.
+
+### 1. Choose her voice server
+
+The belly records, compresses, and plays; listening, thinking, and speaking happen on a server. The only difference between the two choices is the **OTA URL** you type on the belly at its first boot.
+
+| | Your own server (recommended) | Xiaozhi's official service |
+| --- | --- | --- |
+| **Brain** | Claude (`claude-haiku-5-5`) | The models xiaozhi.me offers, such as Qwen |
+| **Where it runs** | An Oracle Cloud Always Free VM, behind Caddy and TLS | xiaozhi.me's servers |
+| **Accounts** | Oracle Cloud, Groq (speech recognition, free tier), and a Claude Console organization | A xiaozhi.me account |
+| **Personality** | The prompt in `data/.config.yaml`, in Spanish | The role you set up in the xiaozhi.me console |
+| **What leaves your home** | Audio to Groq (or nothing, with Vosk on the VM), text to Anthropic, answers to Microsoft's Edge voice | Your audio and your conversation, to xiaozhi.me |
+| **Cost** | Free tiers, and the monthly API credits of a Claude Max plan | Free for personal use, as Xiaozhi's README says |
+| **OTA URL on the belly** | `https://<your domain>/<path secret>/xiaozhi/ota/` | Leave the field empty |
+| **Setup time** | About an hour | A few minutes |
+
+#### Your own server
+
+Everything is in [`server/`](../server/README.md): the accounts, how the server is protected, what leaves the VM, and the deploy. In short:
+
+1. Create the VM, open port 443, and point a domain at it.
+2. Clone this repository on the VM and run `server/setup-vm.sh`. It installs Docker and creates the config files with a fresh path secret and token key.
+3. Fill in your domain, the Groq key, and the Anthropic key, and start it with `docker compose up -d --build`.
+4. Open `https://<your domain>/<path secret>/xiaozhi/ota/` in a browser: it answers that the OTA interface is working. That is the URL the belly needs.
+
+The path secret lives only in the belly and on the VM, never in this repository.
+
+#### Xiaozhi's official service
+
+Nothing to deploy. Leave the OTA URL empty at the belly's first boot; the belly reaches xiaozhi.me, shows an activation code on its screen, and waits. Sign in at [xiaozhi.me](https://xiaozhi.me), open the console, add a device, and type the code. There you pick the model and write her role; Claude and this repository's server settings do not apply.
+
+You can switch later: open the belly's Wi-Fi setup again and change the OTA URL. Going from xiaozhi.me to your own server also needs the settings partition erased, as in [Keep the board off xiaozhi.me](#1-keep-the-board-off-xiaozhime).
+
+### 2. The belly
+
+#### Check the chip revision
 
 Plug the belly in through its Type-C port marked **USB to UART** (not the OTG one) and run, with your port:
 
@@ -45,7 +155,7 @@ esptool prints the chip and its revision, for example `Chip type: ESP32-P4 (revi
 | below v3  | `esp32-p4-wifi6-touch-lcd-4.3`  |
 | v3.x      | `esp32-p4x-wifi6-touch-lcd-4.3` |
 
-### 2. Build
+#### Build the belly
 
 Replace the `--name` value with your variant. `-c narsil.json` picks the bot's own build variants (see [Syncing with Xiaozhi](#syncing-with-xiaozhi)); without it the belly boots in a loop.
 
@@ -57,7 +167,7 @@ docker run --rm -v ${PWD}:/project -w /project -e HOME=/tmp -e IDF_GIT_SAFE_DIR=
 
 The result is `build/merged-binary.bin`. The first build downloads the image and the components; on Windows it takes close to an hour, because Docker reads the mounted folder slowly. After a change of ESP-IDF version, run `idf.py fullclean` in the container before building again.
 
-To build in about 16 minutes instead of close to an hour, copy the repository into the container's own filesystem, build there, and copy only the result back. Every run starts from a clean build, and it leaves no `managed_components` on the PC, so the [wake word script](#wake-word-anduril-test) needs a regular build first:
+To build in about 16 minutes instead, copy the repository into the container's own filesystem, build there, and copy only the result back. Every run starts from a clean build, and it leaves no `managed_components` on the PC, so the [wake word script](#wake-word-anduril-test) needs a regular build first:
 
 ```powershell
 docker run --rm -v ${PWD}:/src -e HOME=/tmp -e IDF_GIT_SAFE_DIR=/project `
@@ -65,7 +175,7 @@ docker run --rm -v ${PWD}:/src -e HOME=/tmp -e IDF_GIT_SAFE_DIR=/project `
   sh -c 'mkdir /project && tar -C /src --exclude=./build --exclude=./managed_components -cf - . | tar -C /project -xf - && cd /project && python scripts/build.py waveshare/esp32-p4-wifi6-touch-lcd -c narsil.json --name esp32-p4-wifi6-touch-lcd-4.3 --language es-ES && mkdir -p /src/build && cp build/merged-binary.bin /src/build/'
 ```
 
-### 3. Flash
+#### Flash the belly
 
 ```powershell
 & $esptool --port COM5 write-flash 0x0 build/merged-binary.bin
@@ -73,17 +183,18 @@ docker run --rm -v ${PWD}:/src -e HOME=/tmp -e IDF_GIT_SAFE_DIR=/project `
 
 If the board does not answer, hold **BOOT**, press **RESET**, release **BOOT**, and try again.
 
-### 4. First boot
+#### First boot
 
-1. Plug the speaker (8 Ω 2 W, GH1.25 plug) into the belly's speaker connector.
+1. Plug the speaker into the belly's speaker connector.
 2. On your phone, join the Wi-Fi network `Xiaozhi-` followed by four characters.
-3. Open `http://192.168.4.1`, choose your Wi-Fi network, enter its password and save.
-4. In the **Advanced** tab, type the OTA URL of the bot's own voice server, set up in [`server/`](../server/README.md): `https://<your domain>/<path secret>/xiaozhi/ota/`. With the field empty, the belly reaches Xiaozhi's official service, shows an activation code for [xiaozhi.me](https://xiaozhi.me) and waits there; the bot does not use a xiaozhi.me account. The OTA URL is saved on the device and never in this repository.
-5. With the voice server running, say "Hi ESP": the belly switches to listening and answers.
+3. Open `http://192.168.4.1`, choose your Wi-Fi network, enter its password, and save.
+4. In the **Advanced** tab, set the OTA URL of the server you chose in [step 1](#1-choose-her-voice-server): your own server's URL, or nothing for xiaozhi.me. It is saved on the device and never in this repository.
+5. On xiaozhi.me, bind the activation code the belly shows. On your own server there is no code: the belly goes straight to idle.
+6. Say "Hi ESP": the belly switches to listening and answers.
 
-## Head
+### 3. The head
 
-### 1. Build
+#### Build the head
 
 ```powershell
 docker run --rm -v ${PWD}:/project -w /project/head -e HOME=/tmp -e IDF_GIT_SAFE_DIR=/project `
@@ -93,29 +204,29 @@ docker run --rm -v ${PWD}:/project -w /project/head -e HOME=/tmp -e IDF_GIT_SAFE
 
 `set-target` is only needed the first time. The result is `head/build/merged-binary.bin`, in a few minutes.
 
-### 2. Flash
+#### Flash the head
 
 ```powershell
 & $esptool --port COM6 write-flash 0x0 head/build/merged-binary.bin
 ```
 
-### 3. Check the alignment
+#### Check the alignment
 
 Put the cube on the screen, then press the head's **BOOT** button: the red square shows again for ten seconds; press it again whenever you need it. Look at it from the front, at eye level.
 
-1. Turn the cube on the screen until the image looks bright from the front. A dim image means the cube is turned the wrong way: its diagonal face is throwing the reflection to another side. Only check with the cube in the bright position; from any other side, left, right, up and down can be swapped.
+1. Turn the cube on the screen until the image looks bright from the front. A dim image means the cube is turned the wrong way: its diagonal face is throwing the reflection to another side. Only check with the cube in the bright position; from any other side, left, right, up, and down can be swapped.
 2. Anduril floats in the middle with a red square in a corner.
 3. The red square must appear in the **top-left** corner as you see it in the cube. In any other corner one or both mirror axes are wrong. Tell us which corner you see and the firmware gets adjusted.
-4. Anduril's face is upright and centered, with no glowing rectangle around her and no band of noise at an edge. From the side you see the desk through the cube.
-5. After ten seconds the red square goes away. She keeps floating gently up and down, blinks every few seconds, and the gems on her hood pulse. Smooth motion with no tearing band means the frame rate holds.
+4. Her face is upright and centered, with no glowing rectangle around her and no band of noise at an edge. From the side you see the desk through the cube.
+5. After ten seconds the red square goes away. She keeps floating, blinks every few seconds, and her gems pulse. Smooth motion with no tearing band means the frame rate holds.
 
 If the colors look like a negative, or red and blue are swapped, report that too: both are one-line changes in `head/main/main.c`.
 
-## Belly to head link
+### 4. Join belly and head
 
-The belly tells the head what to draw over a serial link (UART1, 115200 baud, 8N1), in short text lines such as `$N1,P,trabajando,1*38`. Both boards need the firmware of this repository built and flashed as above.
+The belly tells the head what to draw over a serial link (UART1, 115200 baud, 8N1), in short text lines such as `$N1,P,trabajando,1*38`. Both boards need the firmware of this repository, built and flashed as above.
 
-### Wiring
+#### Wiring
 
 Unplug both USB cables first, then connect three female-female Dupont wires between the belly's 40-pin header and the head's pins:
 
@@ -129,23 +240,23 @@ Never connect the 3V3 pins: each board is powered by its own USB cable. TX goes 
 
 Keep both boards powered while the wires are in place. The head releases its TX wire after its boot message, but the belly drives its TX wire all the time, and a powered pin wired to an unpowered chip can feed it through its protection diodes.
 
-### What the head shows
+#### What the head shows
 
 The head animates Anduril all the time. The link adds a dot under her and controls the backlight:
 
-| Belly (Xiaozhi state)                              | Pose sent    | Dot   |
-| -------------------------------------------------- | ------------ | ----- |
-| Booting, checking its server, connecting, updating | `trabajando` | none  |
-| Wi-Fi setup mode                                   | `necesita`   | none  |
-| Audio test (in Wi-Fi setup mode)                   | `necesita`   | blue  |
-| Idle                                               | `parada`     | none  |
-| Listening                                          | `parada`     | blue  |
-| Speaking                                           | `parada`     | green |
-| Fatal error                                        | `error`      | none  |
+| Belly (Xiaozhi state)                              | Pose sent                  | Dot   |
+| -------------------------------------------------- | -------------------------- | ----- |
+| Booting, checking its server, connecting, updating | `trabajando` (working)     | none  |
+| Wi-Fi setup mode                                   | `necesita` (needs you)     | none  |
+| Audio test (in Wi-Fi setup mode)                   | `necesita` (needs you)     | blue  |
+| Idle                                               | `parada` (idle)            | none  |
+| Listening                                          | `parada` (idle)            | blue  |
+| Speaking                                           | `parada` (idle)            | green |
+| Fatal error                                        | `error`                    | none  |
 
 The belly sends a line whenever this changes and every five seconds anyway. After 15 seconds without a valid line the head dims to 20 %, still animating; a press of the head's **BOOT** button brings it back to full brightness for another 15 seconds. The pose and the stage (always 1 for now) travel on the link and show in the head's log, but the head has one face, so they do not change the picture yet.
 
-### Check it
+#### Check it
 
 With both boards wired and powered, on the head's cube:
 
@@ -154,7 +265,7 @@ With both boards wired and powered, on the head's cube:
 3. **Head reboot.** Start the audio test again (one press of **BOOT**), then unplug the head's USB cable and plug it back. Right after boot, while the red alignment square still shows, the blue dot is back: the head asked the belly for its state. Press **BOOT** to end the test and **RESET** to leave Wi-Fi setup.
 4. **Belly unplugged.** Unplug the belly's USB cable. Within 15 seconds the head dims, with Anduril still moving. Plug the belly back: the head returns to full brightness as soon as the belly boots.
 
-The blue dot while you talk and the green dot while Anduril answers need the voice server of [`server/`](../server/README.md).
+The blue dot while you talk and the green dot while she answers need a voice server from [step 1](#1-choose-her-voice-server).
 
 If the head dims 15 seconds after every boot, swap the two data wires. The belly's log (see [Logs](#logs)) prints `Head link on UART1` at boot and `Head: pose …, voice …` at every change; the head's log prints `belly says stage … pose … voice …`, which also shows the pose changes: booting gives `trabajando`, **BOOT** while it waits for its server gives `parada`, and "Hi ESP" without a server gives a moment of `trabajando`.
 
@@ -178,7 +289,7 @@ Leave the monitor with `Ctrl+]`. For the head, share `COM6` instead and use `-w 
 
 ## Wake word "Anduril" (test)
 
-The app is the same for every wake word: the detector, its phrases and its threshold live in the `assets` partition at `0x800000`. `scripts/narsil_wake_word.py` turns the build's `build/generated_assets.bin` into one image per candidate, so switching candidates only rewrites that partition.
+The app is the same for every wake word: the detector, its phrases, and its threshold live in the `assets` partition at `0x800000`. `scripts/narsil_wake_word.py` turns the build's `build/generated_assets.bin` into one image per candidate, so switching candidates only rewrites that partition.
 
 | Image | Model | Phrases |
 | ----- | ----- | ------- |
@@ -186,7 +297,7 @@ The app is the same for every wake word: the detector, its phrases and its thres
 | `build/anduril/anduril-cn.bin` | MultiNet7 Chinese | `an du li er`, `an du li` |
 | `build/anduril/hiesp.bin` | WakeNet (stock) | Hi ESP |
 
-After a [belly build](#2-build), run the script in the same container. It writes the three images with threshold 0.20:
+After a [belly build](#build-the-belly), run the script in the same container. It writes the three images with threshold 0.20:
 
 ```powershell
 docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
@@ -204,7 +315,7 @@ The script reads the models from `managed_components/espressif__esp-sr/model`, w
 
 ### 1. Keep the board off xiaozhi.me
 
-Until the own server is up, the belly would talk to xiaozhi.me. A saved OTA URL that leads nowhere stops that, but an earlier answer from xiaozhi.me may have left its MQTT server in the board's settings. Erase the settings partition (this also forgets the Wi-Fi network):
+Without a working server, the belly would talk to xiaozhi.me. A saved OTA URL that leads nowhere stops that, but an earlier answer from xiaozhi.me may have left its MQTT server in the board's settings. Erase the settings partition (this also forgets the Wi-Fi network):
 
 ```powershell
 & $esptool --port COM5 erase-region 0x9000 0x4000
@@ -235,15 +346,17 @@ Custom wake word detected: command_id=1, string=anduril, prob=0.412345
 ### 3. Test
 
 1. Say "Andúril" 20 times at 1 m and 20 times at 3 m. Note how many are detected and which `command_id` fires.
-2. Talk for 10 minutes as usual, in Spanish, to people and to Claude, with the TV on, and say "Narsil", "anduve" and "Andorra". Note every detection.
+2. Talk for 10 minutes as usual, in Spanish, to people and to Claude, with the TV on, and say "Narsil", "anduve", and "Andorra". Note every detection.
 3. Repeat with `anduril-cn.bin`, and with a lower threshold if the word is missed or a higher one if it wakes by mistake.
 
 ### 4. Go back
 
 - Hi ESP: `& $esptool --port COM5 write-flash 0x800000 build/anduril/hiesp.bin`.
-- OTA URL: erase the settings partition again (step 1) and, in the Wi-Fi page, set the own server's OTA URL. A blank field means the default server, xiaozhi.me.
+- OTA URL: erase the settings partition again (step 1) and, in the Wi-Fi page, set your voice server's OTA URL. A blank field means the default server, xiaozhi.me.
 
 ## Syncing with Xiaozhi
+
+This README lives in `.github/` so that Xiaozhi's own `README.md` stays untouched and merges from upstream stay clean.
 
 Add Xiaozhi as the `upstream` remote once, then merge it whenever you want its changes:
 
@@ -253,12 +366,50 @@ git fetch upstream
 git merge upstream/main
 ```
 
-Narsil's own changes go in new files or in `head/`, never over an existing board's configuration: Xiaozhi's custom board guide warns that OTA can replace a modified stock board with the official firmware.
+Anduril's own changes go in new files or in `head/`, never over an existing board's configuration: Xiaozhi's custom board guide warns that OTA can replace a modified stock board with the official firmware.
 
-The belly builds from `main/boards/waveshare/esp32-p4-wifi6-touch-lcd/narsil.json`, a Narsil-owned copy of the two 4.3-inch variants of that folder's `config.json` that adds `CONFIG_ESP_HOSTED_MEMPOOL_PREFER_SPIRAM=y`, as Xiaozhi's M5Stack Tab5 already does. Without it, ESP-Hosted cannot allocate its SDIO buffer pool in internal RAM on ESP-IDF 6 and the belly reboots in a loop with `assert failed: sdio_mempool_create`. Being a separate file, it never conflicts with upstream; after a merge, compare it with the 4.3-inch entries in `config.json` and copy over any change.
+The belly builds from `main/boards/waveshare/esp32-p4-wifi6-touch-lcd/narsil.json`, an Anduril-owned copy of the two 4.3-inch variants of that folder's `config.json` that adds `CONFIG_ESP_HOSTED_MEMPOOL_PREFER_SPIRAM=y`, as Xiaozhi's M5Stack Tab5 already does. Without it, ESP-Hosted cannot allocate its SDIO buffer pool in internal RAM on ESP-IDF 6 and the belly reboots in a loop with `assert failed: sdio_mempool_create`. Being a separate file, it never conflicts with upstream; after a merge, compare it with the 4.3-inch entries in `config.json` and copy over any change.
 
 The belly's side of the head link lives in `main/narsil/`. Three small hooks in Xiaozhi's files turn it on, all behind `CONFIG_NARSIL_HEAD_LINK`, which only `narsil.json` sets: a `Narsil` menu at the end of `main/Kconfig.projbuild`, one `if (CONFIG_NARSIL_HEAD_LINK)` block in `main/CMakeLists.txt`, and the `StartHeadLink()` call in `main/main.cc`. If a merge conflicts there, keep both sides.
 
+## Development
+
+Anduril is open source and contributions are welcome: open an issue or a pull request on [GitHub](https://github.com/davshn/anduril-bot).
+
+The host tests run on the PC, with no board:
+
+```powershell
+# Build scripts, the wake word script, and both sides of the head link
+docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
+  python3 -m unittest discover -s scripts/tests -v
+
+# The voice server's Claude provider
+python -m unittest discover -s server/tests -v
+```
+
+The head's animation tests, its art pipeline, and a way to render the animation to a video without the hardware are in [`head/README.md`](../head/README.md).
+
+- `head/`: the head's firmware. `main/anduril.c` composes each frame from the layers in `main/anduril.bin`; `main/link_proto.c` parses the belly's lines and `main/head_link.c` reads them from UART1; `main/main.c` drives the panel.
+- `head/art/` and `head/tools/make-anduril.py`: Anduril's two drawings and the script that turns them into `anduril.bin`.
+- `main/narsil/`: the belly's side of the head link.
+- `main/boards/waveshare/esp32-p4-wifi6-touch-lcd/narsil.json`: the belly's build variants.
+- `scripts/narsil_wake_word.py`: the "Anduril" wake word images.
+- `server/`: the voice server's deploy, its Claude provider, and its tests.
+- `concepts/anduril/`: the concept sheets and the original art of her design.
+
+Everything else is Xiaozhi; see its [README](../README.md) and [`AGENTS.md`](../AGENTS.md) before changing shared code.
+
+## Other Narsil projects
+
+Anduril is the desk-bot member of a small family. Each one works on its own.
+
+- **[Narsil](https://github.com/davshn/narsil-pet)**: her sea-serpent sister, a Claude Code mod that lives above the prompt and shows what Claude is doing, with voice, tips, and usage limits.
+- **[Narsil Check](https://github.com/davshn/narsil-check)**: a side pane that checks the project you are working on.
+- **[Narsil Skin](https://github.com/davshn/narsil-skin)**: color themes and animated wallpapers for the Claude desktop app.
+- **[Narsil for Android](https://github.com/davshn/narsil-android)**: `claude.ai` and Narsil's phone alerts in one app.
+
 ## License
 
-MIT, like Xiaozhi (see [`LICENSE`](../LICENSE)). The head's art and where it comes from are described in [`head/README.md`](../head/README.md).
+MIT, like Xiaozhi (see [`LICENSE`](../LICENSE)). In short: you can use, change, and share it freely, as long as the copyright notice goes with it. It comes with no warranty.
+
+Anduril's art was generated with Google Gemini, using Narsil's art as a style reference; where each image comes from is described in [`head/README.md`](../head/README.md).
