@@ -1,0 +1,90 @@
+name: Narsil belly
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+    paths:
+      - '**'
+      - '!head/**'
+      - '!server/**'
+      - '!docs/**'
+      - '!concepts/**'
+      - '!**/*.md'
+      - '!.github/**'
+      - '.github/workflows/narsil-belly.yml'
+  pull_request:
+    branches:
+      - main
+    paths:
+      - '**'
+      - '!head/**'
+      - '!server/**'
+      - '!docs/**'
+      - '!concepts/**'
+      - '!**/*.md'
+      - '!.github/**'
+      - '.github/workflows/narsil-belly.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  BOARD: waveshare/esp32-p4-wifi6-touch-lcd
+  CONFIG: narsil.json
+  VARIANT: esp32-p4-wifi6-touch-lcd-4.3
+  LANGUAGE: es-ES
+
+jobs:
+  build:
+    name: Build belly (4.3, pre-rev3)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container:
+      image: espressif/idf:release-v6.1
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Test build tooling
+        run: python -m unittest discover -s scripts/tests -v
+
+      - name: Restore managed components
+        uses: actions/cache@v6
+        with:
+          path: managed_components
+          key: belly-components-${{ env.VARIANT }}-${{ hashFiles('main/idf_component.yml') }}
+
+      - name: Restore ccache
+        uses: actions/cache@v6
+        with:
+          path: .ccache
+          key: belly-ccache-${{ env.VARIANT }}-${{ github.sha }}
+          restore-keys: |
+            belly-ccache-${{ env.VARIANT }}-
+
+      - name: Build
+        shell: bash
+        run: |
+          source "$IDF_PATH/export.sh"
+          export IDF_CCACHE_ENABLE=1
+          export CCACHE_DIR="$GITHUB_WORKSPACE/.ccache"
+          export CCACHE_BASEDIR="$GITHUB_WORKSPACE"
+          export CCACHE_COMPILERCHECK=content
+          export CCACHE_MAXSIZE=1G
+          ccache --zero-stats
+          python scripts/build.py "$BOARD" -c "$CONFIG" --name "$VARIANT" --language "$LANGUAGE"
+          ccache --show-stats
+
+      - name: Upload firmware
+        uses: actions/upload-artifact@v7
+        with:
+          name: narsil-belly_${{ env.VARIANT }}_${{ github.sha }}
+          path: build/merged-binary.bin
+          if-no-files-found: error
+          retention-days: 14
