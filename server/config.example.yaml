@@ -11,7 +11,7 @@ selected_module:
   ASR: GroqASR
   LLM: ClaudeLLM
   TTS: EdgeTTS
-  Intent: nointent
+  Intent: function_call
 
 ASR:
   GroqASR:
@@ -29,6 +29,12 @@ LLM:
     max_tokens: 8192
     effort: low
     fallbacks: none
+    thinking: disabled
+
+Intent:
+  function_call:
+    type: function_call
+    functions: []
 
 TTS:
   EdgeTTS:

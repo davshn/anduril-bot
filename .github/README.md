@@ -26,6 +26,8 @@ It is **open source** firmware, released under the [MIT](#license) license, and 
   - [2. The belly](#2-the-belly)
   - [3. The head](#3-the-head)
   - [4. Join belly and head](#4-join-belly-and-head)
+- [Room light](#room-light)
+- [TV](#tv)
 - [Logs](#logs)
 - [Wake word "Anduril" (test)](#wake-word-anduril-test)
 - [Syncing with Xiaozhi](#syncing-with-xiaozhi)
@@ -48,6 +50,8 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 - **She talks.** Say the wake word, "Hi ESP", and ask her anything in Spanish. On your own server, Claude answers and an Edge voice (`es-MX-DaliaNeural`) says it.
 - **She has a face.** Under the cube, Anduril floats gently up and down, blinks every few seconds (every third blink is a double one), and the gems on her hood pulse with amber light.
 - **Her face follows her body.** She makes the same face the belly shows: happy, sad, angry, surprised, thinking, loving, sleepy or calm. A blue dot shows above her while she listens and a green one while she speaks. When the belly goes quiet, the head dims to 20 % and keeps animating; it lights up again as soon as the belly is back.
+- **She runs the room light.** "Apaga la luz", "pon la luz en azul", "baja el brillo": the belly talks to your Magic Home light controller on the home network. See [Room light](#room-light).
+- **She runs the TV.** "Apaga el televisor", "sube el volumen", "abre YouTube", "pon el HDMI 2": the belly talks to your LG webOS TV on the home network. See [TV](#tv).
 
 ### What she will do
 
@@ -61,7 +65,7 @@ Each item is a guide of the [workshop's bot path](https://narsil.davshn.tech/en/
 | **Her own screen** | A belly screen of her own: a status strip, the alerts, the pull requests, and a settings screen. |
 | **One pose per state** | A face for each pose the belly already sends: **parada** (idle), **trabajando** (working), **necesita** (needs you), **terminado** (done), and **error**. |
 
-Later, the server's MCP endpoint and Home Assistant plugin could let her control your home; that is a milestone of its own.
+Other devices at home, through the server's MCP endpoint or its Home Assistant plugin, would be a milestone of their own.
 
 ## How she looks
 
@@ -156,6 +160,14 @@ esptool prints the chip and its revision, for example `Chip type: ESP32-P4 (revi
 | below v3  | `esp32-p4-wifi6-touch-lcd-4.3`  |
 | v3.x      | `esp32-p4x-wifi6-touch-lcd-4.3` |
 
+The `esp32-p4-wifi6-touch-lcd-4.3` variant uses the whole 32 MB flash of the board (see [Memory layout](#memory-layout)). Check that yours has it:
+
+```powershell
+& $esptool --port COM5 flash-id
+```
+
+It must print `Detected flash size: 32MB`.
+
 #### Build the belly
 
 Replace the `--name` value with your variant. `-c narsil.json` picks the bot's own build variants (see [Syncing with Xiaozhi](#syncing-with-xiaozhi)); without it the belly boots in a loop.
@@ -183,6 +195,26 @@ docker run --rm -v ${PWD}:/src -e HOME=/tmp -e IDF_GIT_SAFE_DIR=/project `
 ```
 
 If the board does not answer, hold **BOOT**, press **RESET**, release **BOOT**, and try again.
+
+#### Memory layout
+
+The `esp32-p4-wifi6-touch-lcd-4.3` variant splits the 32 MB flash with its own table, [`partitions_anduril_32m.csv`](../main/boards/waveshare/esp32-p4-wifi6-touch-lcd/partitions_anduril_32m.csv), instead of Xiaozhi's 16 MB one:
+
+| Partition | Offset | Size | Before |
+| --- | --- | --- | --- |
+| `ota_0`, `ota_1` (the firmware, twice for updates) | `0x20000`, `0x810000` | 7.9 MB each | 3.9 MB each |
+| `assets` (wake word, fonts, emoji, future screen art) | `0x1000000` | 16 MB | 8 MB at `0x800000` |
+
+With the room light and the TV, the firmware takes 3.7 MB: the old slot would have about 240 KB left, the new one has 4.2 MB, room for the belly's screen and what comes after. The `p4x` variant keeps the 16 MB table.
+
+A belly flashed before this layout needs one full erase and flash, because an update over the air cannot change the partition table:
+
+```powershell
+& $esptool --port COM5 erase-flash
+& $esptool --port COM5 write-flash 0x0 build/merged-binary.bin
+```
+
+The erase clears everything the belly saved, so do the [first boot](#first-boot) again: Wi-Fi, the OTA URL in the **Advanced** tab, and then the [room light](#room-light) and the [TV](#tv) setup. Updates over the air work as before after that, with the larger slots.
 
 #### First boot
 
@@ -272,6 +304,71 @@ The blue dot while you talk and the green dot while she answers need a voice ser
 
 If the head dims 15 seconds after every boot, swap the two data wires. The belly's log (see [Logs](#logs)) prints `Head link on UART1` at boot and `Head: pose …, voice …, emotion …` at every change; the head's log prints `belly says stage … pose … voice … emotion …`, which also shows the pose changes: booting gives `trabajando`, **BOOT** while it waits for its server gives `parada`, and "Hi ESP" without a server gives a moment of `trabajando`.
 
+## Room light
+
+Anduril turns on and off the light of one room, changes its color and its brightness. The light is a Magic Home (Zengge) Wi-Fi controller, the kind the Magic Home app controls; the belly speaks to it directly on your home network, with the local protocol of the [flux_led](https://github.com/Danielhiversen/flux_led) library that Home Assistant uses. No cloud account, no Home Assistant and no new app are involved.
+
+It needs your own voice server from [step 1](#1-choose-her-voice-server), with its tools on (`Intent: function_call`, see [the server's README](../server/README.md#the-bellys-tools-such-as-the-room-light)). A server set up before this feature needs that change once.
+
+### Set it up once
+
+The belly finds every Magic Home device on your network by itself, but it must not touch the lights of other rooms, so you tell it once which device is this room's light:
+
+1. Say "Hi ESP" and then "configura la luz del cuarto".
+2. Anduril makes the devices she found blink one at a time and asks whether that is the one. Answer "sí" when your room's lights blink.
+3. She saves the choice in the belly; it survives restarts and changes of the light's IP address.
+
+"Olvida la luz" clears the choice, for example after you replace the controller.
+
+### Use it
+
+- "Enciende la luz" / "apaga la luz".
+- "Pon la luz en azul": rojo, verde, azul, amarillo, naranja, morado, lila, rosado, fucsia, cian, turquesa, celeste and blanco, plus blanco cálido and blanco frío on controllers with white channels. A color keeps the brightness the light had.
+- "Pon el brillo al 30 %", "baja el brillo", "sube el brillo".
+- "¿Está prendida la luz?": she reads its state.
+
+### Limits
+
+- **Only while the belly is on and on the same network as the light.** The voice server is in the cloud; the light is controlled from the belly, at home.
+- **One room, one device.** Every bulb wired to that controller follows it together; other Magic Home devices are left alone.
+- **Supported controllers.** The usual RGB, RGBW and RGBCW controllers and bulbs, which the flux_led library calls the 8-byte and 9-byte LEDENET protocols. The newest RGBCW bulbs (model `0x35` with firmware 10 or later), addressable strips, switches and sockets are not supported yet: "¿cómo está la luz?" tells you the model and whether it is supported.
+- **She confirms the order, not the result.** The belly sends the command in the background so she keeps listening, and answers right away. If the light was unplugged, the next "¿cómo está la luz?" says that it did not answer.
+- **The home network must allow it.** The belly finds the light with a UDP broadcast to port 48899 and controls it over TCP port 5577. A guest network or "client isolation" on the router blocks both.
+
+The belly's log (see [Logs](#logs)) prints `MagicHome: Room light …` at boot, `… Magic Home device(s) on the network` after each search, and the model, firmware and power of the light after each command.
+
+## TV
+
+Anduril controls an LG TV with webOS: she turns it off and on, sets the volume, mutes it, opens apps and switches inputs. The belly talks to the TV on your home network with the same local protocol as LG's phone app and Home Assistant's [webOS integration](https://www.home-assistant.io/integrations/webostv) (the [aiowebostv](https://github.com/home-assistant-libs/aiowebostv) library). No LG account and no cloud are involved. Like the light, it needs your own voice server with its tools on.
+
+### Pair it once
+
+1. Turn the TV on.
+2. Say "Hi ESP" and then "configura el televisor". Anduril finds the LG TVs on your network and pairs with yours.
+3. The TV shows a request to allow a new device. Accept it with the remote within a minute.
+
+The belly saves the pairing key, the TV's network address for waking it, and a fingerprint of the TV's certificate. It survives restarts and changes of the TV's IP address. "Olvida el televisor" clears it.
+
+To let Anduril turn the TV **on**, enable **Turn on via Wi-Fi** once in the TV's settings. The menu changes between models; on recent ones it is usually under **General → Devices**. Without it she can still turn it off and control it while it is on.
+
+### Use it
+
+- "Apaga el televisor" / "prende el televisor".
+- "Sube el volumen", "baja el volumen", "pon el volumen en 15", "silencia el televisor".
+- "Abre YouTube", "pon Netflix": any app installed on the TV, by its name.
+- "Pon el HDMI 2", or the name you gave the input on the TV ("pon la PlayStation").
+- "¿Qué está viendo la tele?": power, volume and the open app.
+
+### Limits
+
+- **Only while the belly is on and on the same network as the TV.**
+- **Turning on depends on the TV.** Wake-on-LAN over Wi-Fi works only with "Turn on via Wi-Fi" enabled, and a TV that has been off for many hours in deep standby may not hear it; then use the remote.
+- **She confirms the order, not the result.** Commands run in the background; "¿qué está viendo la tele?" tells you whether the TV answered.
+- **The connection is encrypted and pinned.** The TV uses a self-signed certificate. The belly saves its fingerprint at pairing and refuses any other certificate later, without weakening the check of your voice server's certificate. After a TV update that changes the certificate, pair it again. Older TVs without the encrypted port pair over the plain one.
+- **The home network must allow it.** The belly finds the TV with SSDP (UDP 1900), controls it on TCP 3001 (or 3000), and wakes it with a broadcast to UDP 9.
+
+The belly's log prints `WebOsTv: TV …` at boot, `… LG webOS TV(s) on the network` after each search, `Waiting for the owner to accept on the TV` while pairing, and any error the TV returns.
+
 ## Logs
 
 esptool does not open a serial monitor. Any serial terminal at 115200 baud on the board's COM port shows the boot log, or run ESP-IDF's monitor through the serial bridge that ships next to `esptool.exe`:
@@ -292,7 +389,7 @@ Leave the monitor with `Ctrl+]`. For the head, share `COM6` instead and use `-w 
 
 ## Wake word "Anduril" (test)
 
-The app is the same for every wake word: the detector, its phrases, and its threshold live in the `assets` partition at `0x800000`. `scripts/narsil_wake_word.py` turns the build's `build/generated_assets.bin` into one image per candidate, so switching candidates only rewrites that partition.
+The app is the same for every wake word: the detector, its phrases, and its threshold live in the `assets` partition, at `0x1000000` on the `esp32-p4-wifi6-touch-lcd-4.3` variant and at `0x800000` on the `p4x` one (see [Memory layout](#memory-layout)). `scripts/narsil_wake_word.py` turns the build's `build/generated_assets.bin` into one image per candidate, so switching candidates only rewrites that partition.
 
 | Image | Model | Phrases |
 | ----- | ----- | ------- |
@@ -335,8 +432,10 @@ The board points the version check at itself, so it fails without anything leavi
 ### 2. Flash a candidate
 
 ```powershell
-& $esptool --port COM5 write-flash 0x800000 build/anduril/anduril-en.bin
+& $esptool --port COM5 write-flash 0x1000000 build/anduril/anduril-en.bin
 ```
+
+On the `p4x` variant, write it at `0x800000` instead.
 
 Open the [logs](#logs). At boot they list the model (`Model 0: mn7_en`) and the phrases. Each detection prints:
 
@@ -354,7 +453,7 @@ Custom wake word detected: command_id=1, string=anduril, prob=0.412345
 
 ### 4. Go back
 
-- Hi ESP: `& $esptool --port COM5 write-flash 0x800000 build/anduril/hiesp.bin`.
+- Hi ESP: `& $esptool --port COM5 write-flash 0x1000000 build/anduril/hiesp.bin` (`0x800000` on the `p4x` variant).
 - OTA URL: erase the settings partition again (step 1) and, in the Wi-Fi page, set your voice server's OTA URL. A blank field means the default server, xiaozhi.me.
 
 ## Syncing with Xiaozhi
@@ -382,7 +481,7 @@ Anduril is open source and contributions are welcome: open an issue or a pull re
 The host tests run on the PC, with no board:
 
 ```powershell
-# Build scripts, the wake word script, and both sides of the head link
+# Build scripts, the wake word script, both sides of the head link, and the room light's protocol
 docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
   python3 -m unittest discover -s scripts/tests -v
 
@@ -394,7 +493,7 @@ The head's animation tests, its art pipeline, and a way to render the animation 
 
 - `head/`: the head's firmware. `main/anduril.c` composes each frame from the layers in `main/anduril.bin`; `main/link_proto.c` parses the belly's lines and `main/head_link.c` reads them from UART1; `main/main.c` drives the panel.
 - `head/art/` and `head/tools/make-anduril.py`: Anduril's two drawings and the script that turns them into `anduril.bin`.
-- `main/narsil/`: the belly's side of the head link.
+- `main/narsil/`: the belly's side of the head link, and the room light (`magic_home_protocol.cc` builds and reads the Magic Home frames; `magic_home.cc` finds the light, talks to it and offers the MCP tools).
 - `main/boards/waveshare/esp32-p4-wifi6-touch-lcd/narsil.json`: the belly's build variants.
 - `scripts/narsil_wake_word.py`: the "Anduril" wake word images.
 - `server/`: the voice server's deploy, its Claude provider, and its tests.
