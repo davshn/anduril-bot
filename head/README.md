@@ -1,6 +1,6 @@
 # Anduril head
 
-Firmware for the ESP32-S3-LCD-1.3-C (ST7789, 240 × 240, under the prism cube). It shows Anduril, Narsil's earth-serpent sister, animated on a pure black background and mirrored for the prism: her face floats up and down, she blinks (every third blink is a double blink), and the two amber gems on her hood pulse. A red alignment square shows in a corner over the animation for the first ten seconds after boot and for ten seconds after each press of the BOOT button, which also brings a dimmed head back to full brightness. Over the UART link the belly adds a dot under her while it listens or speaks, and the head dims when the belly goes quiet.
+Firmware for the ESP32-S3-LCD-1.3-C (ST7789, 240 × 240, under the prism cube). It shows Anduril, Narsil's earth-serpent sister, animated on a pure black background and mirrored for the prism: her face floats up and down, she blinks (every third blink is a double blink), and the two amber gems on her hood pulse. A red alignment square shows in a corner over the animation for the first ten seconds after boot and for ten seconds after each press of the BOOT button, which also brings a dimmed head back to full brightness. Over the UART link she makes the same face the belly shows (happy, sad, angry, surprised, thinking, loving, sleepy or neutral), the belly adds a dot above her while it listens or speaks, and the head dims when the belly goes quiet.
 
 Build, flash, wiring and checks are in the repository [README](../.github/README.md).
 
@@ -12,11 +12,27 @@ Build, flash, wiring and checks are in the repository [README](../.github/README
 | ----------------------- | -------------------------------------------------------------------------- |
 | `$N1,P,<pose>,<stage>*` | Pose `parada`, `trabajando`, `necesita`, `terminado` or `error`, stage 1-5 |
 | `$N1,V,<voice>*`        | `idle`, `listening` (blue dot) or `speaking` (green dot)                   |
+| `$N1,E,<emotion>*`      | The emotion the belly shows: 1-15 characters of `a-z`, `0-9` and `_`      |
 | `$N1,H*1B`              | Sent by the head once at boot, so the belly answers at once                |
 
-Lines longer than 64 bytes, with a wrong checksum, another version, or a pose, stage or voice outside these lists are ignored. A `\r` before the `\n` is accepted. The head reads the link between animation frames, draws the voice dot on every frame, and dims to 20 % after 15 seconds without a valid line.
+Lines longer than 64 bytes, with a wrong checksum, another version, or a pose, stage, voice or emotion outside these rules are ignored. A `\r` before the `\n` is accepted. The head reads the link between animation frames, draws the voice dot on every frame, and dims to 20 % after 15 seconds without a valid line.
 
-The head has one face, Anduril, so it validates and logs the pose and stage but does not draw them yet. The belly keeps sending them, so a later version can give Anduril one animation per pose without changing the protocol.
+The emotion is the one the belly's display shows: the voice server picks it for each answer, and the belly shows it as an emoji. The head maps it onto one of Anduril's eight faces; an emotion it does not know shows the neutral face:
+
+| Face      | Emotions                                                                                  |
+| --------- | ----------------------------------------------------------------------------------------- |
+| neutral   | `neutral` and any other                                                                   |
+| happy     | `happy`, `laughing`, `funny`, `winking`, `cool`, `relaxed`, `confident`, `delicious`, `silly` |
+| sad       | `sad`, `crying`                                                                           |
+| angry     | `angry`                                                                                   |
+| surprised | `surprised`, `shocked`                                                                    |
+| thinking  | `thinking`, `confused`                                                                    |
+| loving    | `loving`, `kissy`, `embarrassed`                                                          |
+| sleepy    | `sleepy`                                                                                  |
+
+The head validates and logs the pose and stage but does not draw them yet. The belly keeps sending them, so a later version can give Anduril one animation per pose without changing the protocol.
+
+The voice dot sits above her head, at the height of the red alignment square, because the bottom rows of the screen fall outside what the cube shows.
 
 The head drives its TX pin only while it sends the hello, then releases it, so it does not feed an unpowered belly through the wire.
 
@@ -47,22 +63,28 @@ From Waveshare's schematic `ESP32S3_1.3inch.pdf`:
 
 The prism cube reflects the screen, and black reflects nothing, so black is transparent and the face seems to float inside the cube. There is no real depth: it is one flat picture. Motion and light sell the effect instead.
 
-- `main/anduril.bin` holds three layers: the face, a patch with the eyes closed, and a mask for each gem.
-- `main/anduril.c` composes each frame from those layers: it moves the face, pastes the closed eyes over the open ones during a blink, and lightens the gem pixels. It is plain C with no ESP-IDF calls, so the same code runs in host-side tests and previews.
+- `main/anduril.bin` holds the neutral face, a patch with its eyes closed, a mask for each gem, and for each expression a patch covering only the part that changes plus, if the expression has open eyes, a patch with those eyes closed. Each expression takes about 20 KB to 30 KB; the whole file is about 270 KB, and the head's firmware about 540 KB of its 1.5 MB app partition.
+- `main/anduril.c` composes each frame from those layers: it moves the face, pastes the expression's patch, pastes the closed eyes over the open ones during a blink, and lightens the gem pixels. Every face is animated the same way: it floats, its gems pulse, and the faces with open eyes (neutral, sad, angry, surprised, thinking and loving) blink with their own closed eyes. Happy and sleepy already have their eyes closed. It is plain C with no ESP-IDF calls, so the same code runs in host-side tests and previews.
 - `main/main.c` sends each frame to the panel over SPI at 20 MHz. A full 240 × 240 frame is 115 KB, so the head draws about 20 frames per second.
 
 ## Art and licenses
 
 - The code in this folder is MIT, like the rest of the repository.
-- `art/anduril-open.png` and `art/anduril-blink.png` were generated with Google Gemini, using the art of [davshn/narsil-pet](https://github.com/davshn/narsil-pet) as a style reference. The blink version was made by editing the open one, so both line up pixel for pixel except for the eyes.
-- `main/anduril.bin` is generated from those two images. The script crops the face, scales it to fit 220 × 200, brightens it (dark browns and greens look dim in the cube), forces the background to pure black, finds the eyes by comparing both images, and finds the gems by their amber color.
+- The images in `art/` were generated with Google Gemini. The first version of her face was made using the art of [davshn/narsil-pet](https://github.com/davshn/narsil-pet) as a style reference. The faces in this folder were then made in one Gemini chat from that first face, which is in this folder's git history as `anduril-open.png`:
+  - `anduril-happy.png`, `-sad`, `-angry`, `-surprised`, `-thinking`, `-loving` and `-sleepy`: one prompt each, "Edit this image. Change ONLY the facial expression to: …", asking to keep the character, framing, size, position, hood, gems, colors and the pure black background, and to start again from the first face each time.
+  - `anduril-neutral.png`: the first face redrawn with the same framing as the expressions, so switching faces does not move her hood.
+  - `anduril-blink.png`: an edit of `anduril-neutral.png` that closes only the eyes. `anduril-sad-blink.png`, `-angry-blink`, `-surprised-blink`, `-thinking-blink` and `-loving-blink` are the same edit of each expression, uploaded back to the chat: "Edit THIS attached image (the … face). Close ONLY the eyes, as a mid-blink: …".
+  - Gemini returns 2048 × 2048 images; they were scaled to 1024 × 1024. All fourteen line up within a pixel.
+- `main/anduril.bin` is generated from those images. The script crops the face, scales it to fit 220 × 200, brightens it (dark browns and greens look dim in the cube), forces the background to pure black, finds the eyes and each expression's patch by comparing each image with the neutral one, and finds the gems by their amber color.
+
+To add or replace a face, edit `anduril-neutral.png` in Gemini the same way, save the result as `art/anduril-<face>.png` at 1024 × 1024, and, if the face has open eyes, close them the same way and save that as `art/anduril-<face>-blink.png`. Then regenerate `anduril.bin`. A new face also needs its name in `FACES` in `tools/make-anduril.py`, in `anduril_face_t` in `main/anduril.h` (same order), and its emotions in `EMOTIONS` in `main/anduril.c`.
 
 To regenerate it, from the repository root:
 
 ```powershell
 docker run --rm -v ${PWD}:/project -w /project -e HOME=/tmp `
   espressif/idf:release-v6.1 `
-  sh -c "pip install --quiet pillow==13.0.0 && python head/tools/make-anduril.py head/art/anduril-open.png head/art/anduril-blink.png head/main/anduril.bin"
+  sh -c "pip install --quiet pillow==13.0.0 && python head/tools/make-anduril.py head/art head/main/anduril.bin"
 ```
 
 ## Tests and preview
@@ -74,7 +96,7 @@ docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
   sh -c "gcc -std=c11 -Wall -Wextra -Werror -Ihead/main -o /tmp/t head/tools/test_anduril.c head/main/anduril.c -lm && /tmp/t head/main/anduril.bin"
 ```
 
-To watch the animation without the hardware, render it with the head's own code and turn the frames into a video with ffmpeg:
+To watch the animation without the hardware, render it with the head's own code and turn the frames into a video with ffmpeg. An emotion after the frame rate, such as `13 25 happy`, renders that face:
 
 ```powershell
 docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `

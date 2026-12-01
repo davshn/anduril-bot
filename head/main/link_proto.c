@@ -24,6 +24,21 @@ int link_pose_index(const char *pose)
     return -1;
 }
 
+static bool valid_emotion(const char *emotion)
+{
+    size_t len = strlen(emotion);
+    if (len == 0 || len >= LINK_MAX_EMOTION) {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        char c = emotion[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) {
+            return false;
+        }
+    }
+    return true;
+}
+
 static bool known_voice(const char *voice)
 {
     for (size_t i = 0; i < sizeof(VOICES) / sizeof(VOICES[0]); i++) {
@@ -81,6 +96,13 @@ static bool apply(char *body, head_state_t *state)
             return false;
         }
         strcpy(state->voice, fields[2]);
+        return true;
+    }
+    if (strcmp(fields[1], "E") == 0 && count == 3) {
+        if (!valid_emotion(fields[2])) {
+            return false;
+        }
+        strcpy(state->emotion, fields[2]);
         return true;
     }
     return false;

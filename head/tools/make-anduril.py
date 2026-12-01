@@ -1,31 +1,46 @@
-"""Build head/main/anduril.bin from Anduril's open-eyes and blink art.
+"""Build head/main/anduril.bin from Anduril's art.
 
-usage: python make-anduril.py <open.png> <blink.png> <out.bin>
+usage: python make-anduril.py <art-dir> <out.bin>
 
-The file holds everything the head animates, little-endian:
+<art-dir> holds anduril-neutral.png, anduril-blink.png (the neutral face with
+the eyes closed), one anduril-<face>.png per expression in FACES and, for the
+faces with open eyes, anduril-<face>-blink.png with those eyes closed. All are
+the same size and lined up with the neutral face. The file holds everything
+the head animates, little-endian:
 
-    "ANDR"  u16 version (1)  u16 width  u16 height
+    "ANDR"  u16 version (2)  u16 width  u16 height
     u16 eye_x eye_y eye_w eye_h
-    u16 gem_count, then gem_count x (u16 x y w h)
+    u16 gem_count  u16 face_count
+    gem_count x (u16 x y w h)
+    face_count x (u16 x y w h  u16 blink_x blink_y blink_w blink_h)
     base sprite          width * height * 2 bytes, RGB565 big-endian
     closed-eyes patch    eye_w * eye_h * 2 bytes, RGB565 big-endian
     one mask per gem     w * h bytes, 1 where the pixel is part of the gem
+    per face             its patch, w * h * 2 bytes, then its closed-eyes
+                         patch, blink_w * blink_h * 2 bytes (all zero and
+                         empty for a face that does not blink)
+
+Faces follow the order of FACES, which matches anduril_face_t in anduril.h;
+the neutral face is the base sprite itself. Every rectangle is in sprite
+coordinates.
 
 Black is transparent in the prism, so the background is forced to pure black
 and the art is brightened: dark browns and greens look dim in the cube.
 """
 
+import os
 import struct
 import sys
 
 from PIL import Image, ImageChops, ImageEnhance
 
+FACES = ["happy", "sad", "angry", "surprised", "thinking", "loving", "sleepy"]
 MAX_W = 220
 MAX_H = 200
 BRIGHTNESS = 1.25
 SATURATION = 1.15
 BLACK_BELOW = 18
-EYE_DIFF = 60
+CHANGE_DIFF = 60
 GEM_SIDE = 0.3
 
 
@@ -65,46 +80,59 @@ def largest_cluster(points):
     return best
 
 
+def prepare(image, box, size):
+    art = image.crop(box).resize(size, Image.LANCZOS)
+    art = ImageEnhance.Brightness(art).enhance(BRIGHTNESS)
+    art = ImageEnhance.Color(art).enhance(SATURATION)
+    px = art.load()
+    for y in range(art.height):
+        for x in range(art.width):
+            if max(px[x, y]) < BLACK_BELOW:
+                px[x, y] = (0, 0, 0)
+    return art
+
+
+def changed_rect(base, other, name, base_name="anduril-neutral.png"):
+    diff = ImageChops.difference(base, other).convert("L")
+    dpx = diff.load()
+    w, h = base.size
+    changed = [(x, y) for y in range(h) for x in range(w) if dpx[x, y] > CHANGE_DIFF]
+    if not changed:
+        sys.exit("%s does not differ from %s" % (name, base_name))
+    x, y, rw, rh = bbox(changed)
+    x, y = max(x - 2, 0), max(y - 2, 0)
+    return x, y, min(rw + 4, w - x), min(rh + 4, h - y)
+
+
 def main():
-    if len(sys.argv) != 4:
+    if len(sys.argv) != 3:
         print(__doc__.splitlines()[2], file=sys.stderr)
         sys.exit(2)
-    opened = Image.open(sys.argv[1]).convert("RGB")
-    closed = Image.open(sys.argv[2]).convert("RGB")
-    if opened.size != closed.size:
-        sys.exit("open and blink art must have the same size")
+    art_dir = sys.argv[1]
 
-    gray = opened.convert("L").point(lambda v: 255 if v > 24 else 0)
-    box = gray.getbbox()
+    def load(name):
+        return Image.open(os.path.join(art_dir, "anduril-%s.png" % name)).convert("RGB")
+
+    neutral = load("neutral")
+    blinking = [name for name in FACES if os.path.exists(os.path.join(art_dir, "anduril-%s-blink.png" % name))]
+    others = {name: load(name) for name in ["blink"] + FACES + ["%s-blink" % name for name in blinking]}
+    for name, image in others.items():
+        if image.size != neutral.size:
+            sys.exit("anduril-%s.png is not the size of anduril-neutral.png" % name)
+
+    box = neutral.convert("L").point(lambda v: 255 if v > 24 else 0).getbbox()
     if box is None:
-        sys.exit("open art is all black")
-    opened = opened.crop(box)
-    closed = closed.crop(box)
-    scale = min(MAX_W / opened.width, MAX_H / opened.height)
-    size = (round(opened.width * scale), round(opened.height * scale))
+        sys.exit("neutral art is all black")
+    bw, bh = box[2] - box[0], box[3] - box[1]
+    scale = min(MAX_W / bw, MAX_H / bh)
+    size = (round(bw * scale), round(bh * scale))
 
-    raw = opened.resize(size, Image.LANCZOS)
-    layers = []
-    for art in (raw, closed.resize(size, Image.LANCZOS)):
-        art = ImageEnhance.Brightness(art).enhance(BRIGHTNESS)
-        art = ImageEnhance.Color(art).enhance(SATURATION)
-        px = art.load()
-        for y in range(art.height):
-            for x in range(art.width):
-                if max(px[x, y]) < BLACK_BELOW:
-                    px[x, y] = (0, 0, 0)
-        layers.append(art)
-    base, blink = layers
+    raw = neutral.crop(box).resize(size, Image.LANCZOS)
+    base = prepare(neutral, box, size)
+    layers = {name: prepare(image, box, size) for name, image in others.items()}
     w, h = base.size
 
-    diff = ImageChops.difference(base, blink).convert("L")
-    dpx = diff.load()
-    changed = [(x, y) for y in range(h) for x in range(w) if dpx[x, y] > EYE_DIFF]
-    if not changed:
-        sys.exit("blink art does not differ from the open art")
-    ex, ey, ew, eh = bbox(changed)
-    ex, ey = max(ex - 2, 0), max(ey - 2, 0)
-    ew, eh = min(ew + 4, w - ex), min(eh + 4, h - ey)
+    ex, ey, ew, eh = changed_rect(base, layers["blink"], "anduril-blink.png")
 
     rpx = raw.load()
     gems = []
@@ -122,20 +150,37 @@ def main():
         mask = bytes(1 if (gx + x, gy + y) in gem else 0 for y in range(gh) for x in range(gw))
         gems.append(((gx, gy, gw, gh), mask))
 
+    faces = []
+    for name in FACES:
+        rect = changed_rect(base, layers[name], "anduril-%s.png" % name)
+        blink, closed = (0, 0, 0, 0), None
+        if name in blinking:
+            closed = layers["%s-blink" % name]
+            blink = changed_rect(layers[name], closed, "anduril-%s-blink.png" % name, "anduril-%s.png" % name)
+        faces.append((name, rect, layers[name], blink, closed))
+
     out = bytearray(b"ANDR")
-    out += struct.pack("<HHH", 1, w, h)
+    out += struct.pack("<HHH", 2, w, h)
     out += struct.pack("<HHHH", ex, ey, ew, eh)
-    out += struct.pack("<H", len(gems))
+    out += struct.pack("<HH", len(gems), len(faces))
     for rect, _ in gems:
         out += struct.pack("<HHHH", *rect)
+    for _, rect, _, blink, _ in faces:
+        out += struct.pack("<HHHHHHHH", *rect, *blink)
     out += to_rgb565_be(base.get_flattened_data())
-    out += to_rgb565_be(blink.crop((ex, ey, ex + ew, ey + eh)).get_flattened_data())
+    out += to_rgb565_be(layers["blink"].crop((ex, ey, ex + ew, ey + eh)).get_flattened_data())
     for _, mask in gems:
         out += mask
-    with open(sys.argv[3], "wb") as f:
+    for _, (fx, fy, fw, fh), layer, (bx, by, bw, bh), closed in faces:
+        out += to_rgb565_be(layer.crop((fx, fy, fx + fw, fy + fh)).get_flattened_data())
+        if closed is not None:
+            out += to_rgb565_be(closed.crop((bx, by, bx + bw, by + bh)).get_flattened_data())
+    with open(sys.argv[2], "wb") as f:
         f.write(out)
     print("wrote %s (%d bytes): sprite %dx%d, eyes %s, gems %s"
-          % (sys.argv[3], len(out), w, h, (ex, ey, ew, eh), [r for r, _ in gems]))
+          % (sys.argv[2], len(out), w, h, (ex, ey, ew, eh), [r for r, _ in gems]))
+    for name, rect, _, blink, _ in faces:
+        print("  %s patch %s, blink %s" % (name, rect, blink))
 
 
 if __name__ == "__main__":

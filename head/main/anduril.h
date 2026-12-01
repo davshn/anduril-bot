@@ -10,27 +10,50 @@
 #define ANDURIL_SCREEN   240
 #define ANDURIL_MAX_GEMS 4
 
+// Her expressions, in the order make-anduril.py packs their patches.
+typedef enum {
+    ANDURIL_NEUTRAL,
+    ANDURIL_HAPPY,
+    ANDURIL_SAD,
+    ANDURIL_ANGRY,
+    ANDURIL_SURPRISED,
+    ANDURIL_THINKING,
+    ANDURIL_LOVING,
+    ANDURIL_SLEEPY,
+    ANDURIL_FACES,
+} anduril_face_t;
+
 typedef struct {
     uint16_t x, y, w, h;
 } anduril_rect_t;
 
 typedef struct {
     uint16_t width, height;
-    const uint8_t *base;  // width * height RGB565 big-endian pixels
+    const uint8_t *base;  // width * height RGB565 big-endian pixels, the neutral face
     anduril_rect_t eyes;
     const uint8_t *blink;  // eyes.w * eyes.h RGB565 big-endian pixels
     uint16_t gem_count;
     anduril_rect_t gems[ANDURIL_MAX_GEMS];
     const uint8_t *gem_masks[ANDURIL_MAX_GEMS];  // gems[i].w * gems[i].h bytes
+    uint16_t face_count;  // faces 1 .. face_count have a patch; face i + 1 is at index i
+    anduril_rect_t faces[ANDURIL_FACES - 1];
+    const uint8_t *face_pixels[ANDURIL_FACES - 1];  // faces[i].w * faces[i].h RGB565 big-endian
+    anduril_rect_t face_blinks[ANDURIL_FACES - 1];  // all zero for a face that does not blink
+    const uint8_t *face_blink_pixels[ANDURIL_FACES - 1];
 } anduril_art_t;
 
 // Parses anduril.bin. Returns false if the data is truncated or malformed.
 bool anduril_load(anduril_art_t *art, const uint8_t *data, size_t len);
 
+// The face for one of the belly's emotions (the server's emotion names, as the
+// belly's display gets them). Unknown emotions show the neutral face.
+anduril_face_t anduril_face_for_emotion(const char *emotion);
+
 // Draws the frame at `ms` milliseconds into a 240 x 240 buffer of
 // byte-swapped RGB565 pixels (the panel's order): the face floats up and
-// down, blinks, and its gems pulse.
-void anduril_render(const anduril_art_t *art, uint32_t ms, uint16_t *frame);
+// down, shows `face`, blinks (each face with its own closed eyes, if it has
+// them), and its gems pulse. A face the art has no patch for is drawn neutral.
+void anduril_render(const anduril_art_t *art, anduril_face_t face, uint32_t ms, uint16_t *frame);
 
 // Animation timing, exposed for tests.
 int anduril_float_offset(uint32_t ms);
