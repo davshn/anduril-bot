@@ -46,5 +46,19 @@ class SilenceTimeoutTest(unittest.TestCase):
         self.assertEqual(int(match.group(1)), 45)
 
 
+class ToolCallingTest(unittest.TestCase):
+    def test_device_tools_reach_the_model_through_function_calling(self):
+        self.assertRegex(read_config(), r"(?m)^  Intent: function_call$")
+
+    def test_no_server_plugins_beyond_the_built_in_ones(self):
+        block = re.search(r"(?m)^Intent:\n  function_call:\n((?:    .*\n)+)", read_config())
+        self.assertIsNotNone(block)
+        self.assertIn("    type: function_call\n", block.group(1))
+        self.assertIn("    functions: []\n", block.group(1))
+
+    def test_claude_runs_without_thinking_so_the_history_can_change(self):
+        self.assertRegex(read_config(), r"(?m)^    thinking: disabled$")
+
+
 if __name__ == "__main__":
     unittest.main()

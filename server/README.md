@@ -98,7 +98,9 @@ The provider calls the Claude API with an API key from a [Claude Console](https:
 
 Do not buy credits or turn on auto-reload in that organization. Then the month's $100 is a hard cap: once it is spent, "API requests stop until your next monthly credits arrive", and Anduril answers with the server's error phrase until the next billing cycle.
 
-The model is `claude-haiku-5-5` with `effort: low`: a voice answer is short, and Haiku starts speaking sooner. At $0.10 per million input tokens and $0.50 per million output tokens, a turn costs a small fraction of a cent, so $100 a month is far more than a desk bot spends. Claude Opus 5.5 (`claude-opus-5-5`, $4 and $20) is the workshop's choice in guide 5 and the one-line alternative: set `model_name: claude-opus-5-5` and `fallbacks: default`, which lets the API retry a refused answer on another model in the same call (beta `server-side-fallback-2026-07-01`). Haiku has no server-side fallback, so it keeps `fallbacks: none`. Check Anthropic's [pricing page](https://platform.claude.com/docs/en/about-claude/pricing) before relying on these prices.
+The model is `claude-haiku-5-5` with `effort: low`: a voice answer is short, and Haiku starts speaking sooner. At $0.10 per million input tokens and $0.50 per million output tokens, a turn costs a small fraction of a cent, so $100 a month is far more than a desk bot spends. Claude Opus 5.5 (`claude-opus-5-5`, $4 and $20) is the workshop's choice in guide 5 and the one-line alternative: set `model_name: claude-opus-5-5`, `fallbacks: default`, which lets the API retry a refused answer on another model in the same call (beta `server-side-fallback-2026-07-01`), and delete the `thinking` line, because Opus 5.5 rejects `thinking: disabled`. Haiku has no server-side fallback, so it keeps `fallbacks: none`.
+
+`thinking: disabled` turns off Claude's hidden reasoning. Haiku 5.5 accepts it at `effort: low`, and it matters for the belly's tools: the API asks for every reasoning block to be sent back unchanged with the tool results, and only while everything sent before it is unchanged, but the server rewrites the history between calls (the time in the prompt, its own example turns). Without reasoning there is nothing to send back, so the light tools never hit that error. It also makes her start speaking sooner. Check Anthropic's [pricing page](https://platform.claude.com/docs/en/about-claude/pricing) before relying on these prices.
 
 ## Deploy
 
@@ -144,6 +146,36 @@ After each answer Anduril keeps listening until one of these happens:
 
 Then the belly goes back to waiting for the wake word.
 
+With tools on (next section), the server also gives Claude its built-in `handle_exit_intent` tool, so a longer goodbye such as "chao, Anduril, gracias" can end the conversation too, when Claude reads it as one.
+
+### The belly's tools, such as the room light
+
+The belly offers tools to the model over MCP: its volume and screen brightness and, on Anduril's build, the room light (see [Room light](../.github/README.md#room-light)). The server passes them to Claude only with `selected_module.Intent: function_call`. With `nointent` Claude never sees them.
+
+- `providers/claude/claude.py` turns the server's OpenAI-style tool list into Claude's `tools`, sends tool calls and their results back as `tool_use` and `tool_result` blocks, and streams the tool arguments as Claude writes them. The server's own `direct_answer` tool, which it adds to every turn, then reaches the voice as it is written.
+- `Intent.function_call.functions: []` loads no extra server plugins. The server always adds `handle_exit_intent` and `get_lunar`. Its default list would add the weather, news and web search, which send your location and questions to third-party services.
+- `tool_call_timeout` (top level, 30 s by default) is how long the server waits for a tool's answer.
+
+The server also adds a few example turns in Chinese to show Claude how to use `direct_answer`; Anduril's prompt keeps her answers in Spanish.
+
+To turn the tools on in a server set up before them, add to `data/.config.yaml`:
+
+```yaml
+selected_module:
+  Intent: function_call
+
+Intent:
+  function_call:
+    type: function_call
+    functions: []
+```
+
+and `thinking: disabled` under `LLM.ClaudeLLM`. `selected_module` already exists in that file: change its `Intent` line instead of adding a second block. Then pull and restart, as in [Updating](#updating). Each tool call the server sends to the belly appears in the log as `发送客户端mcp工具调用请求` ("sending the client's MCP tool call") with the tool's name:
+
+```sh
+docker compose logs xiaozhi-esp32-server 2>&1 | grep -F "self.light"
+```
+
 ### Updating
 
 ```sh
@@ -173,12 +205,12 @@ The server starts without real keys; only a conversation needs them. `docker com
 
 ## Host tests
 
-The Claude and Groq providers' request logic, and the exit phrases and silence timeout in `config.example.yaml`, have unit tests that need no SDK, no server image and no key:
+The Claude and Groq providers' request logic, including Claude's tool calls, and the exit phrases, silence timeout and tool settings in `config.example.yaml`, have unit tests that need no SDK, no server image and no key:
 
 ```sh
 python -m unittest discover -s server/tests -v
 ```
 
-## Later: home automation
+## Home automation
 
-The server has an `mcp_endpoint` setting and a Home Assistant plugin. Neither is set up here; a Home Assistant instance at home would need its own way to be reached from the VM, such as an outbound tunnel, and is a milestone of its own.
+The room light is controlled from the belly, on the home network, as one of its tools: the VM never reaches into your home. The server's `mcp_endpoint` setting and Home Assistant plugin are not set up here; a Home Assistant instance at home would need its own way to be reached from the VM, such as an outbound tunnel.
