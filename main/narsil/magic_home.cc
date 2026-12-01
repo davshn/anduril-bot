@@ -17,6 +17,7 @@
 
 #include "mcp_server.h"
 #include "narsil/magic_home_protocol.h"
+#include "narsil/narsil_network.h"
 #include "settings.h"
 
 #define TAG "MagicHome"
@@ -273,10 +274,24 @@ void RunOnDevice(const Job& job) {
     }
 }
 
+void DropJobs(const char* reason) {
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    if (!shared.jobs.empty()) {
+        shared.jobs.clear();
+        shared.last_error = reason;
+    }
+}
+
 void MagicHomeTask(void*) {
+    NarsilWaitForNetwork();
     TickType_t wait = 0;
     while (true) {
         bool woken = ulTaskNotifyTake(pdTRUE, wait) > 0;
+        if (!NarsilNetworkReady()) {
+            DropJobs("the belly is not connected to the network");
+            wait = kRetryDiscovery;
+            continue;
+        }
         if (!woken) {
             RunDiscover();
             Job refresh{JobKind::kRefresh, {}, ""};

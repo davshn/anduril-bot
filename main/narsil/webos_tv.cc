@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "mcp_server.h"
+#include "narsil/narsil_network.h"
 #include "narsil/webos_protocol.h"
 #include "settings.h"
 
@@ -823,15 +824,30 @@ bool Paired() {
     return !shared.key.empty();
 }
 
+void DropJobs(const char* reason) {
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    if (!shared.jobs.empty()) {
+        shared.jobs.clear();
+        shared.last_error = reason;
+    }
+}
+
 void WebOsTvTask(void*) {
+    NarsilWaitForNetwork();
+    bool first = true;
     while (true) {
         TickType_t wait = Paired() ? kRefreshPeriod : portMAX_DELAY;
-        static bool first = true;
         if (first && Paired()) {
             wait = kFirstRefresh;
         }
         first = false;
-        if (ulTaskNotifyTake(pdTRUE, wait) == 0) {
+        bool woken = ulTaskNotifyTake(pdTRUE, wait) > 0;
+        if (!NarsilNetworkReady()) {
+            DropJobs("the belly is not connected to the network");
+            first = true;
+            continue;
+        }
+        if (!woken) {
             RunDiscover();
             RunRefresh();
             continue;
