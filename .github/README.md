@@ -335,7 +335,7 @@ The belly finds every Magic Home device on your network by itself, but it must n
 - **She confirms the order, not the result.** The belly sends the command in the background so she keeps listening, and answers right away. If the light was unplugged, the next "¿cómo está la luz?" says that it did not answer.
 - **The home network must allow it.** The belly finds the light with a UDP broadcast to port 48899 and controls it over TCP port 5577. A guest network or "client isolation" on the router blocks both.
 
-The belly's log (see [Logs](#logs)) prints `MagicHome: Room light …` at boot, `… Magic Home device(s) on the network` after each search, and the model, firmware and power of the light after each command.
+The belly's log (see [Logs](#logs)) prints `MagicHome: Room light …` at boot, `Tool self.light.…` each time Claude uses a light tool, and the model, firmware and power of the light after each command. After each search it prints `Discovery: N packet(s) sent to 255.255.255.255 and <your subnet broadcast> from port 48899, N reply(ies), N Magic Home device(s)`, plus any answer it did not understand. Replies but no device mean something else answered on port 48899; no replies at all mean the controller is not on this network (a Bluetooth-only Magic Home device, another Wi-Fi network, or a router that blocks broadcasts between devices).
 
 ## TV
 

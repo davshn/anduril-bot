@@ -35,8 +35,10 @@ constexpr size_t kMaxJobs = 4;
 constexpr size_t kMaxCandidates = 16;
 constexpr int kConnectTimeoutMs = 1500;
 constexpr int kIoTimeoutMs = 1500;
-constexpr int kDiscoveryListenMs = 2000;
-constexpr TickType_t kRetryDiscovery = pdMS_TO_TICKS(15 * 1000);
+constexpr int kDiscoveryRounds = 6;
+constexpr int kDiscoveryRoundMs = 400;
+constexpr int kDiscoveryTailMs = 1000;
+constexpr TickType_t kRetryDiscovery = pdMS_TO_TICKS(30 * 1000);
 constexpr TickType_t kRefreshDiscovery = pdMS_TO_TICKS(10 * 60 * 1000);
 constexpr TickType_t kFrameGap = pdMS_TO_TICKS(50);
 constexpr TickType_t kBlinkStep = pdMS_TO_TICKS(500);
@@ -100,38 +102,106 @@ void SetTimeouts(int sock, int milliseconds) {
     setsockopt(sock, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof(timeout));
 }
 
+struct DiscoveryStats {
+    int sent = 0;
+    int replies = 0;
+    std::string unrecognized;
+};
+
+std::string Printable(std::string_view text) {
+    std::string out;
+    for (char c : text.substr(0, 64)) {
+        out.push_back(c >= 0x20 && c < 0x7F ? c : '.');
+    }
+    return out;
+}
+
+void Listen(int sock, int milliseconds, std::vector<Device>* found, DiscoveryStats* stats) {
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(milliseconds);
+    char buffer[128];
+    while (xTaskGetTickCount() < deadline && found->size() < kMaxCandidates) {
+        sockaddr_in from{};
+        socklen_t from_size = sizeof(from);
+        int length = recvfrom(sock, buffer, sizeof(buffer), 0, reinterpret_cast<sockaddr*>(&from),
+                              &from_size);
+        if (length <= 0) {
+            continue;
+        }
+        std::string_view reply(buffer, length);
+        if (reply == magic_home::kDiscoveryMessage) {
+            continue;
+        }
+        stats->replies++;
+        auto device = magic_home::ParseDiscoveryReply(reply);
+        if (!device) {
+            if (stats->unrecognized.empty()) {
+                char ip[16];
+                inet_ntoa_r(from.sin_addr, ip, sizeof(ip));
+                stats->unrecognized = Printable(reply) + " from " + ip;
+            }
+            continue;
+        }
+        if (std::none_of(found->begin(), found->end(),
+                         [&](const Device& d) { return d.mac == device->mac; })) {
+            found->push_back(*device);
+        }
+    }
+}
+
+// Discovery as flux_led's BulbScanner does it: from source port 48899 when it is free
+// (older controllers answer to that port), repeated six times, to the limited broadcast
+// address and, here, also to the subnet's directed broadcast.
 std::vector<Device> Discover() {
     std::vector<Device> found;
     int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (sock < 0) {
         return found;
     }
-    int broadcast = 1;
-    setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &broadcast, sizeof(broadcast));
-    SetTimeouts(sock, 250);
+    int enable = 1;
+    setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &enable, sizeof(enable));
+    setsockopt(sock, SOL_SOCKET, SO_REUSEADDR, &enable, sizeof(enable));
+    sockaddr_in local{};
+    local.sin_family = AF_INET;
+    local.sin_port = htons(magic_home::kDiscoveryPort);
+    local.sin_addr.s_addr = htonl(INADDR_ANY);
+    bool bound = bind(sock, reinterpret_cast<sockaddr*>(&local), sizeof(local)) == 0;
+    SetTimeouts(sock, 100);
+    std::vector<uint32_t> targets = {htonl(INADDR_BROADCAST)};
+    uint32_t subnet = NarsilSubnetBroadcast();
+    if (subnet != 0 && subnet != targets.front()) {
+        targets.push_back(subnet);
+    }
     sockaddr_in to{};
     to.sin_family = AF_INET;
     to.sin_port = htons(magic_home::kDiscoveryPort);
-    to.sin_addr.s_addr = htonl(INADDR_BROADCAST);
     const std::string message = magic_home::kDiscoveryMessage;
-    for (int i = 0; i < 2; i++) {
-        sendto(sock, message.data(), message.size(), 0, reinterpret_cast<sockaddr*>(&to),
-               sizeof(to));
-    }
-    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(kDiscoveryListenMs);
-    char buffer[128];
-    while (xTaskGetTickCount() < deadline && found.size() < kMaxCandidates) {
-        int length = recv(sock, buffer, sizeof(buffer), 0);
-        if (length <= 0) {
-            continue;
+    DiscoveryStats stats;
+    for (int round = 0; round < kDiscoveryRounds; round++) {
+        for (uint32_t target : targets) {
+            to.sin_addr.s_addr = target;
+            if (sendto(sock, message.data(), message.size(), 0, reinterpret_cast<sockaddr*>(&to),
+                       sizeof(to)) > 0) {
+                stats.sent++;
+            }
         }
-        auto device = magic_home::ParseDiscoveryReply(std::string_view(buffer, length));
-        if (device && std::none_of(found.begin(), found.end(),
-                                   [&](const Device& d) { return d.mac == device->mac; })) {
-            found.push_back(*device);
-        }
+        Listen(sock, kDiscoveryRoundMs, &found, &stats);
     }
+    Listen(sock, kDiscoveryTailMs, &found, &stats);
     close(sock);
+    char subnet_text[16] = "none";
+    if (subnet != 0) {
+        in_addr address{};
+        address.s_addr = subnet;
+        inet_ntoa_r(address, subnet_text, sizeof(subnet_text));
+    }
+    ESP_LOGI(TAG,
+             "Discovery: %d packet(s) sent to 255.255.255.255 and %s from port %s, %d reply(ies), "
+             "%u Magic Home device(s)",
+             stats.sent, subnet_text, bound ? "48899" : "(any)", stats.replies,
+             (unsigned)found.size());
+    if (!stats.unrecognized.empty()) {
+        ESP_LOGI(TAG, "Discovery: unrecognized reply \"%s\"", stats.unrecognized.c_str());
+    }
     std::sort(found.begin(), found.end(),
               [](const Device& a, const Device& b) { return a.mac < b.mac; });
     return found;
@@ -208,7 +278,6 @@ void RunDiscover() {
     if (!found.empty() || shared.candidates.empty()) {
         shared.candidates = std::move(found);
     }
-    ESP_LOGI(TAG, "%u Magic Home device(s) on the network", (unsigned)shared.candidates.size());
 }
 
 // Runs a job against the selected light (or the device `mac` names).
@@ -401,6 +470,8 @@ ToolResult SetLight(const PropertyList& properties) {
     request.power = properties["power"].value<std::string>();
     request.color = properties["color"].value<std::string>();
     request.brightness = properties["brightness"].value<int>();
+    ESP_LOGI(TAG, "Tool self.light.set: power \"%s\", color \"%s\", brightness %d",
+             request.power.c_str(), request.color.c_str(), request.brightness);
     State known;
     Wire wire = Wire::k8Byte;
     {
@@ -425,6 +496,7 @@ ToolResult SetLight(const PropertyList& properties) {
 }
 
 ToolResult GetStatus(const PropertyList&) {
+    ESP_LOGI(TAG, "Tool self.light.get_status");
     Enqueue(Job{JobKind::kRefresh, {}, ""});
     return StatusJson();
 }
@@ -432,6 +504,7 @@ ToolResult GetStatus(const PropertyList&) {
 ToolResult Setup(const PropertyList& properties) {
     std::string action = properties["action"].value<std::string>();
     int index = properties["index"].value<int>();
+    ESP_LOGI(TAG, "Tool self.light.setup: %s %d", action.c_str(), index);
     if (action == "list") {
         Enqueue(Job{JobKind::kDiscover, {}, ""});
         return CandidatesJson();
@@ -486,7 +559,9 @@ void RegisterTools() {
     server.AddTool(
         "self.light.setup",
         "One-time setup of which Magic Home device on the home network is the room light; "
-        "devices in other rooms are never controlled.\n"
+        "devices in other rooms are never controlled. Call it with action \"list\" right away "
+        "when the owner says \"configura la luz\" or when self.light.set answers that the light "
+        "is not set up; do not ask which light first.\n"
         "action \"list\": the devices found (index, MAC, model) and which one is selected.\n"
         "action \"blink\": blink device `index` three times so the owner can see which it is.\n"
         "action \"select\": make device `index` the room light; it is remembered across "

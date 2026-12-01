@@ -50,9 +50,20 @@ class FakeAnthropic:
         FakeAnthropic.instances.append(self)
 
 
+class FakeLogger:
+    lines = []
+
+    def bind(self, **fields):
+        return self
+
+    def info(self, message):
+        FakeLogger.lines.append(message)
+
+
 def load_provider():
     base = types.ModuleType("core.providers.llm.base")
     base.LLMProviderBase = object
+    base.logger = FakeLogger()
     for name in ("core", "core.providers", "core.providers.llm"):
         sys.modules.setdefault(name, types.ModuleType(name))
     sys.modules["core.providers.llm.base"] = base
@@ -355,6 +366,16 @@ class ResponseWithFunctionsTest(unittest.TestCase):
         _, params = client.calls[0]
         self.assertEqual([t["name"] for t in params["tools"]], ["self_light_set"])
         self.assertEqual(params["messages"][0]["role"], "user")
+
+    def test_logs_the_tools_sent_and_the_tools_claude_calls(self):
+        provider, client = self.make()
+        client.events = [tool_start(0, "toolu_1", "self_light_setup")]
+        FakeLogger.lines.clear()
+        list(provider.response_with_functions("s", TOOL_DIALOGUE, functions=[LIGHT_TOOL, STATUS_TOOL]))
+        self.assertEqual(
+            FakeLogger.lines,
+            ["Claude tools (2): self_light_set, self_light_get_status", "Claude calls self_light_setup"],
+        )
 
     def test_without_functions_no_tools_are_sent(self):
         provider, client = self.make()
