@@ -4,8 +4,9 @@ from types import SimpleNamespace
 
 import anthropic
 
-from core.providers.llm.base import LLMProviderBase
+from core.providers.llm.base import LLMProviderBase, logger
 
+TAG = __name__
 CONTEXT_MARK = "<context>"
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
 REFUSAL_REPLY = "Prefiero no responder a eso."
@@ -192,12 +193,17 @@ class LLMProvider(LLMProviderBase):
         system, messages = to_tool_messages(dialogue)
         if not messages:
             return
+        tools = to_anthropic_tools(functions)
+        logger.bind(tag=TAG).info(
+            f"Claude tools ({len(tools)}): {', '.join(t['name'] for t in tools) or 'none'}"
+        )
         tool_index = {}
-        with self._stream(system, messages, to_anthropic_tools(functions)) as stream:
+        with self._stream(system, messages, tools) as stream:
             for event in stream:
                 if event.type == "content_block_start":
                     block = event.content_block
                     if block.type == "tool_use":
+                        logger.bind(tag=TAG).info(f"Claude calls {block.name}")
                         tool_index[event.index] = len(tool_index)
                         yield None, [
                             tool_call_delta(tool_index[event.index], block.id, block.name)
