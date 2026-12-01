@@ -1,4 +1,4 @@
-# Narsil's voice server on Oracle Cloud
+# Anduril's voice server on Oracle Cloud
 
 The belly records, compresses and plays; the listening, thinking and speaking happen on a server. This folder runs [xinnan-tech/xiaozhi-esp32-server](https://github.com/xinnan-tech/xiaozhi-esp32-server) in its minimal mode on an Oracle Cloud Always Free VM, so the belly answers with your PC off.
 
@@ -30,7 +30,7 @@ If the path secret leaks, change it in `server.env` and in `server.websocket`, r
 | ----------------------------------- | ----------------------------- |
 | Your voice, as audio                | Groq (`api.groq.com`)         |
 | What you said, as text, and history | Anthropic (`api.anthropic.com`) |
-| Narsil's answers, as text           | Microsoft, through EdgeTTS    |
+| Anduril's answers, as text          | Microsoft, through EdgeTTS    |
 
 The audio between the belly and the VM now crosses the internet, inside TLS.
 
@@ -93,10 +93,10 @@ Then set `selected_module.ASR: VoskASR` in `data/.config.yaml` (its `model_path`
 The provider calls the Claude API with an API key from a [Claude Console](https://platform.claude.com/) organization. A Claude subscription is not an API key, but a Max plan comes with API credits: Anthropic's [Monthly API credits for Max, Ultra, and Team plans](https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans) gives Max "$100" a month for "any available Claude model on the Claude Platform", after "seven days on the plan". They do not roll over, and "usage is never charged to your Claude plan".
 
 1. On claude.ai, open **Settings → Billing**, and in the **API credits** section select **Link organization**. Pick an organization or create one, review the terms, and link it.
-2. In the Claude Console, in that organization, create a key at [Settings → API keys](https://platform.claude.com/settings/keys), named for where it lives, such as `narsil-bot-oracle`.
+2. In the Claude Console, in that organization, create a key at [Settings → API keys](https://platform.claude.com/settings/keys), named for where it lives, such as `anduril-bot-oracle`.
 3. Put the key in `LLM.ClaudeLLM.api_key`.
 
-Do not buy credits or turn on auto-reload in that organization. Then the month's $100 is a hard cap: once it is spent, "API requests stop until your next monthly credits arrive", and Narsil answers with the server's error phrase until the next billing cycle.
+Do not buy credits or turn on auto-reload in that organization. Then the month's $100 is a hard cap: once it is spent, "API requests stop until your next monthly credits arrive", and Anduril answers with the server's error phrase until the next billing cycle.
 
 The model is `claude-haiku-5-5` with `effort: low`: a voice answer is short, and Haiku starts speaking sooner. At $0.10 per million input tokens and $0.50 per million output tokens, a turn costs a small fraction of a cent, so $100 a month is far more than a desk bot spends. Claude Opus 5.5 (`claude-opus-5-5`, $4 and $20) is the workshop's choice in guide 5 and the one-line alternative: set `model_name: claude-opus-5-5` and `fallbacks: default`, which lets the API retry a refused answer on another model in the same call (beta `server-side-fallback-2026-07-01`). Haiku has no server-side fallback, so it keeps `fallbacks: none`. Check Anthropic's [pricing page](https://platform.claude.com/docs/en/about-claude/pricing) before relying on these prices.
 
@@ -134,6 +134,16 @@ You need a domain or subdomain you control, here the made-up `voice.example.com`
 8. **Point the belly at it.** If the belly already has your Wi-Fi, press its BOOT button while it is still starting up to enter Wi-Fi setup. Join `Xiaozhi-XXXX`, open `http://192.168.4.1`, and in the **Advanced** tab type the OTA URL from step 7. Save; the belly restarts.
 9. **Talk.** Say "Hi ESP" and ask "¿quién eres?". `docker compose logs -f xiaozhi-esp32-server` shows the belly connecting, the recognized text, and the answer.
 
+### Ending a conversation
+
+After each answer Anduril keeps listening until one of these happens:
+
+- **You say goodbye.** "Chao", "chau", "adiós", "hasta luego", "nos vemos", "deja de escuchar" or "salir", said alone, end the conversation at once. The server compares the whole sentence with `exit_commands` after removing punctuation and spaces, so "chao, Anduril" is not a goodbye. The comparison is exact: capitals, accents and the Spanish "¡" count, so `exit_commands` lists each phrase as the recognizer may write it, without spaces (`hastaluego`).
+- **You press BOOT.** While she listens, one press ends the conversation. While she speaks, the first press interrupts her and a second one ends it.
+- **Nobody speaks for 45 seconds.** `close_connection_no_voice_time` counts from the last time the server heard your voice, so the time she spends thinking and answering counts too. When it runs out she says goodbye, as `end_prompt` asks, and the conversation ends.
+
+Then the belly goes back to waiting for the wake word.
+
 ### Updating
 
 ```sh
@@ -141,7 +151,7 @@ cd ~/anduril-bot && git pull
 cd server && docker compose up -d --build
 ```
 
-Your `server.env` and `data/` are not tracked, so a pull leaves them alone, and a new setting in `config.example.yaml` reaches the VM only when you add it to `data/.config.yaml` yourself. For example, a server set up before Spanish was pinned needs `type: groq` and `language: es` under `ASR.GroqASR`. Before moving to a newer server image in the `Dockerfile`, read its `config.yaml` for new settings, as the server's deployment guide asks.
+Your `server.env` and `data/` are not tracked, so a pull leaves them alone, and a new setting in `config.example.yaml` reaches the VM only when you add it to `data/.config.yaml` yourself. For example, a server set up before Spanish was pinned needs `type: groq` and `language: es` under `ASR.GroqASR`, and a server set up before Anduril had her own prompt still speaks as Narsil: copy `prompt`, `end_prompt`, `close_connection_no_voice_time` and `exit_commands` from `config.example.yaml` into `data/.config.yaml`, since `setup-vm.sh` never overwrites it, and run `docker compose restart xiaozhi-esp32-server`. Before moving to a newer server image in the `Dockerfile`, read its `config.yaml` for new settings, as the server's deployment guide asks.
 
 ## Test locally
 
@@ -163,7 +173,7 @@ The server starts without real keys; only a conversation needs them. `docker com
 
 ## Host tests
 
-The Claude and Groq providers' request logic has unit tests that need no SDK, no server image and no key:
+The Claude and Groq providers' request logic, and the exit phrases and silence timeout in `config.example.yaml`, have unit tests that need no SDK, no server image and no key:
 
 ```sh
 python -m unittest discover -s server/tests -v

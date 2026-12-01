@@ -56,7 +56,6 @@ Each item is a guide of the [workshop's bot path](https://narsil.davshn.tech/en/
 | Feature | What it adds |
 | --- | --- |
 | **Her own name** | "Anduril" as the wake word, instead of "Hi ESP". The candidates are being tested: see [Wake word "Anduril"](#wake-word-anduril-test). |
-| **Her own voice** | A personality of her own in the server's prompt. Today the server speaks with Narsil's (`server/config.example.yaml`). |
 | **Narsil's alerts** | The belly follows the same ntfy topic as Narsil's phone alerts, so you see when a Claude Code conversation finishes, needs you, or fails. |
 | **Your pull requests** | The belly lists the GitHub pull requests waiting for your review, with a read-only token. |
 | **Her own screen** | A belly screen of her own: a status strip, the alerts, the pull requests, and a settings screen. |
