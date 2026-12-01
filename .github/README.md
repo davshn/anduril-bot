@@ -160,6 +160,14 @@ esptool prints the chip and its revision, for example `Chip type: ESP32-P4 (revi
 | below v3  | `esp32-p4-wifi6-touch-lcd-4.3`  |
 | v3.x      | `esp32-p4x-wifi6-touch-lcd-4.3` |
 
+The `esp32-p4-wifi6-touch-lcd-4.3` variant uses the whole 32 MB flash of the board (see [Memory layout](#memory-layout)). Check that yours has it:
+
+```powershell
+& $esptool --port COM5 flash-id
+```
+
+It must print `Detected flash size: 32MB`.
+
 #### Build the belly
 
 Replace the `--name` value with your variant. `-c narsil.json` picks the bot's own build variants (see [Syncing with Xiaozhi](#syncing-with-xiaozhi)); without it the belly boots in a loop.
@@ -187,6 +195,26 @@ docker run --rm -v ${PWD}:/src -e HOME=/tmp -e IDF_GIT_SAFE_DIR=/project `
 ```
 
 If the board does not answer, hold **BOOT**, press **RESET**, release **BOOT**, and try again.
+
+#### Memory layout
+
+The `esp32-p4-wifi6-touch-lcd-4.3` variant splits the 32 MB flash with its own table, [`partitions_anduril_32m.csv`](../main/boards/waveshare/esp32-p4-wifi6-touch-lcd/partitions_anduril_32m.csv), instead of Xiaozhi's 16 MB one:
+
+| Partition | Offset | Size | Before |
+| --- | --- | --- | --- |
+| `ota_0`, `ota_1` (the firmware, twice for updates) | `0x20000`, `0x810000` | 7.9 MB each | 3.9 MB each |
+| `assets` (wake word, fonts, emoji, future screen art) | `0x1000000` | 16 MB | 8 MB at `0x800000` |
+
+With the room light and the TV, the firmware takes 3.7 MB: the old slot would have about 240 KB left, the new one has 4.2 MB, room for the belly's screen and what comes after. The `p4x` variant keeps the 16 MB table.
+
+A belly flashed before this layout needs one full erase and flash, because an update over the air cannot change the partition table:
+
+```powershell
+& $esptool --port COM5 erase-flash
+& $esptool --port COM5 write-flash 0x0 build/merged-binary.bin
+```
+
+The erase clears everything the belly saved, so do the [first boot](#first-boot) again: Wi-Fi, the OTA URL in the **Advanced** tab, and then the [room light](#room-light) and the [TV](#tv) setup. Updates over the air work as before after that, with the larger slots.
 
 #### First boot
 
@@ -361,7 +389,7 @@ Leave the monitor with `Ctrl+]`. For the head, share `COM6` instead and use `-w 
 
 ## Wake word "Anduril" (test)
 
-The app is the same for every wake word: the detector, its phrases, and its threshold live in the `assets` partition at `0x800000`. `scripts/narsil_wake_word.py` turns the build's `build/generated_assets.bin` into one image per candidate, so switching candidates only rewrites that partition.
+The app is the same for every wake word: the detector, its phrases, and its threshold live in the `assets` partition, at `0x1000000` on the `esp32-p4-wifi6-touch-lcd-4.3` variant and at `0x800000` on the `p4x` one (see [Memory layout](#memory-layout)). `scripts/narsil_wake_word.py` turns the build's `build/generated_assets.bin` into one image per candidate, so switching candidates only rewrites that partition.
 
 | Image | Model | Phrases |
 | ----- | ----- | ------- |
@@ -404,8 +432,10 @@ The board points the version check at itself, so it fails without anything leavi
 ### 2. Flash a candidate
 
 ```powershell
-& $esptool --port COM5 write-flash 0x800000 build/anduril/anduril-en.bin
+& $esptool --port COM5 write-flash 0x1000000 build/anduril/anduril-en.bin
 ```
+
+On the `p4x` variant, write it at `0x800000` instead.
 
 Open the [logs](#logs). At boot they list the model (`Model 0: mn7_en`) and the phrases. Each detection prints:
 
@@ -423,7 +453,7 @@ Custom wake word detected: command_id=1, string=anduril, prob=0.412345
 
 ### 4. Go back
 
-- Hi ESP: `& $esptool --port COM5 write-flash 0x800000 build/anduril/hiesp.bin`.
+- Hi ESP: `& $esptool --port COM5 write-flash 0x1000000 build/anduril/hiesp.bin` (`0x800000` on the `p4x` variant).
 - OTA URL: erase the settings partition again (step 1) and, in the Wi-Fi page, set your voice server's OTA URL. A blank field means the default server, xiaozhi.me.
 
 ## Syncing with Xiaozhi
