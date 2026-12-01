@@ -14,6 +14,9 @@
 #ifdef CONFIG_NARSIL_MAGIC_HOME
 #include "narsil/magic_home.h"
 #endif
+#ifdef CONFIG_NARSIL_WEBOS_TV
+#include "narsil/webos_tv.h"
+#endif
 
 #define TAG "main"
 
@@ -35,6 +38,9 @@ extern "C" void app_main(void)
 #endif
 #ifdef CONFIG_NARSIL_MAGIC_HOME
     StartMagicHome();
+#endif
+#ifdef CONFIG_NARSIL_WEBOS_TV
+    StartWebOsTv();
 #endif
     app.Initialize();
     app.Run();  // This function runs the main event loop and never returns

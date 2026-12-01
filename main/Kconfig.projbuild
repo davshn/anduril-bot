@@ -1275,4 +1275,12 @@ menu "Narsil"
             Offer MCP tools that find the owner's Magic Home (Zengge) light on
             the local network and turn it on and off, change its color and its
             brightness, over the local protocol the flux_led library uses.
+
+    config NARSIL_WEBOS_TV
+        bool "LG webOS TV over the home network"
+        default n
+        help
+            Offer MCP tools that pair with the owner's LG webOS TV on the local
+            network and control its power, volume, apps and inputs over the
+            SSAP WebSocket protocol, with Wake-on-LAN to turn it on.
 endmenu

@@ -27,6 +27,7 @@ It is **open source** firmware, released under the [MIT](#license) license, and 
   - [3. The head](#3-the-head)
   - [4. Join belly and head](#4-join-belly-and-head)
 - [Room light](#room-light)
+- [TV](#tv)
 - [Logs](#logs)
 - [Wake word "Anduril" (test)](#wake-word-anduril-test)
 - [Syncing with Xiaozhi](#syncing-with-xiaozhi)
@@ -50,6 +51,7 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 - **She has a face.** Under the cube, Anduril floats gently up and down, blinks every few seconds (every third blink is a double one), and the gems on her hood pulse with amber light.
 - **Her face follows her body.** She makes the same face the belly shows: happy, sad, angry, surprised, thinking, loving, sleepy or calm. A blue dot shows above her while she listens and a green one while she speaks. When the belly goes quiet, the head dims to 20 % and keeps animating; it lights up again as soon as the belly is back.
 - **She runs the room light.** "Apaga la luz", "pon la luz en azul", "baja el brillo": the belly talks to your Magic Home light controller on the home network. See [Room light](#room-light).
+- **She runs the TV.** "Apaga el televisor", "sube el volumen", "abre YouTube", "pon el HDMI 2": the belly talks to your LG webOS TV on the home network. See [TV](#tv).
 
 ### What she will do
 
@@ -306,6 +308,38 @@ The belly finds every Magic Home device on your network by itself, but it must n
 - **The home network must allow it.** The belly finds the light with a UDP broadcast to port 48899 and controls it over TCP port 5577. A guest network or "client isolation" on the router blocks both.
 
 The belly's log (see [Logs](#logs)) prints `MagicHome: Room light …` at boot, `… Magic Home device(s) on the network` after each search, and the model, firmware and power of the light after each command.
+
+## TV
+
+Anduril controls an LG TV with webOS: she turns it off and on, sets the volume, mutes it, opens apps and switches inputs. The belly talks to the TV on your home network with the same local protocol as LG's phone app and Home Assistant's [webOS integration](https://www.home-assistant.io/integrations/webostv) (the [aiowebostv](https://github.com/home-assistant-libs/aiowebostv) library). No LG account and no cloud are involved. Like the light, it needs your own voice server with its tools on.
+
+### Pair it once
+
+1. Turn the TV on.
+2. Say "Hi ESP" and then "configura el televisor". Anduril finds the LG TVs on your network and pairs with yours.
+3. The TV shows a request to allow a new device. Accept it with the remote within a minute.
+
+The belly saves the pairing key, the TV's network address for waking it, and a fingerprint of the TV's certificate. It survives restarts and changes of the TV's IP address. "Olvida el televisor" clears it.
+
+To let Anduril turn the TV **on**, enable **Turn on via Wi-Fi** once in the TV's settings. The menu changes between models; on recent ones it is usually under **General → Devices**. Without it she can still turn it off and control it while it is on.
+
+### Use it
+
+- "Apaga el televisor" / "prende el televisor".
+- "Sube el volumen", "baja el volumen", "pon el volumen en 15", "silencia el televisor".
+- "Abre YouTube", "pon Netflix": any app installed on the TV, by its name.
+- "Pon el HDMI 2", or the name you gave the input on the TV ("pon la PlayStation").
+- "¿Qué está viendo la tele?": power, volume and the open app.
+
+### Limits
+
+- **Only while the belly is on and on the same network as the TV.**
+- **Turning on depends on the TV.** Wake-on-LAN over Wi-Fi works only with "Turn on via Wi-Fi" enabled, and a TV that has been off for many hours in deep standby may not hear it; then use the remote.
+- **She confirms the order, not the result.** Commands run in the background; "¿qué está viendo la tele?" tells you whether the TV answered.
+- **The connection is encrypted and pinned.** The TV uses a self-signed certificate. The belly saves its fingerprint at pairing and refuses any other certificate later, without weakening the check of your voice server's certificate. After a TV update that changes the certificate, pair it again. Older TVs without the encrypted port pair over the plain one.
+- **The home network must allow it.** The belly finds the TV with SSDP (UDP 1900), controls it on TCP 3001 (or 3000), and wakes it with a broadcast to UDP 9.
+
+The belly's log prints `WebOsTv: TV …` at boot, `… LG webOS TV(s) on the network` after each search, `Waiting for the owner to accept on the TV` while pairing, and any error the TV returns.
 
 ## Logs
 

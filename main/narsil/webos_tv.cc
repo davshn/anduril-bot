@@ -1,0 +1,1077 @@
+#include "narsil/webos_tv.h"
+
+#include <esp_crt_bundle.h>
+#include <esp_log.h>
+#include <esp_random.h>
+#include <esp_tls.h>
+#include <cJSON.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+#include <lwip/sockets.h>
+#include <mbedtls/ssl.h>
+#include <mbedtls/x509_crt.h>
+#include <psa/crypto.h>
+
+#include <fcntl.h>
+
+#include <algorithm>
+#include <cerrno>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "mcp_server.h"
+#include "narsil/webos_protocol.h"
+#include "settings.h"
+
+#define TAG "WebOsTv"
+
+namespace {
+
+using webos::Choice;
+using webos::Command;
+using webos::Tv;
+
+constexpr const char* kSettingsNamespace = "webos_tv";
+constexpr size_t kMaxJobs = 4;
+constexpr size_t kMaxCandidates = 8;
+constexpr size_t kMaxChoices = 64;
+constexpr size_t kMaxMessage = 256 * 1024;
+constexpr int kConnectTimeoutMs = 4000;
+constexpr int kReadTimeoutMs = 8000;
+constexpr int kPairTimeoutMs = 60000;
+constexpr int kSsdpListenMs = 3000;
+constexpr int kDefaultVolumeStep = 5;
+constexpr TickType_t kFirstRefresh = pdMS_TO_TICKS(20 * 1000);
+constexpr TickType_t kRefreshPeriod = pdMS_TO_TICKS(10 * 60 * 1000);
+constexpr TickType_t kStatusRefreshGap = pdMS_TO_TICKS(30 * 1000);
+
+enum class JobKind { kDiscover, kPair, kCommand, kRefresh };
+
+struct Job {
+    JobKind kind;
+    Command command;
+    Tv tv;
+};
+
+struct Shared {
+    std::mutex mutex;
+    std::deque<Job> jobs;
+    std::vector<Tv> candidates;
+    std::string usn;
+    std::string name;
+    std::string ip;
+    std::string key;
+    std::string pin;
+    std::string macs;
+    bool pairing = false;
+    bool reachable = false;
+    std::string power;
+    int volume = -1;
+    bool muted = false;
+    std::string app;
+    std::vector<Choice> apps;
+    std::vector<Choice> inputs;
+    std::string last_error;
+};
+
+Shared shared;
+TaskHandle_t task = nullptr;
+
+// Read and written only by the TV task, around one TLS handshake at a time.
+std::string expected_pin;
+std::string seen_pin;
+
+std::string Hex(const uint8_t* data, size_t length) {
+    static constexpr char kDigits[] = "0123456789abcdef";
+    std::string out;
+    for (size_t i = 0; i < length; i++) {
+        out.push_back(kDigits[data[i] >> 4]);
+        out.push_back(kDigits[data[i] & 0x0F]);
+    }
+    return out;
+}
+
+// Trusts the TV's self-signed certificate only when its SHA-256 matches the one
+// saved at pairing; during pairing (no pin yet) it records the certificate seen.
+int PinVerify(void*, mbedtls_x509_crt* crt, int depth, uint32_t* flags) {
+    if (depth != 0) {
+        *flags = 0;
+        return 0;
+    }
+    uint8_t hash[32];
+    size_t length = 0;
+    if (psa_hash_compute(PSA_ALG_SHA_256, crt->raw.p, crt->raw.len, hash, sizeof(hash), &length) !=
+        PSA_SUCCESS) {
+        *flags |= MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+        return 0;
+    }
+    seen_pin = Hex(hash, length);
+    if (expected_pin.empty() || expected_pin == seen_pin) {
+        *flags = 0;
+    } else {
+        *flags |= MBEDTLS_X509_BADCERT_NOT_TRUSTED;
+    }
+    return 0;
+}
+
+esp_err_t AttachPinned(void* conf) {
+    esp_err_t err = esp_crt_bundle_attach(conf);
+    mbedtls_ssl_conf_verify(static_cast<mbedtls_ssl_config*>(conf), PinVerify, nullptr);
+    return err;
+}
+
+class Link {
+public:
+    ~Link() { Close(); }
+
+    bool Open(const std::string& ip, bool secure, const std::string& pin) {
+        Close();
+        expected_pin = pin;
+        seen_pin.clear();
+        tls_ = esp_tls_init();
+        if (tls_ == nullptr) {
+            return false;
+        }
+        esp_tls_cfg_t cfg = {};
+        cfg.timeout_ms = kConnectTimeoutMs;
+        if (secure) {
+            cfg.crt_bundle_attach = AttachPinned;
+            cfg.skip_common_name = true;
+        } else {
+            cfg.is_plain_tcp = true;
+        }
+        uint16_t port = secure ? webos::kSecurePort : webos::kPlainPort;
+        if (esp_tls_conn_new_sync(ip.c_str(), ip.size(), port, &cfg, tls_) != 1) {
+            Close();
+            return false;
+        }
+        int fd = -1;
+        if (esp_tls_get_conn_sockfd(tls_, &fd) == ESP_OK && fd >= 0) {
+            timeval timeout{0, 200 * 1000};
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+        }
+        uint8_t nonce[16];
+        esp_fill_random(nonce, sizeof(nonce));
+        if (!Write(webos::HandshakeRequest(ip, port, webos::Base64(nonce, sizeof(nonce))))) {
+            Close();
+            return false;
+        }
+        TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(kReadTimeoutMs);
+        size_t end;
+        while ((end = buffer_.find("\r\n\r\n")) == std::string::npos) {
+            if (buffer_.size() > 4096 || !Fill(deadline)) {
+                Close();
+                return false;
+            }
+        }
+        if (!webos::IsHandshakeAccepted(buffer_)) {
+            Close();
+            return false;
+        }
+        buffer_.erase(0, end + 4);
+        secure_ = secure;
+        return true;
+    }
+
+    bool SendText(const std::string& text) { return SendFrame(webos::Opcode::kText, text); }
+
+    std::optional<std::string> ReadText(int timeout_ms) {
+        TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
+        std::string message;
+        while (true) {
+            webos::Frame frame;
+            auto status = webos::DecodeFrame(reinterpret_cast<const uint8_t*>(buffer_.data()),
+                                             buffer_.size(), kMaxMessage, &frame);
+            if (status == webos::DecodeStatus::kError) {
+                return std::nullopt;
+            }
+            if (status == webos::DecodeStatus::kNeedMore) {
+                if (!Fill(deadline)) {
+                    return std::nullopt;
+                }
+                continue;
+            }
+            buffer_.erase(0, frame.consumed);
+            switch (frame.opcode) {
+                case webos::Opcode::kPing:
+                    SendFrame(webos::Opcode::kPong, frame.payload);
+                    break;
+                case webos::Opcode::kClose:
+                    return std::nullopt;
+                case webos::Opcode::kText:
+                case webos::Opcode::kContinuation:
+                    if (message.size() + frame.payload.size() > kMaxMessage) {
+                        return std::nullopt;
+                    }
+                    message += frame.payload;
+                    if (frame.fin) {
+                        return message;
+                    }
+                    break;
+                default:
+                    break;
+            }
+        }
+    }
+
+    bool secure() const { return secure_; }
+
+private:
+    void Close() {
+        if (tls_ != nullptr) {
+            esp_tls_conn_destroy(tls_);
+            tls_ = nullptr;
+        }
+        buffer_.clear();
+    }
+
+    // esp-tls returns its WANT codes on TLS and -1 with errno EAGAIN on plain TCP.
+    static bool ShouldRetry(ssize_t result) {
+        return result == ESP_TLS_ERR_SSL_WANT_READ || result == ESP_TLS_ERR_SSL_WANT_WRITE ||
+               result == ESP_TLS_ERR_SSL_TIMEOUT ||
+               (result == -1 && (errno == EAGAIN || errno == EWOULDBLOCK));
+    }
+
+    bool Write(const std::string& data) {
+        TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(kReadTimeoutMs);
+        size_t sent = 0;
+        while (sent < data.size()) {
+            ssize_t written = esp_tls_conn_write(tls_, data.data() + sent, data.size() - sent);
+            if (ShouldRetry(written) && xTaskGetTickCount() < deadline) {
+                continue;
+            }
+            if (written <= 0) {
+                return false;
+            }
+            sent += written;
+        }
+        return true;
+    }
+
+    bool SendFrame(webos::Opcode opcode, const std::string& payload) {
+        std::array<uint8_t, 4> mask;
+        esp_fill_random(mask.data(), mask.size());
+        auto frame = webos::EncodeFrame(opcode, payload, mask);
+        return Write(std::string(frame.begin(), frame.end()));
+    }
+
+    bool Fill(TickType_t deadline) {
+        char chunk[1024];
+        while (xTaskGetTickCount() < deadline) {
+            ssize_t length = esp_tls_conn_read(tls_, chunk, sizeof(chunk));
+            if (length > 0) {
+                buffer_.append(chunk, length);
+                return true;
+            }
+            if (!ShouldRetry(length)) {
+                return false;
+            }
+        }
+        return false;
+    }
+
+    esp_tls_t* tls_ = nullptr;
+    std::string buffer_;
+    bool secure_ = false;
+};
+
+bool PortOpen(const std::string& ip, uint16_t port) {
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(port);
+    if (inet_pton(AF_INET, ip.c_str(), &address.sin_addr) != 1) {
+        return false;
+    }
+    int sock = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    if (sock < 0) {
+        return false;
+    }
+    int flags = fcntl(sock, F_GETFL, 0);
+    fcntl(sock, F_SETFL, flags | O_NONBLOCK);
+    bool open = connect(sock, reinterpret_cast<sockaddr*>(&address), sizeof(address)) == 0;
+    if (!open && errno == EINPROGRESS) {
+        fd_set writable;
+        FD_ZERO(&writable);
+        FD_SET(sock, &writable);
+        timeval timeout{kConnectTimeoutMs / 1000, (kConnectTimeoutMs % 1000) * 1000};
+        if (select(sock + 1, nullptr, &writable, nullptr, &timeout) == 1) {
+            int error = 0;
+            socklen_t size = sizeof(error);
+            getsockopt(sock, SOL_SOCKET, SO_ERROR, &error, &size);
+            open = error == 0;
+        }
+    }
+    close(sock);
+    return open;
+}
+
+struct JsonDeleter {
+    void operator()(cJSON* json) const { cJSON_Delete(json); }
+};
+using Json = std::unique_ptr<cJSON, JsonDeleter>;
+
+std::string StringField(const cJSON* json, const char* name) {
+    const cJSON* item = cJSON_GetObjectItem(json, name);
+    return cJSON_IsString(item) ? item->valuestring : "";
+}
+
+class Session {
+public:
+    // Connects over TLS when a certificate pin is known, else over plain ws. When pairing,
+    // TLS is tried first and plain ws only if the TV has no TLS port at all.
+    bool Open(const std::string& ip, const std::string& pin, bool pairing, std::string* error) {
+        if ((!pin.empty() || pairing) && link_.Open(ip, true, pin)) {
+            return true;
+        }
+        if (!pin.empty()) {
+            *error = !seen_pin.empty() && seen_pin != pin
+                         ? "the TV's certificate changed; pair it again with self.tv.setup"
+                         : "the TV did not answer: it may be off";
+            return false;
+        }
+        if (pairing && PortOpen(ip, webos::kSecurePort)) {
+            *error = "the TV's encrypted port answered but the TLS handshake failed";
+            return false;
+        }
+        if (!link_.Open(ip, false, "")) {
+            *error = pairing ? "could not connect to the TV at " + ip
+                             : "the TV did not answer: it may be off";
+            return false;
+        }
+        return true;
+    }
+
+    bool secure() const { return link_.secure(); }
+
+    bool Register(const std::string& key, int timeout_ms, std::string* new_key,
+                  std::string* error) {
+        if (!link_.SendText(webos::RegisterMessage(key))) {
+            *error = "sending the registration failed";
+            return false;
+        }
+        bool signed_manifest = true;
+        TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
+        while (xTaskGetTickCount() < deadline) {
+            int left = pdTICKS_TO_MS(deadline - xTaskGetTickCount());
+            auto text = link_.ReadText(left);
+            if (!text) {
+                break;
+            }
+            Json message(cJSON_Parse(text->c_str()));
+            if (!message) {
+                continue;
+            }
+            std::string type = StringField(message.get(), "type");
+            if (type == "registered") {
+                const cJSON* payload = cJSON_GetObjectItem(message.get(), "payload");
+                *new_key = StringField(payload, "client-key");
+                return !new_key->empty() || !key.empty();
+            }
+            if (type == "error" && signed_manifest) {
+                ESP_LOGI(TAG, "The TV refused the signed manifest (%s); retrying unsigned",
+                         StringField(message.get(), "error").c_str());
+                signed_manifest = false;
+                if (!link_.SendText(webos::RegisterMessage(key, false))) {
+                    *error = "sending the registration failed";
+                    return false;
+                }
+                continue;
+            }
+            if (type == "error") {
+                *error = "the TV refused: " + StringField(message.get(), "error");
+                return false;
+            }
+            if (type == "response") {
+                ESP_LOGI(TAG, "Waiting for the owner to accept on the TV");
+            }
+        }
+        *error = "the TV did not confirm the pairing in time";
+        return false;
+    }
+
+    Json Request(const char* uri, const std::string& payload, std::string* error) {
+        std::string id = "req_" + std::to_string(next_id_++);
+        if (!link_.SendText(webos::RequestMessage(id, uri, payload))) {
+            *error = "sending to the TV failed";
+            return nullptr;
+        }
+        while (true) {
+            auto text = link_.ReadText(kReadTimeoutMs);
+            if (!text) {
+                *error = "the TV did not answer";
+                return nullptr;
+            }
+            Json message(cJSON_Parse(text->c_str()));
+            if (!message || StringField(message.get(), "id") != id) {
+                continue;
+            }
+            if (StringField(message.get(), "type") == "error") {
+                *error = "the TV refused " + std::string(uri) + ": " +
+                         StringField(message.get(), "error");
+                return nullptr;
+            }
+            cJSON* payload_item = cJSON_DetachItemFromObject(message.get(), "payload");
+            Json result(payload_item ? payload_item : cJSON_CreateObject());
+            const cJSON* ok = cJSON_GetObjectItem(result.get(), "returnValue");
+            if (cJSON_IsFalse(ok)) {
+                *error = "the TV refused " + std::string(uri) + ": " +
+                         StringField(result.get(), "errorText");
+                return nullptr;
+            }
+            return result;
+        }
+    }
+
+private:
+    Link link_;
+    int next_id_ = 1;
+};
+
+bool Enqueue(Job job) {
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        if (shared.jobs.size() >= kMaxJobs) {
+            return false;
+        }
+        shared.jobs.push_back(std::move(job));
+    }
+    xTaskNotifyGive(task);
+    return true;
+}
+
+std::optional<Job> NextJob() {
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    if (shared.jobs.empty()) {
+        return std::nullopt;
+    }
+    Job job = std::move(shared.jobs.front());
+    shared.jobs.pop_front();
+    return job;
+}
+
+void SetError(const std::string& error) {
+    if (!error.empty()) {
+        ESP_LOGW(TAG, "%s", error.c_str());
+    }
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    shared.last_error = error;
+}
+
+void SaveSettings() {
+    std::string usn, name, ip, key, pin, macs;
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        usn = shared.usn;
+        name = shared.name;
+        ip = shared.ip;
+        key = shared.key;
+        pin = shared.pin;
+        macs = shared.macs;
+    }
+    Settings settings(kSettingsNamespace, true);
+    if (key.empty()) {
+        settings.EraseAll();
+        return;
+    }
+    settings.SetString("usn", usn);
+    settings.SetString("name", name);
+    settings.SetString("ip", ip);
+    settings.SetString("key", key);
+    settings.SetString("pin", pin);
+    settings.SetString("macs", macs);
+}
+
+std::vector<Tv> Discover() {
+    std::vector<Tv> found;
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock < 0) {
+        return found;
+    }
+    timeval timeout{0, 250 * 1000};
+    setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout));
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(webos::kSsdpPort);
+    inet_pton(AF_INET, webos::kSsdpAddress, &to.sin_addr);
+    std::string search = webos::SsdpSearch();
+    for (int i = 0; i < 2; i++) {
+        sendto(sock, search.data(), search.size(), 0, reinterpret_cast<sockaddr*>(&to), sizeof(to));
+    }
+    TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(kSsdpListenMs);
+    char buffer[1024];
+    while (xTaskGetTickCount() < deadline && found.size() < kMaxCandidates) {
+        int length = recv(sock, buffer, sizeof(buffer), 0);
+        if (length <= 0) {
+            continue;
+        }
+        auto tv = webos::ParseSsdpReply(std::string_view(buffer, length));
+        if (tv && std::none_of(found.begin(), found.end(),
+                               [&](const Tv& other) { return other.usn == tv->usn; })) {
+            found.push_back(*tv);
+        }
+    }
+    close(sock);
+    return found;
+}
+
+void RunDiscover() {
+    auto found = Discover();
+    bool moved = false;
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.candidates = found;
+        for (const auto& tv : found) {
+            if (!shared.usn.empty() && tv.usn == shared.usn && tv.ip != shared.ip) {
+                shared.ip = tv.ip;
+                moved = true;
+            }
+        }
+    }
+    ESP_LOGI(TAG, "%u LG webOS TV(s) on the network", (unsigned)found.size());
+    if (moved) {
+        SaveSettings();
+    }
+}
+
+std::vector<Choice> ParseChoices(const cJSON* list, const char* label_field) {
+    std::vector<Choice> choices;
+    const cJSON* item;
+    cJSON_ArrayForEach (item, list) {
+        if (choices.size() >= kMaxChoices) {
+            break;
+        }
+        Choice choice{StringField(item, "id"), StringField(item, label_field)};
+        if (!choice.id.empty()) {
+            choices.push_back(std::move(choice));
+        }
+    }
+    return choices;
+}
+
+void ReadVolume(const cJSON* payload, int* volume, bool* muted) {
+    const cJSON* status = cJSON_GetObjectItem(payload, "volumeStatus");
+    const cJSON* source = cJSON_IsObject(status) ? status : payload;
+    const cJSON* level = cJSON_GetObjectItem(source, "volume");
+    if (cJSON_IsNumber(level)) {
+        *volume = level->valueint;
+    }
+    for (const char* name : {"muteStatus", "muted", "mute"}) {
+        const cJSON* mute = cJSON_GetObjectItem(source, name);
+        if (cJSON_IsBool(mute)) {
+            *muted = cJSON_IsTrue(mute);
+            break;
+        }
+    }
+}
+
+void RefreshState(Session& session, bool lists) {
+    std::string error;
+    std::string power;
+    int volume = -1;
+    bool muted = false;
+    std::string app;
+    if (Json state = session.Request("com.webos.service.tvpower/power/getPowerState", "", &error)) {
+        power = StringField(state.get(), "state");
+    }
+    if (Json audio = session.Request("audio/getVolume", "", &error)) {
+        ReadVolume(audio.get(), &volume, &muted);
+    }
+    if (Json current =
+            session.Request("com.webos.applicationManager/getForegroundAppInfo", "", &error)) {
+        app = StringField(current.get(), "appId");
+    }
+    std::vector<Choice> apps;
+    std::vector<Choice> inputs;
+    if (lists) {
+        if (Json points =
+                session.Request("com.webos.applicationManager/listLaunchPoints", "", &error)) {
+            apps = ParseChoices(cJSON_GetObjectItem(points.get(), "launchPoints"), "title");
+        }
+        if (Json devices = session.Request("tv/getExternalInputList", "", &error)) {
+            inputs = ParseChoices(cJSON_GetObjectItem(devices.get(), "devices"), "label");
+        }
+    }
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    shared.reachable = true;
+    shared.power = power.empty() ? "on" : power;
+    shared.volume = volume;
+    shared.muted = muted;
+    shared.app = app;
+    if (!apps.empty()) {
+        shared.apps = std::move(apps);
+    }
+    if (!inputs.empty()) {
+        shared.inputs = std::move(inputs);
+    }
+}
+
+std::string ReadMacs(Session& session) {
+    std::string error;
+    Json info = session.Request("com.webos.service.connectionmanager/getinfo", "", &error);
+    std::string macs;
+    for (const char* interface : {"wiredInfo", "wifiInfo"}) {
+        const cJSON* entry = info ? cJSON_GetObjectItem(info.get(), interface) : nullptr;
+        std::string mac = StringField(entry, "macAddress");
+        if (webos::ParseMac(mac)) {
+            macs += (macs.empty() ? "" : ",") + mac;
+        }
+    }
+    return macs;
+}
+
+void RunPair(const Tv& tv) {
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.pairing = true;
+    }
+    Session session;
+    std::string error;
+    std::string key;
+    if (session.Open(tv.ip, "", true, &error) &&
+        session.Register("", kPairTimeoutMs, &key, &error)) {
+        std::string macs = ReadMacs(session);
+        {
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.usn = tv.usn;
+            shared.name = tv.name;
+            shared.ip = tv.ip;
+            shared.key = key;
+            shared.pin = session.secure() ? seen_pin : "";
+            shared.macs = macs;
+        }
+        SaveSettings();
+        RefreshState(session, true);
+        ESP_LOGI(TAG, "Paired with %s (%s), wake MACs: %s", tv.name.c_str(), tv.ip.c_str(),
+                 macs.empty() ? "none" : macs.c_str());
+    }
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.pairing = false;
+    }
+    SetError(error);
+}
+
+void SendWake() {
+    std::string macs;
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        macs = shared.macs;
+    }
+    int sock = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (sock < 0) {
+        SetError("could not open a socket for Wake-on-LAN");
+        return;
+    }
+    int broadcast = 1;
+    setsockopt(sock, SOL_SOCKET, SO_BROADCAST, &broadcast, sizeof(broadcast));
+    sockaddr_in to{};
+    to.sin_family = AF_INET;
+    to.sin_port = htons(webos::kWakePort);
+    to.sin_addr.s_addr = htonl(INADDR_BROADCAST);
+    int sent = 0;
+    for (int round = 0; round < 3; round++) {
+        size_t start = 0;
+        while (start <= macs.size()) {
+            size_t end = macs.find(',', start);
+            if (end == std::string::npos) {
+                end = macs.size();
+            }
+            if (auto mac = webos::ParseMac(std::string_view(macs).substr(start, end - start))) {
+                auto packet = webos::MagicPacket(*mac);
+                if (sendto(sock, packet.data(), packet.size(), 0, reinterpret_cast<sockaddr*>(&to),
+                           sizeof(to)) == static_cast<int>(packet.size())) {
+                    sent++;
+                }
+            }
+            start = end + 1;
+        }
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    close(sock);
+    SetError(sent > 0 ? "" : "no Wake-on-LAN packet could be sent");
+}
+
+bool OpenPaired(Session& session, std::string* error) {
+    std::string ip;
+    std::string pin;
+    std::string key;
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        ip = shared.ip;
+        pin = shared.pin;
+        key = shared.key;
+    }
+    if (key.empty()) {
+        return false;
+    }
+    if (!session.Open(ip, pin, false, error)) {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.reachable = false;
+        shared.power = "off or unreachable";
+        return false;
+    }
+    std::string new_key;
+    if (!session.Register(key, kReadTimeoutMs, &new_key, error)) {
+        *error = "the TV did not accept the saved pairing (" + *error +
+                 "); pair it again with self.tv.setup";
+        return false;
+    }
+    if (!new_key.empty() && new_key != key) {
+        {
+            std::lock_guard<std::mutex> lock(shared.mutex);
+            shared.key = new_key;
+        }
+        SaveSettings();
+    }
+    return true;
+}
+
+std::string ChoiceId(const std::vector<Choice>& choices, const std::string& wanted) {
+    auto id = webos::MatchChoice(choices, wanted);
+    return id ? *id : "";
+}
+
+void RunCommand(const Command& command) {
+    if (command.action == "on") {
+        SendWake();
+        return;
+    }
+    Session session;
+    std::string error;
+    if (!OpenPaired(session, &error)) {
+        SetError(error);
+        return;
+    }
+    const std::string& action = command.action;
+    if (action == "off") {
+        session.Request("system/turnOff", "", &error);
+    } else if (action == "mute" || action == "unmute") {
+        session.Request("audio/setMute",
+                        action == "mute" ? R"({"mute":true})" : R"({"mute":false})", &error);
+    } else if (action == "set_volume" || action == "volume_up" || action == "volume_down") {
+        int target = command.level;
+        if (action != "set_volume") {
+            int volume = -1;
+            bool muted = false;
+            if (Json audio = session.Request("audio/getVolume", "", &error)) {
+                ReadVolume(audio.get(), &volume, &muted);
+            }
+            int step = command.level > 0 ? command.level : kDefaultVolumeStep;
+            target = volume < 0 ? -1 : volume + (action == "volume_up" ? step : -step);
+        }
+        if (target >= 0 || action == "set_volume") {
+            target = std::clamp(target, 0, 100);
+            session.Request("audio/setVolume", "{\"volume\":" + std::to_string(target) + "}",
+                            &error);
+        }
+    } else if (action == "open_app") {
+        Json points = session.Request("com.webos.applicationManager/listLaunchPoints", "", &error);
+        auto apps = ParseChoices(
+            points ? cJSON_GetObjectItem(points.get(), "launchPoints") : nullptr, "title");
+        std::string id = ChoiceId(apps, command.value);
+        if (id.empty()) {
+            error = error.empty() ? "no app on the TV matches \"" + command.value + "\"" : error;
+        } else {
+            session.Request("system.launcher/launch", "{\"id\":" + webos::JsonString(id) + "}",
+                            &error);
+        }
+    } else if (action == "input") {
+        Json devices = session.Request("tv/getExternalInputList", "", &error);
+        auto inputs = ParseChoices(
+            devices ? cJSON_GetObjectItem(devices.get(), "devices") : nullptr, "label");
+        std::string id = ChoiceId(inputs, command.value);
+        if (id.empty()) {
+            error = error.empty() ? "no input on the TV matches \"" + command.value + "\"" : error;
+        } else {
+            session.Request("tv/switchInput", "{\"inputId\":" + webos::JsonString(id) + "}",
+                            &error);
+        }
+    }
+    if (action == "off") {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.power = error.empty() ? "off" : shared.power;
+    } else {
+        RefreshState(session, false);
+    }
+    SetError(error);
+}
+
+void RunRefresh() {
+    Session session;
+    std::string error;
+    if (!OpenPaired(session, &error)) {
+        if (!error.empty()) {
+            ESP_LOGI(TAG, "%s", error.c_str());
+        }
+        return;
+    }
+    bool lists;
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        lists = shared.apps.empty() || shared.inputs.empty();
+    }
+    RefreshState(session, lists);
+    SetError("");
+}
+
+bool Paired() {
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    return !shared.key.empty();
+}
+
+void WebOsTvTask(void*) {
+    while (true) {
+        TickType_t wait = Paired() ? kRefreshPeriod : portMAX_DELAY;
+        static bool first = true;
+        if (first && Paired()) {
+            wait = kFirstRefresh;
+        }
+        first = false;
+        if (ulTaskNotifyTake(pdTRUE, wait) == 0) {
+            RunDiscover();
+            RunRefresh();
+            continue;
+        }
+        while (auto job = NextJob()) {
+            switch (job->kind) {
+                case JobKind::kDiscover:
+                    RunDiscover();
+                    break;
+                case JobKind::kPair:
+                    RunPair(job->tv);
+                    break;
+                case JobKind::kCommand:
+                    RunCommand(job->command);
+                    break;
+                case JobKind::kRefresh:
+                    RunRefresh();
+                    break;
+            }
+        }
+    }
+}
+
+std::string PrintAndFree(cJSON* json) {
+    char* text = cJSON_PrintUnformatted(json);
+    std::string result = text ? text : "{}";
+    cJSON_free(text);
+    cJSON_Delete(json);
+    return result;
+}
+
+void AddLabels(cJSON* json, const char* name, const std::vector<Choice>& choices, size_t limit) {
+    cJSON* list = cJSON_AddArrayToObject(json, name);
+    for (size_t i = 0; i < choices.size() && i < limit; i++) {
+        const std::string& label = choices[i].label.empty() ? choices[i].id : choices[i].label;
+        cJSON_AddItemToArray(list, cJSON_CreateString(label.c_str()));
+    }
+}
+
+std::string StatusJson() {
+    cJSON* json = cJSON_CreateObject();
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    cJSON_AddBoolToObject(json, "set_up", !shared.key.empty());
+    cJSON_AddBoolToObject(json, "pairing", shared.pairing);
+    if (!shared.name.empty()) {
+        cJSON_AddStringToObject(json, "name", shared.name.c_str());
+    }
+    cJSON_AddBoolToObject(json, "reachable", shared.reachable);
+    if (!shared.power.empty()) {
+        cJSON_AddStringToObject(json, "power", shared.power.c_str());
+    }
+    if (shared.volume >= 0) {
+        cJSON_AddNumberToObject(json, "volume", shared.volume);
+        cJSON_AddBoolToObject(json, "muted", shared.muted);
+    }
+    if (!shared.app.empty()) {
+        cJSON_AddStringToObject(json, "app", shared.app.c_str());
+    }
+    AddLabels(json, "apps", shared.apps, 20);
+    AddLabels(json, "inputs", shared.inputs, 10);
+    cJSON_AddBoolToObject(json, "can_turn_on", !shared.macs.empty());
+    if (!shared.last_error.empty()) {
+        cJSON_AddStringToObject(json, "last_error", shared.last_error.c_str());
+    }
+    return PrintAndFree(json);
+}
+
+std::string CandidatesJson() {
+    cJSON* json = cJSON_CreateObject();
+    cJSON* devices = cJSON_AddArrayToObject(json, "tvs");
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    for (size_t i = 0; i < shared.candidates.size(); i++) {
+        const Tv& tv = shared.candidates[i];
+        cJSON* item = cJSON_CreateObject();
+        cJSON_AddNumberToObject(item, "index", static_cast<double>(i));
+        cJSON_AddStringToObject(item, "name", tv.name.c_str());
+        cJSON_AddStringToObject(item, "ip", tv.ip.c_str());
+        cJSON_AddBoolToObject(item, "paired", tv.usn == shared.usn && !shared.key.empty());
+        cJSON_AddItemToArray(devices, item);
+    }
+    if (shared.candidates.empty()) {
+        cJSON_AddStringToObject(json, "note",
+                                "No LG TV found yet; searching again. The TV must be on. Ask again "
+                                "in a few seconds.");
+    }
+    return PrintAndFree(json);
+}
+
+ToolResult Control(const PropertyList& properties) {
+    Command command{properties["action"].value<std::string>(),
+                    properties["value"].value<std::string>(), properties["level"].value<int>()};
+    std::string invalid = webos::ValidateCommand(command);
+    if (!invalid.empty()) {
+        return std::unexpected(invalid);
+    }
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        if (shared.key.empty()) {
+            return std::unexpected(
+                std::string("The TV is not set up yet: use self.tv.setup first."));
+        }
+        if (shared.pairing) {
+            return std::unexpected(std::string("The TV is being paired; try again in a moment."));
+        }
+        if (command.action == "on" && shared.macs.empty()) {
+            return std::unexpected(
+                std::string("The TV did not report a MAC address, so it cannot be turned on from "
+                            "here; turn it on with the remote."));
+        }
+        const std::vector<Choice>* known = command.action == "open_app" ? &shared.apps
+                                           : command.action == "input"  ? &shared.inputs
+                                                                        : nullptr;
+        if (known != nullptr && !known->empty() && !webos::MatchChoice(*known, command.value)) {
+            std::string names;
+            for (size_t i = 0; i < known->size() && i < 20; i++) {
+                names += (i ? ", " : "") +
+                         ((*known)[i].label.empty() ? (*known)[i].id : (*known)[i].label);
+            }
+            return std::unexpected("No match for \"" + command.value + "\". Available: " + names);
+        }
+    }
+    if (!Enqueue(Job{JobKind::kCommand, command, {}})) {
+        return std::unexpected(std::string("The TV is busy; try again in a moment."));
+    }
+    if (command.action == "on") {
+        return std::string(
+            "Wake-on-LAN sent. The TV turns on in a few seconds if \"Turn on via Wi-Fi\" is "
+            "enabled on it.");
+    }
+    return std::string("Sent to the TV.");
+}
+
+ToolResult GetStatus(const PropertyList&) {
+    static TickType_t last_refresh = 0;
+    TickType_t now = xTaskGetTickCount();
+    if (Paired() && (last_refresh == 0 || now - last_refresh >= kStatusRefreshGap)) {
+        last_refresh = now;
+        Enqueue(Job{JobKind::kRefresh, {}, {}});
+    }
+    return StatusJson();
+}
+
+void Forget() {
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.usn.clear();
+        shared.name.clear();
+        shared.ip.clear();
+        shared.key.clear();
+        shared.pin.clear();
+        shared.macs.clear();
+        shared.reachable = false;
+        shared.power.clear();
+        shared.volume = -1;
+        shared.app.clear();
+        shared.apps.clear();
+        shared.inputs.clear();
+        shared.last_error.clear();
+    }
+    SaveSettings();
+}
+
+ToolResult Setup(const PropertyList& properties) {
+    std::string action = properties["action"].value<std::string>();
+    int index = properties["index"].value<int>();
+    if (action == "list") {
+        Enqueue(Job{JobKind::kDiscover, {}, {}});
+        return CandidatesJson();
+    }
+    if (action == "forget") {
+        Forget();
+        return std::string("The TV is no longer set up.");
+    }
+    if (action != "pair") {
+        return std::unexpected(std::string("action must be list, pair or forget"));
+    }
+    std::optional<Tv> tv;
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        if (index >= 0 && index < static_cast<int>(shared.candidates.size())) {
+            tv = shared.candidates[index];
+        }
+    }
+    if (!tv) {
+        return std::unexpected(std::string("No TV with that index: use action \"list\"."));
+    }
+    if (!Enqueue(Job{JobKind::kPair, {}, *tv})) {
+        return std::unexpected(std::string("The TV is busy; try again in a moment."));
+    }
+    return std::string(
+        "A pairing request is on its way to the TV. The owner must accept it on the TV screen "
+        "with the remote within a minute; then check with self.tv.get_status.");
+}
+
+void RegisterTools() {
+    auto& server = McpServer::GetInstance();
+    server.AddTool(
+        "self.tv.control",
+        "Control the owner's LG TV.\n"
+        "action: on, off, volume_up, volume_down, set_volume, mute, unmute, open_app, input.\n"
+        "level: for set_volume the volume 0-100; for volume_up and volume_down the step "
+        "(-1 means 5).\n"
+        "value: for open_app the app name (YouTube, Netflix...); for input the input name or "
+        "number (HDMI 1, HDMI 2...).\n"
+        "\"on\" uses Wake-on-LAN and works only if \"Turn on via Wi-Fi\" is enabled on the TV. "
+        "The command runs in the background; confirm it briefly.",
+        PropertyList({Property("action", kPropertyTypeString).SetMaxLength(16),
+                      Property("value", kPropertyTypeString, std::string("")).SetMaxLength(48),
+                      Property("level", kPropertyTypeInteger, -1, -1, 100)}),
+        Control);
+    server.AddTool("self.tv.get_status",
+                   "The TV as it is now: whether it is set up and reachable, power, volume, mute, "
+                   "the open app, and the apps and inputs it has.",
+                   PropertyList(), GetStatus);
+    server.AddTool(
+        "self.tv.setup",
+        "One-time pairing with the owner's LG TV, which must be on.\n"
+        "action \"list\": the LG TVs found on the home network (index, name, IP).\n"
+        "action \"pair\": pair with TV `index`; the TV shows a request that the owner accepts "
+        "with the remote within a minute.\n"
+        "action \"forget\": forget the TV.",
+        PropertyList(
+            {Property("action", kPropertyTypeString).SetMaxLength(8),
+             Property("index", kPropertyTypeInteger, 0, 0, static_cast<int>(kMaxCandidates) - 1)}),
+        Setup);
+}
+
+}  // namespace
+
+void StartWebOsTv() {
+    {
+        Settings settings(kSettingsNamespace, false);
+        shared.usn = settings.GetString("usn");
+        shared.name = settings.GetString("name");
+        shared.ip = settings.GetString("ip");
+        shared.key = settings.GetString("key");
+        shared.pin = settings.GetString("pin");
+        shared.macs = settings.GetString("macs");
+    }
+    xTaskCreate(WebOsTvTask, "webos_tv", 10240, nullptr, 2, &task);
+    RegisterTools();
+    ESP_LOGI(TAG, "TV %s", shared.key.empty() ? "not paired" : shared.name.c_str());
+}
