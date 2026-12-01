@@ -939,6 +939,8 @@ std::string CandidatesJson() {
 ToolResult Control(const PropertyList& properties) {
     Command command{properties["action"].value<std::string>(),
                     properties["value"].value<std::string>(), properties["level"].value<int>()};
+    ESP_LOGI(TAG, "Tool self.tv.control: %s \"%s\" %d", command.action.c_str(),
+             command.value.c_str(), command.level);
     std::string invalid = webos::ValidateCommand(command);
     if (!invalid.empty()) {
         return std::unexpected(invalid);
@@ -981,6 +983,7 @@ ToolResult Control(const PropertyList& properties) {
 }
 
 ToolResult GetStatus(const PropertyList&) {
+    ESP_LOGI(TAG, "Tool self.tv.get_status");
     static TickType_t last_refresh = 0;
     TickType_t now = xTaskGetTickCount();
     if (Paired() && (last_refresh == 0 || now - last_refresh >= kStatusRefreshGap)) {
@@ -1013,6 +1016,7 @@ void Forget() {
 ToolResult Setup(const PropertyList& properties) {
     std::string action = properties["action"].value<std::string>();
     int index = properties["index"].value<int>();
+    ESP_LOGI(TAG, "Tool self.tv.setup: %s %d", action.c_str(), index);
     if (action == "list") {
         Enqueue(Job{JobKind::kDiscover, {}, {}});
         return CandidatesJson();
@@ -1064,7 +1068,9 @@ void RegisterTools() {
                    PropertyList(), GetStatus);
     server.AddTool(
         "self.tv.setup",
-        "One-time pairing with the owner's LG TV, which must be on.\n"
+        "One-time pairing with the owner's LG TV, which must be on. Call it with action \"list\" "
+        "right away when the owner says \"configura el televisor\" or when self.tv.control "
+        "answers that the TV is not set up; then pair the TV found.\n"
         "action \"list\": the LG TVs found on the home network (index, name, IP).\n"
         "action \"pair\": pair with TV `index`; the TV shows a request that the owner accepts "
         "with the remote within a minute.\n"
