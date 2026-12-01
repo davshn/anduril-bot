@@ -25,7 +25,7 @@
 #define PIN_BL       20
 #define PIN_BOOT     0
 #define SIZE         ANDURIL_SCREEN
-#define DOT_Y        222
+#define DOT_Y        18
 #define DOT_RADIUS   6
 #define LISTENING    0x3B8BFF
 #define SPEAKING     0x22B573
@@ -147,10 +147,10 @@ static void draw_dot(const char *voice)
     }
 }
 
-static void draw(const anduril_art_t *art, uint32_t ms, const char *voice, bool test)
+static void draw(const anduril_art_t *art, const head_state_t *state, uint32_t ms, bool test)
 {
-    anduril_render(art, ms, frame);
-    draw_dot(voice);
+    anduril_render(art, anduril_face_for_emotion(state->emotion), ms, frame);
+    draw_dot(state->voice);
     for (int y = 8; test && y < 28; y++) {
         for (int x = 8; x < 28; x++) {
             frame[y * SIZE + x] = color(0xFF0000);
@@ -162,7 +162,8 @@ static void draw(const anduril_art_t *art, uint32_t ms, const char *voice, bool 
 
 static bool same(const head_state_t *a, const head_state_t *b)
 {
-    return strcmp(a->pose, b->pose) == 0 && a->stage == b->stage && strcmp(a->voice, b->voice) == 0;
+    return strcmp(a->pose, b->pose) == 0 && a->stage == b->stage && strcmp(a->voice, b->voice) == 0 &&
+           strcmp(a->emotion, b->emotion) == 0;
 }
 
 void app_main(void)
@@ -172,10 +173,10 @@ void app_main(void)
         ESP_LOGE(TAG, "anduril.bin is malformed");
         return;
     }
-    head_state_t state = {"parada", 1, "idle"};
+    head_state_t state = {"parada", 1, "idle", "neutral"};
     face_init();
     boot_key_init();
-    draw(&art, 0, state.voice, true);
+    draw(&art, &state, 0, true);
     backlight(100);
     ESP_LOGI(TAG, "alignment check: red square must appear top-left in the cube");
     ESP_LOGI(TAG, "animating Anduril");
@@ -213,13 +214,14 @@ void app_main(void)
             }
             if (!same(&state, &shown)) {
                 shown = state;
-                ESP_LOGI(TAG, "belly says stage %d pose %s voice %s", state.stage, state.pose, state.voice);
+                ESP_LOGI(TAG, "belly says stage %d pose %s voice %s emotion %s", state.stage, state.pose, state.voice,
+                         state.emotion);
             }
         } else if (!dim && now - last_line > DIM_AFTER_US) {
             backlight(DIM_PERCENT);
             dim = true;
             ESP_LOGW(TAG, "no line from the belly for 15 s: dimmed to %d%%", DIM_PERCENT);
         }
-        draw(&art, (uint32_t)((now - start) / 1000), state.voice, now < square_until);
+        draw(&art, &state, (uint32_t)((now - start) / 1000), now < square_until);
     }
 }

@@ -1,6 +1,11 @@
 #include "head_protocol.h"
 
 #include <cstdio>
+#include <cstring>
+
+namespace {
+constexpr size_t kMaxEmotion = 15;
+}  // namespace
 
 std::string HeadLine(const std::string& body) {
     uint8_t sum = 0;
@@ -17,6 +22,24 @@ std::string HeadPoseLine(const char* pose, int stage) {
 }
 
 std::string HeadVoiceLine(const char* voice) { return HeadLine(std::string("N1,V,") + voice); }
+
+std::string HeadEmotionLine(const char* emotion) {
+    return HeadLine(std::string("N1,E,") + HeadEmotionToSend(emotion));
+}
+
+const char* HeadEmotionToSend(const char* emotion) {
+    size_t len = emotion == nullptr ? 0 : strlen(emotion);
+    if (len == 0 || len > kMaxEmotion) {
+        return "neutral";
+    }
+    for (size_t i = 0; i < len; i++) {
+        char c = emotion[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_')) {
+            return "neutral";
+        }
+    }
+    return emotion;
+}
 
 const char* HeadPoseForState(DeviceState state, const char* base_pose) {
     switch (state) {

@@ -2,7 +2,7 @@
 // 240 x 240 RGB565 big-endian frames on stdout, to preview it without hardware:
 //
 //   gcc -std=c11 -Ihead/main -o render head/tools/render-anduril.c head/main/anduril.c -lm
-//   ./render head/main/anduril.bin 13 25 > frames.raw
+//   ./render head/main/anduril.bin 13 25 happy > frames.raw
 //   ffmpeg -f rawvideo -pixel_format rgb565be -video_size 240x240 -framerate 25 -i frames.raw anduril.mp4
 
 #include <stdio.h>
@@ -11,8 +11,8 @@
 
 int main(int argc, char **argv)
 {
-    if (argc != 4) {
-        fprintf(stderr, "usage: render-anduril <anduril.bin> <seconds> <fps>\n");
+    if (argc != 4 && argc != 5) {
+        fprintf(stderr, "usage: render-anduril <anduril.bin> <seconds> <fps> [emotion]\n");
         return 2;
     }
     FILE *f = fopen(argv[1], "rb");
@@ -20,7 +20,7 @@ int main(int argc, char **argv)
         perror(argv[1]);
         return 1;
     }
-    static uint8_t data[512 * 1024];
+    static uint8_t data[1024 * 1024];
     size_t len = fread(data, 1, sizeof(data), f);
     fclose(f);
 
@@ -35,9 +35,10 @@ int main(int argc, char **argv)
         fprintf(stderr, "seconds and fps must be positive\n");
         return 2;
     }
+    anduril_face_t face = argc == 5 ? anduril_face_for_emotion(argv[4]) : ANDURIL_NEUTRAL;
     static uint16_t frame[ANDURIL_SCREEN * ANDURIL_SCREEN];
     for (int i = 0; i < seconds * fps; i++) {
-        anduril_render(&art, (uint32_t)(i * 1000 / fps), frame);
+        anduril_render(&art, face, (uint32_t)(i * 1000 / fps), frame);
         fwrite(frame, sizeof(frame), 1, stdout);
     }
     return 0;

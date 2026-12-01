@@ -7,11 +7,13 @@
 #define LINK_MAX_LINE 64
 #define LINK_HELLO    "$N1,H*1B\n"
 #define LINK_POSES    5
+#define LINK_MAX_EMOTION 16
 
 typedef struct {
     char pose[16];
     int stage;
     char voice[12];
+    char emotion[LINK_MAX_EMOTION];
 } head_state_t;
 
 typedef struct {

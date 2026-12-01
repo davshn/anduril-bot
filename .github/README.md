@@ -47,7 +47,7 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 
 - **She talks.** Say the wake word, "Hi ESP", and ask her anything in Spanish. On your own server, Claude answers and an Edge voice (`es-MX-DaliaNeural`) says it.
 - **She has a face.** Under the cube, Anduril floats gently up and down, blinks every few seconds (every third blink is a double one), and the gems on her hood pulse with amber light.
-- **Her face follows her body.** A blue dot shows under her while she listens and a green one while she speaks. When the belly goes quiet, the head dims to 20 % and keeps animating; it lights up again as soon as the belly is back.
+- **Her face follows her body.** She makes the same face the belly shows: happy, sad, angry, surprised, thinking, loving, sleepy or calm. A blue dot shows above her while she listens and a green one while she speaks. When the belly goes quiet, the head dims to 20 % and keeps animating; it lights up again as soon as the belly is back.
 
 ### What she will do
 
@@ -70,10 +70,12 @@ The prism reflects the screen, and black reflects nothing, so black is transpare
 
 | Moment | Under the cube |
 | --- | :---: |
-| **Awake**: floating, her gems pulsing | <img src="../head/art/anduril-open.png" width="140" alt="Anduril with her eyes open"> |
+| **Awake**: floating, her gems pulsing | <img src="../head/art/anduril-neutral.png" width="140" alt="Anduril with her eyes open"> |
 | **Blink**: every few seconds | <img src="../head/art/anduril-blink.png" width="140" alt="Anduril blinking"> |
-| **Listening** | Her face, with a blue dot under her |
-| **Speaking** | Her face, with a green dot under her |
+| **Happy**, **sad**, **angry**, **surprised** | <img src="../head/art/anduril-happy.png" width="70" alt="Anduril happy"> <img src="../head/art/anduril-sad.png" width="70" alt="Anduril sad"> <img src="../head/art/anduril-angry.png" width="70" alt="Anduril angry"> <img src="../head/art/anduril-surprised.png" width="70" alt="Anduril surprised"> |
+| **Thinking**, **loving**, **sleepy** | <img src="../head/art/anduril-thinking.png" width="70" alt="Anduril thinking"> <img src="../head/art/anduril-loving.png" width="70" alt="Anduril in love"> <img src="../head/art/anduril-sleepy.png" width="70" alt="Anduril sleepy"> |
+| **Listening** | Her face, with a blue dot above her |
+| **Speaking** | Her face, with a green dot above her |
 | **Belly quiet** | Her face at 20 % brightness, still moving |
 | **Alignment** | A red square in a corner, for ten seconds after boot and after each press of the head's **BOOT** button |
 
@@ -242,7 +244,7 @@ Keep both boards powered while the wires are in place. The head releases its TX 
 
 #### What the head shows
 
-The head animates Anduril all the time. The link adds a dot under her and controls the backlight:
+The head animates Anduril all the time. The link picks her face, adds a dot above her, and controls the backlight:
 
 | Belly (Xiaozhi state)                              | Pose sent                  | Dot   |
 | -------------------------------------------------- | -------------------------- | ----- |
@@ -254,20 +256,22 @@ The head animates Anduril all the time. The link adds a dot under her and contro
 | Speaking                                           | `parada` (idle)            | green |
 | Fatal error                                        | `error`                    | none  |
 
-The belly sends a line whenever this changes and every five seconds anyway. After 15 seconds without a valid line the head dims to 20 %, still animating; a press of the head's **BOOT** button brings it back to full brightness for another 15 seconds. The pose and the stage (always 1 for now) travel on the link and show in the head's log, but the head has one face, so they do not change the picture yet.
+The belly sends a line whenever this changes and every five seconds anyway. After 15 seconds without a valid line the head dims to 20 %, still animating; a press of the head's **BOOT** button brings it back to full brightness for another 15 seconds. The pose and the stage (always 1 for now) travel on the link and show in the head's log, but they do not change the picture yet.
+
+The belly also sends the emotion its own screen shows, which the voice server picks for each answer, and the head shows Anduril's matching face. The mapping from emotions to faces is in the [head's README](../head/README.md#uart-link).
 
 #### Check it
 
 With both boards wired and powered, on the head's cube:
 
 1. **Link alive.** Press **RESET** on the belly, wait for it to boot, then leave it alone for a minute. The head stays at full brightness: the belly's repeats keep it awake.
-2. **Blue dot.** Press **RESET** on the belly and then **BOOT** within a second or two, while it is still booting and before it joins your Wi-Fi: the belly enters Wi-Fi setup. Press **BOOT** again to start the belly's audio test: a blue dot appears under Anduril. Press **BOOT** once more: the dot goes away.
+2. **Blue dot.** Press **RESET** on the belly and then **BOOT** within a second or two, while it is still booting and before it joins your Wi-Fi: the belly enters Wi-Fi setup. Press **BOOT** again to start the belly's audio test: a blue dot appears above Anduril. Press **BOOT** once more: the dot goes away.
 3. **Head reboot.** Start the audio test again (one press of **BOOT**), then unplug the head's USB cable and plug it back. Right after boot, while the red alignment square still shows, the blue dot is back: the head asked the belly for its state. Press **BOOT** to end the test and **RESET** to leave Wi-Fi setup.
 4. **Belly unplugged.** Unplug the belly's USB cable. Within 15 seconds the head dims, with Anduril still moving. Plug the belly back: the head returns to full brightness as soon as the belly boots.
 
-The blue dot while you talk and the green dot while she answers need a voice server from [step 1](#1-choose-her-voice-server).
+The blue dot while you talk and the green dot while she answers need a voice server from [step 1](#1-choose-her-voice-server). So do her faces: tell her a joke or some sad news, and when the belly's emoji changes, Anduril's face in the cube changes with it. When she goes back to listening or idle, both return to the calm face.
 
-If the head dims 15 seconds after every boot, swap the two data wires. The belly's log (see [Logs](#logs)) prints `Head link on UART1` at boot and `Head: pose …, voice …` at every change; the head's log prints `belly says stage … pose … voice …`, which also shows the pose changes: booting gives `trabajando`, **BOOT** while it waits for its server gives `parada`, and "Hi ESP" without a server gives a moment of `trabajando`.
+If the head dims 15 seconds after every boot, swap the two data wires. The belly's log (see [Logs](#logs)) prints `Head link on UART1` at boot and `Head: pose …, voice …, emotion …` at every change; the head's log prints `belly says stage … pose … voice … emotion …`, which also shows the pose changes: booting gives `trabajando`, **BOOT** while it waits for its server gives `parada`, and "Hi ESP" without a server gives a moment of `trabajando`.
 
 ## Logs
 

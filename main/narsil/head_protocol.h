@@ -10,9 +10,14 @@
 std::string HeadLine(const std::string& body);
 std::string HeadPoseLine(const char* pose, int stage);
 std::string HeadVoiceLine(const char* voice);
+std::string HeadEmotionLine(const char* emotion);
 
 const char* HeadPoseForState(DeviceState state, const char* base_pose);
 const char* HeadVoiceForState(DeviceState state);
+
+// The emotion to send: `emotion` itself if the head can parse it (1-15 of a-z,
+// 0-9 and _), otherwise "neutral".
+const char* HeadEmotionToSend(const char* emotion);
 
 class HeadHelloDetector {
 public:

@@ -50,9 +50,14 @@ static void show(const char *name, int valid)
     printf("%s=%d,%s,%d,%s\n", name, valid, state.pose, state.stage, state.voice);
 }
 
+static void show_emotion(const char *name, int valid)
+{
+    printf("%s=%d,%s\n", name, valid, state.emotion);
+}
+
 int main(void)
 {
-    head_state_t initial = {"parada", 1, "idle"};
+    head_state_t initial = {"parada", 1, "idle", "neutral"};
     state = initial;
     link_reader_reset(&reader);
 
@@ -87,6 +92,15 @@ int main(void)
     show("only_star", feed("$*\n"));
     show("only_dollar", feed("$\n"));
     show("empty_body", feed("$*00\n"));
+    show_emotion("emotion_line", feed("$N1,E,happy*4A\n"));
+    show("emotion_keeps_pose_and_voice", 0);
+    show_emotion("emotion_server_name", feed(line("N1,E,robot_2")));
+    show_emotion("emotion_uppercase", feed(line("N1,E,Happy")));
+    show_emotion("emotion_space", feed(line("N1,E,so happy")));
+    show_emotion("emotion_too_long", feed(line("N1,E,abcdefghijklmnop")));
+    show_emotion("emotion_max_length", feed(line("N1,E,abcdefghijklmno")));
+    show_emotion("emotion_empty", feed(line("N1,E,")));
+    show_emotion("emotion_extra_field", feed(line("N1,E,sad,x")));
     printf("pose_index_parada=%d\n", link_pose_index("parada"));
     printf("pose_index_error=%d\n", link_pose_index("error"));
     printf("pose_index_unknown=%d\n", link_pose_index("dormida"));
@@ -128,6 +142,14 @@ int main() {
     std::printf("voice_listening=%s\n", Escape(HeadVoiceLine("listening")).c_str());
     std::printf("voice_speaking=%s\n", Escape(HeadVoiceLine("speaking")).c_str());
     std::printf("voice_idle=%s\n", Escape(HeadVoiceLine("idle")).c_str());
+    std::printf("emotion_happy=%s\n", Escape(HeadEmotionLine("happy")).c_str());
+    std::printf("emotion_sleepy=%s\n", Escape(HeadEmotionLine("sleepy")).c_str());
+    std::printf("emotion_invalid=%s\n", Escape(HeadEmotionLine("Happy!")).c_str());
+    std::printf("emotion_null=%s\n", Escape(HeadEmotionLine(nullptr)).c_str());
+    std::printf("send_server_name=%s\n", HeadEmotionToSend("robot_2"));
+    std::printf("send_max_length=%s\n", HeadEmotionToSend("abcdefghijklmno"));
+    std::printf("send_too_long=%s\n", HeadEmotionToSend("abcdefghijklmnop"));
+    std::printf("send_empty=%s\n", HeadEmotionToSend(""));
 
     const struct {
         const char* name;
@@ -196,6 +218,15 @@ HEAD_EXPECTED = {
     "only_star": "0,error,3,idle",
     "only_dollar": "0,error,3,idle",
     "empty_body": "0,error,3,idle",
+    "emotion_line": "1,happy",
+    "emotion_keeps_pose_and_voice": "0,error,3,idle",
+    "emotion_server_name": "1,robot_2",
+    "emotion_uppercase": "0,robot_2",
+    "emotion_space": "0,robot_2",
+    "emotion_too_long": "0,robot_2",
+    "emotion_max_length": "1,abcdefghijklmno",
+    "emotion_empty": "0,abcdefghijklmno",
+    "emotion_extra_field": "0,abcdefghijklmno",
     "pose_index_parada": "0",
     "pose_index_error": "4",
     "pose_index_unknown": "-1",
@@ -208,6 +239,14 @@ BELLY_EXPECTED = {
     "voice_listening": "$N1,V,listening*40\\n",
     "voice_speaking": "$N1,V,speaking*25\\n",
     "voice_idle": "$N1,V,idle*2D\\n",
+    "emotion_happy": "$N1,E,happy*4A\\n",
+    "emotion_sleepy": "$N1,E,sleepy*2C\\n",
+    "emotion_invalid": "$N1,E,neutral*4F\\n",
+    "emotion_null": "$N1,E,neutral*4F\\n",
+    "send_server_name": "robot_2",
+    "send_max_length": "abcdefghijklmno",
+    "send_too_long": "neutral",
+    "send_empty": "neutral",
     "state_unknown": "terminado,idle",
     "state_starting": "trabajando,idle",
     "state_wifi_configuring": "necesita,idle",

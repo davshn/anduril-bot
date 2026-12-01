@@ -6,6 +6,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <mutex>
 #include <string>
 
 #include "application.h"
@@ -24,12 +25,21 @@ constexpr TickType_t kRepeatPeriod = pdMS_TO_TICKS(5000);
 constexpr const char* kBasePose = "parada";
 constexpr int kBaseStage = 1;
 
+std::mutex emotion_mutex;
+std::string emotion = "neutral";
+
+std::string CurrentEmotion() {
+    std::lock_guard<std::mutex> lock(emotion_mutex);
+    return emotion;
+}
+
 void Send(const std::string& line) { uart_write_bytes(kUart, line.data(), line.size()); }
 
 void HeadLinkTask(void*) {
     HeadHelloDetector hello;
     std::string sent_pose;
     std::string sent_voice;
+    std::string sent_emotion;
     TickType_t last_sent = 0;
     bool send_now = true;
     while (true) {
@@ -47,16 +57,19 @@ void HeadLinkTask(void*) {
         DeviceState state = Application::GetInstance().GetDeviceState();
         const char* pose = HeadPoseForState(state, kBasePose);
         const char* voice = HeadVoiceForState(state);
+        std::string face = HeadEmotionToSend(CurrentEmotion().c_str());
         TickType_t now = xTaskGetTickCount();
-        if (send_now || sent_pose != pose || sent_voice != voice ||
+        if (send_now || sent_pose != pose || sent_voice != voice || sent_emotion != face ||
             now - last_sent >= kRepeatPeriod) {
-            if (sent_pose != pose || sent_voice != voice) {
-                ESP_LOGI(TAG, "Head: pose %s, voice %s", pose, voice);
+            if (sent_pose != pose || sent_voice != voice || sent_emotion != face) {
+                ESP_LOGI(TAG, "Head: pose %s, voice %s, emotion %s", pose, voice, face.c_str());
             }
             Send(HeadPoseLine(pose, kBaseStage));
             Send(HeadVoiceLine(voice));
+            Send(HeadEmotionLine(face.c_str()));
             sent_pose = pose;
             sent_voice = voice;
+            sent_emotion = face;
             last_sent = now;
             send_now = false;
         }
@@ -65,6 +78,11 @@ void HeadLinkTask(void*) {
 }
 
 }  // namespace
+
+void HeadLinkSetEmotion(const char* value) {
+    std::lock_guard<std::mutex> lock(emotion_mutex);
+    emotion = value == nullptr ? "" : value;
+}
 
 void StartHeadLink() {
     uart_config_t config = {};

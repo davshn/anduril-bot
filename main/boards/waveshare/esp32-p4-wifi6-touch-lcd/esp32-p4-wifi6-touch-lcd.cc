@@ -35,6 +35,14 @@
 #include <driver/i2c_master.h>
 #include <esp_lvgl_port.h>
 #include "esp_lcd_touch_gt911.h"
+#ifdef CONFIG_NARSIL_HEAD_LINK
+#include "narsil/head_display.h"
+template <typename Base>
+using BellyDisplay = HeadMirroredDisplay<Base>;
+#else
+template <typename Base>
+using BellyDisplay = Base;
+#endif
 #define TAG "WaveshareEsp32p4"
 
 #if CUSTOM_LCDDISPLAY
@@ -404,9 +412,9 @@ private:
         esp_lcd_panel_init(disp_panel);
 
 #if CUSTOM_LCDDISPLAY
-        display_ = new CustomLcdDisplay(io, disp_panel);
+        display_ = new BellyDisplay<CustomLcdDisplay>(io, disp_panel);
 #else
-        display_ = new MipiLcdDisplay(io, disp_panel, DISPLAY_WIDTH, DISPLAY_HEIGHT,
+        display_ = new BellyDisplay<MipiLcdDisplay>(io, disp_panel, DISPLAY_WIDTH, DISPLAY_HEIGHT,
                                        DISPLAY_OFFSET_X, DISPLAY_OFFSET_Y, DISPLAY_MIRROR_X, DISPLAY_MIRROR_Y, DISPLAY_SWAP_XY);
 #endif
     }
