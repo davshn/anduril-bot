@@ -20,7 +20,7 @@ services:
       - ./providers/groq/groq.py:/opt/xiaozhi-esp32-server/core/providers/asr/groq.py:ro
 
   caddy:
-    image: caddy:2.10
+    image: caddy:2.11
     container_name: narsil-caddy
     restart: unless-stopped
     logging: *logging
