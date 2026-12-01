@@ -26,6 +26,7 @@ It is **open source** firmware, released under the [MIT](#license) license, and 
   - [2. The belly](#2-the-belly)
   - [3. The head](#3-the-head)
   - [4. Join belly and head](#4-join-belly-and-head)
+- [Room light](#room-light)
 - [Logs](#logs)
 - [Wake word "Anduril" (test)](#wake-word-anduril-test)
 - [Syncing with Xiaozhi](#syncing-with-xiaozhi)
@@ -48,6 +49,7 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 - **She talks.** Say the wake word, "Hi ESP", and ask her anything in Spanish. On your own server, Claude answers and an Edge voice (`es-MX-DaliaNeural`) says it.
 - **She has a face.** Under the cube, Anduril floats gently up and down, blinks every few seconds (every third blink is a double one), and the gems on her hood pulse with amber light.
 - **Her face follows her body.** She makes the same face the belly shows: happy, sad, angry, surprised, thinking, loving, sleepy or calm. A blue dot shows above her while she listens and a green one while she speaks. When the belly goes quiet, the head dims to 20 % and keeps animating; it lights up again as soon as the belly is back.
+- **She runs the room light.** "Apaga la luz", "pon la luz en azul", "baja el brillo": the belly talks to your Magic Home light controller on the home network. See [Room light](#room-light).
 
 ### What she will do
 
@@ -61,7 +63,7 @@ Each item is a guide of the [workshop's bot path](https://narsil.davshn.tech/en/
 | **Her own screen** | A belly screen of her own: a status strip, the alerts, the pull requests, and a settings screen. |
 | **One pose per state** | A face for each pose the belly already sends: **parada** (idle), **trabajando** (working), **necesita** (needs you), **terminado** (done), and **error**. |
 
-Later, the server's MCP endpoint and Home Assistant plugin could let her control your home; that is a milestone of its own.
+Other devices at home, through the server's MCP endpoint or its Home Assistant plugin, would be a milestone of their own.
 
 ## How she looks
 
@@ -272,6 +274,39 @@ The blue dot while you talk and the green dot while she answers need a voice ser
 
 If the head dims 15 seconds after every boot, swap the two data wires. The belly's log (see [Logs](#logs)) prints `Head link on UART1` at boot and `Head: pose …, voice …, emotion …` at every change; the head's log prints `belly says stage … pose … voice … emotion …`, which also shows the pose changes: booting gives `trabajando`, **BOOT** while it waits for its server gives `parada`, and "Hi ESP" without a server gives a moment of `trabajando`.
 
+## Room light
+
+Anduril turns on and off the light of one room, changes its color and its brightness. The light is a Magic Home (Zengge) Wi-Fi controller, the kind the Magic Home app controls; the belly speaks to it directly on your home network, with the local protocol of the [flux_led](https://github.com/Danielhiversen/flux_led) library that Home Assistant uses. No cloud account, no Home Assistant and no new app are involved.
+
+It needs your own voice server from [step 1](#1-choose-her-voice-server), with its tools on (`Intent: function_call`, see [the server's README](../server/README.md#the-bellys-tools-such-as-the-room-light)). A server set up before this feature needs that change once.
+
+### Set it up once
+
+The belly finds every Magic Home device on your network by itself, but it must not touch the lights of other rooms, so you tell it once which device is this room's light:
+
+1. Say "Hi ESP" and then "configura la luz del cuarto".
+2. Anduril makes the devices she found blink one at a time and asks whether that is the one. Answer "sí" when your room's lights blink.
+3. She saves the choice in the belly; it survives restarts and changes of the light's IP address.
+
+"Olvida la luz" clears the choice, for example after you replace the controller.
+
+### Use it
+
+- "Enciende la luz" / "apaga la luz".
+- "Pon la luz en azul": rojo, verde, azul, amarillo, naranja, morado, lila, rosado, fucsia, cian, turquesa, celeste and blanco, plus blanco cálido and blanco frío on controllers with white channels. A color keeps the brightness the light had.
+- "Pon el brillo al 30 %", "baja el brillo", "sube el brillo".
+- "¿Está prendida la luz?": she reads its state.
+
+### Limits
+
+- **Only while the belly is on and on the same network as the light.** The voice server is in the cloud; the light is controlled from the belly, at home.
+- **One room, one device.** Every bulb wired to that controller follows it together; other Magic Home devices are left alone.
+- **Supported controllers.** The usual RGB, RGBW and RGBCW controllers and bulbs, which the flux_led library calls the 8-byte and 9-byte LEDENET protocols. The newest RGBCW bulbs (model `0x35` with firmware 10 or later), addressable strips, switches and sockets are not supported yet: "¿cómo está la luz?" tells you the model and whether it is supported.
+- **She confirms the order, not the result.** The belly sends the command in the background so she keeps listening, and answers right away. If the light was unplugged, the next "¿cómo está la luz?" says that it did not answer.
+- **The home network must allow it.** The belly finds the light with a UDP broadcast to port 48899 and controls it over TCP port 5577. A guest network or "client isolation" on the router blocks both.
+
+The belly's log (see [Logs](#logs)) prints `MagicHome: Room light …` at boot, `… Magic Home device(s) on the network` after each search, and the model, firmware and power of the light after each command.
+
 ## Logs
 
 esptool does not open a serial monitor. Any serial terminal at 115200 baud on the board's COM port shows the boot log, or run ESP-IDF's monitor through the serial bridge that ships next to `esptool.exe`:
@@ -382,7 +417,7 @@ Anduril is open source and contributions are welcome: open an issue or a pull re
 The host tests run on the PC, with no board:
 
 ```powershell
-# Build scripts, the wake word script, and both sides of the head link
+# Build scripts, the wake word script, both sides of the head link, and the room light's protocol
 docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
   python3 -m unittest discover -s scripts/tests -v
 
@@ -394,7 +429,7 @@ The head's animation tests, its art pipeline, and a way to render the animation 
 
 - `head/`: the head's firmware. `main/anduril.c` composes each frame from the layers in `main/anduril.bin`; `main/link_proto.c` parses the belly's lines and `main/head_link.c` reads them from UART1; `main/main.c` drives the panel.
 - `head/art/` and `head/tools/make-anduril.py`: Anduril's two drawings and the script that turns them into `anduril.bin`.
-- `main/narsil/`: the belly's side of the head link.
+- `main/narsil/`: the belly's side of the head link, and the room light (`magic_home_protocol.cc` builds and reads the Magic Home frames; `magic_home.cc` finds the light, talks to it and offers the MCP tools).
 - `main/boards/waveshare/esp32-p4-wifi6-touch-lcd/narsil.json`: the belly's build variants.
 - `scripts/narsil_wake_word.py`: the "Anduril" wake word images.
 - `server/`: the voice server's deploy, its Claude provider, and its tests.
