@@ -129,9 +129,15 @@ void Session::OnPolledNowPlaying(std::string_view video_id, int state, double cu
         OnNowPlaying(video_id, state, current_s, video_id == video_id_ ? asked_ms : now_ms);
         return;
     }
-    if (asked_ms >= last_state_ms_ && state == state_ && current_s >= 0) {
-        Anchor(current_s, asked_ms);
+    if (asked_ms < last_state_ms_ || state != state_ || current_s < 0) {
+        return;
     }
+    auto position = Position(asked_ms);
+    int64_t answered = static_cast<int64_t>(std::llround(current_s * 1000.0));
+    if (position && answered < *position && *position - answered < kIgnoredStepBackMs) {
+        return;
+    }
+    Anchor(current_s, asked_ms);
 }
 
 void Session::OnState(int state, double current_s, int64_t now_ms) {
@@ -186,6 +192,11 @@ Shown Session::Show(int64_t now_ms) const {
         return Shown{View::kNote, ""};
     }
     int index = IndexAt(lines_, *Position(now_ms) + kLeadMs);
+    if (index > 0 && lines_[index].text.empty() && !lines_[index - 1].text.empty() &&
+        static_cast<size_t>(index + 1) < lines_.size() &&
+        lines_[index + 1].ms - lines_[index].ms < kShortGapMs) {
+        index--;
+    }
     if (index < 0 || lines_[index].text.empty()) {
         return Shown{View::kNote, ""};
     }

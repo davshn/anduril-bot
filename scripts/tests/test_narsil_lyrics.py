@@ -25,6 +25,7 @@ LYRICS = (
 PAYLOADS = {
     "song": LYRICS,
     "empty": "",
+    "short_gap": "12000\tUna inventada\n15500\t\n16600\tDos inventada\n",
     "no_final_newline": "1000\tUna\n2000\tDos",
     "backwards": "2000\tUna\n1000\tDos\n",
     "same_time": "1000\tUna\n1000\tDos\n",
@@ -332,6 +333,31 @@ class LyricsTest(unittest.TestCase):
         self.assertEqual(
             self.started("state 2 13 14000\npolled AAAAAAAAAAA 1 20 10000 18200\nposition 18200\nshow 18200\n"),
             ["13000", LINE_1],
+        )
+
+    def test_a_small_step_back_from_an_answer_is_ignored(self):
+        self.assertEqual(
+            self.started(
+                "polled AAAAAAAAAAA 1 13.7 15000 15100\nposition 15100\n"
+                "polled AAAAAAAAAAA 1 14.0 16000 16100\nposition 16100\n"
+                "polled AAAAAAAAAAA 1 14.2 17000 17100\nposition 17100\n"
+            ),
+            ["14100", "14100", "14300"],
+        )
+
+    def test_a_big_step_back_from_an_answer_moves_the_time(self):
+        self.assertEqual(
+            self.started("polled AAAAAAAAAAA 1 13.0 15000 15100\nposition 15100\n"),
+            ["13100"],
+        )
+
+    def test_a_short_gap_keeps_the_line_instead_of_the_note(self):
+        self.assertEqual(
+            self.run_script(
+                f"load {SONG} short_gap 0\nplaylist {SONG}\nnow {SONG} 3 0 500\nstate 1 0 1000\n"
+                "show 16200\nshow 16900\nshow 17400\n"
+            ),
+            ["line:Una inventada", "line:Una inventada", "line:Dos inventada"],
         )
 
     def test_an_answer_in_another_state_is_ignored(self):
