@@ -1,6 +1,6 @@
 # Anduril head
 
-Firmware for the ESP32-S3-LCD-1.3-C (ST7789, 240 × 240, under the prism cube). It shows Anduril, Narsil's earth-serpent sister, animated on a pure black background and mirrored for the prism: her face floats up and down, she blinks (every third blink is a double blink), and the two amber gems on her hood pulse. A red alignment square shows in a corner over the animation for the first ten seconds after boot and for ten seconds after each press of the BOOT button, which also brings a dimmed head back to full brightness. Over the UART link she makes the same face the belly shows (happy, sad, angry, surprised, thinking, loving, sleepy or neutral), the belly adds a dot above her while it listens or speaks, and the head dims when the belly goes quiet.
+Firmware for the ESP32-S3-LCD-1.3-C (ST7789, 240 × 240, under the prism cube). It shows Anduril, Narsil's earth-serpent sister, animated on a pure black background and mirrored for the prism: her face floats up and down, she blinks (every third blink is a double blink), and the two amber gems on her hood pulse. A red alignment square shows in a corner over the animation for the first ten seconds after boot and for ten seconds after each press of the BOOT button, which also brings a dimmed head back to full brightness. Over the UART link she makes the same face the belly shows (happy, sad, angry, surprised, thinking, loving, sleepy or neutral), the belly adds a dot above her while it listens or speaks, and the head dims when the belly goes quiet. The head also sends the belly's room-light commands to the Bluetooth bulbs (see [Room light](#room-light)).
 
 Build, flash, wiring and checks are in the repository [README](../.github/README.md).
 
@@ -14,8 +14,9 @@ Build, flash, wiring and checks are in the repository [README](../.github/README
 | `$N1,V,<voice>*`        | `idle`, `listening` (blue dot) or `speaking` (green dot)                   |
 | `$N1,E,<emotion>*`      | The emotion the belly shows: 1-15 characters of `a-z`, `0-9` and `_`      |
 | `$N1,H*1B`              | Sent by the head once at boot, so the belly answers at once                |
+| `$N1,L,<command>*`      | A room-light command: `on`, `off`, `bri,<0-100>`, `rgb,<rrggbb>` or `white,<0-255>,<0-255>` |
 
-Lines longer than 64 bytes, with a wrong checksum, another version, or a pose, stage, voice or emotion outside these rules are ignored. A `\r` before the `\n` is accepted. The head reads the link between animation frames, draws the voice dot on every frame, and dims to 20 % after 15 seconds without a valid line.
+Lines longer than 64 bytes, with a wrong checksum, another version, or a pose, stage, voice, emotion or light command outside these rules are ignored. A `\r` before the `\n` is accepted. The head reads the link between animation frames, draws the voice dot on every frame, and dims to 20 % after 15 seconds without a valid line.
 
 The emotion is the one the belly's display shows: the voice server picks it for each answer, and the belly shows it as an emoji. The head maps it onto one of Anduril's eight faces; an emotion it does not know shows the neutral face:
 
@@ -42,6 +43,12 @@ The parser runs on the PC too, in `scripts/tests/test_narsil_head_link.py` with 
 docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
   python3 -m unittest discover -s scripts/tests -p test_narsil_head_link.py -v
 ```
+
+## Room light
+
+`fastcon.c` encodes the commands of the FastCon (BRMesh) Bluetooth bulbs, ported from [esphome-fastcon](https://github.com/dennispg/esphome-fastcon): a group command to all bulbs (group 0), sealed with the mesh key and a sequence number that starts at a random value at boot. `light.c` sends each one with NimBLE as a non-connectable legacy advertisement (flags `0x06`, manufacturer data `0xFFF0`, every 20-40 ms for one second) and listens meanwhile for a bulb repeating it, which it logs. A queue of four commands lets the animation and the link go on while it sends. A brightness command sets the level that `on`, colors and whites use after it.
+
+The mesh key lives in the head's NVS (namespace `light`). `tools/provision-light-key.ps1` reads it from a file outside the repository and sends `LIGHTKEY <8 hex digits>` on the USB console; the head answers `light key saved` and never prints the key. `LIGHTKEY ?` answers whether one is stored. Without a key, the head logs each light line it ignores. The [repository README](../.github/README.md#room-light) explains how to set it up and the light's limits.
 
 ## Pins
 

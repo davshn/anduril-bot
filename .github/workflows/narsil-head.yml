@@ -68,6 +68,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: narsil-head_${{ github.sha }}
-          path: head/build/merged-binary.bin
+          path: |
+            head/build/merged-binary.bin
+            head/build/narsil-head.bin
           if-no-files-found: error
           retention-days: 14
