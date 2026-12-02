@@ -16,6 +16,7 @@
 #include "anduril.h"
 #include "head_link.h"
 #include "light.h"
+#include "lyrics_view.h"
 #include "nvs_flash.h"
 
 #define LCD_HOST     SPI2_HOST
@@ -39,10 +40,14 @@ static const char *TAG = "head";
 
 extern const uint8_t anduril_start[] asm("_binary_anduril_bin_start");
 extern const uint8_t anduril_end[] asm("_binary_anduril_bin_end");
+extern const uint8_t lyrics_font_start[] asm("_binary_lyrics_font_bin_start");
+extern const uint8_t lyrics_font_end[] asm("_binary_lyrics_font_bin_end");
 
 static esp_lcd_panel_handle_t panel;
 static SemaphoreHandle_t sent;
 static uint16_t *frame;
+static lyrics_fonts_t fonts;
+static bool fonts_ok;
 
 static bool on_sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *data, void *ctx)
 {
@@ -151,7 +156,13 @@ static void draw_dot(const char *voice)
 
 static void draw(const anduril_art_t *art, const head_state_t *state, uint32_t ms, bool test)
 {
-    anduril_render(art, anduril_face_for_emotion(state->emotion), ms, frame);
+    if (fonts_ok && state->lyrics == LYRICS_LINE) {
+        lyrics_render(&fonts, state->lyrics_text, frame);
+    } else if (fonts_ok && state->lyrics == LYRICS_NOTE) {
+        lyrics_render_note(ms, frame);
+    } else {
+        anduril_render(art, anduril_face_for_emotion(state->emotion), ms, frame);
+    }
     draw_dot(state->voice);
     for (int y = 8; test && y < 28; y++) {
         for (int x = 8; x < 28; x++) {
@@ -174,6 +185,10 @@ void app_main(void)
     if (!anduril_load(&art, anduril_start, anduril_end - anduril_start)) {
         ESP_LOGE(TAG, "anduril.bin is malformed");
         return;
+    }
+    fonts_ok = lyrics_fonts_load(&fonts, lyrics_font_start, lyrics_font_end - lyrics_font_start);
+    if (!fonts_ok) {
+        ESP_LOGE(TAG, "lyrics_font.bin is malformed: lyrics will not show");
     }
     head_state_t state = {.pose = "parada", .stage = 1, .voice = "idle", .emotion = "neutral", .light = {LIGHT_NONE}};
     face_init();
@@ -233,14 +248,20 @@ void app_main(void)
                 ESP_LOGI(TAG, "belly is back: full brightness");
             }
             if (!same(&state, &shown)) {
-                shown = state;
                 ESP_LOGI(TAG, "belly says stage %d pose %s voice %s emotion %s", state.stage, state.pose, state.voice,
                          state.emotion);
             }
+            if (state.lyrics != shown.lyrics) {
+                ESP_LOGI(TAG, "belly says lyrics %s", state.lyrics == LYRICS_LINE   ? "on"
+                                                      : state.lyrics == LYRICS_NOTE ? "between lines"
+                                                                                    : "off");
+            }
+            shown = state;
         } else if (!dim && now - last_line > DIM_AFTER_US) {
             backlight(DIM_PERCENT);
             dim = true;
-            ESP_LOGW(TAG, "no line from the belly for 15 s: dimmed to %d%%", DIM_PERCENT);
+            state.lyrics = LYRICS_OFF;
+            ESP_LOGW(TAG, "no line from the belly for 15 s: dimmed to %d%%, Anduril instead of lyrics", DIM_PERCENT);
         }
         draw(&art, &state, (uint32_t)((now - start) / 1000), now < square_until);
     }

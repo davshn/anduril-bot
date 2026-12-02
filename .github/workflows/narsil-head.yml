@@ -39,6 +39,8 @@ jobs:
         run: |
           gcc -std=c11 -Wall -Wextra -Werror -Ihead/main -o "$RUNNER_TEMP/test_anduril" head/tools/test_anduril.c head/main/anduril.c -lm
           "$RUNNER_TEMP/test_anduril" head/main/anduril.bin
+          gcc -std=c11 -Wall -Wextra -Werror -Ihead/main -o "$RUNNER_TEMP/test_lyrics" head/tools/test_lyrics.c head/main/lyrics_view.c head/main/anduril.c -lm
+          "$RUNNER_TEMP/test_lyrics" head/main/lyrics_font.bin
 
       - name: Restore ccache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
