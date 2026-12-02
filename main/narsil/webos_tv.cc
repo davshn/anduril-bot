@@ -780,6 +780,16 @@ void RunCommand(const Command& command) {
             session.Request("system.launcher/launch", "{\"id\":" + webos::JsonString(id) + "}",
                             &error);
         }
+    } else if (action == "play_youtube") {
+        Json points = session.Request("com.webos.applicationManager/listLaunchPoints", "", &error);
+        auto apps = ParseChoices(
+            points ? cJSON_GetObjectItem(points.get(), "launchPoints") : nullptr, "title");
+        std::string id = ChoiceId(apps, "YouTube");
+        error.clear();
+        session.Request(
+            "system.launcher/launch",
+            webos::YouTubeLaunchPayload(id.empty() ? webos::kYouTubeAppId : id, command.value),
+            &error);
     } else if (action == "input") {
         Json devices = session.Request("tv/getExternalInputList", "", &error);
         auto inputs = ParseChoices(
@@ -1051,11 +1061,13 @@ void RegisterTools() {
     server.AddTool(
         "self.tv.control",
         "Control the owner's LG TV.\n"
-        "action: on, off, volume_up, volume_down, set_volume, mute, unmute, open_app, input.\n"
+        "action: on, off, volume_up, volume_down, set_volume, mute, unmute, open_app, input, "
+        "play_youtube.\n"
         "level: for set_volume the volume 0-100; for volume_up and volume_down the step "
         "(-1 means 5).\n"
         "value: for open_app the app name (YouTube, Netflix...); for input the input name or "
-        "number (HDMI 1, HDMI 2...).\n"
+        "number (HDMI 1, HDMI 2...); for play_youtube the 11-character video id that "
+        "search_youtube returned, which plays that video in the TV's YouTube app.\n"
         "\"on\" uses Wake-on-LAN and works only if \"Turn on via Wi-Fi\" is enabled on the TV. "
         "The command runs in the background; confirm it briefly.",
         PropertyList({Property("action", kPropertyTypeString).SetMaxLength(16),

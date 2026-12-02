@@ -156,6 +156,14 @@ int main(void)
     Validate("invalid_step", "volume_down", "", 0);
     Validate("invalid_open_app", "open_app", " ", -1);
     Validate("invalid_input", "input", "", -1);
+    Validate("valid_play_youtube", "play_youtube", "a-B_9cDeFgH", -1);
+    Validate("invalid_play_youtube_empty", "play_youtube", "", -1);
+    Validate("invalid_play_youtube_url", "play_youtube", "https://youtu.be/a-B_9cDeFgH", -1);
+    Validate("invalid_play_youtube_short", "play_youtube", "a-B_9cDeFg", -1);
+    Validate("invalid_play_youtube_quote", "play_youtube", "a-B_9cDeF\"H", -1);
+    std::printf("youtube_app=%s\n", kYouTubeAppId);
+    std::printf("youtube_launch=%s\n", YouTubeLaunchPayload("youtube.leanback.v4", "a-B_9cDeFgH").c_str());
+    std::printf("youtube_launch_escaped=%s\n", YouTubeLaunchPayload("you\"tube", "a-B_9cDeFgH").c_str());
     return 0;
 }
 '''
@@ -240,9 +248,24 @@ EXPECTED = {
     "invalid_step": "error",
     "invalid_open_app": "error",
     "invalid_input": "error",
+    "valid_play_youtube": "ok",
+    "invalid_play_youtube_empty": "error",
+    "invalid_play_youtube_url": "error",
+    "invalid_play_youtube_short": "error",
+    "invalid_play_youtube_quote": "error",
+    "youtube_app": "youtube.leanback.v4",
 }
 
-JSON_KEYS = ("json_string", "register_new", "register_known", "register_unsigned", "request", "request_empty")
+JSON_KEYS = (
+    "json_string",
+    "register_new",
+    "register_known",
+    "register_unsigned",
+    "request",
+    "request_empty",
+    "youtube_launch",
+    "youtube_launch_escaped",
+)
 
 
 def run_driver():
@@ -322,6 +345,16 @@ class WebOsProtocolTest(unittest.TestCase):
         self.assertEqual(
             json.loads(self.results["request_empty"]),
             {"id": "req_2", "type": "request", "uri": "ssap://system/turnOff", "payload": {}},
+        )
+
+    def test_youtube_launch_opens_the_video_by_content_id(self):
+        self.assertEqual(
+            json.loads(self.results["youtube_launch"]),
+            {"id": "youtube.leanback.v4", "contentId": "a-B_9cDeFgH"},
+        )
+        self.assertEqual(
+            json.loads(self.results["youtube_launch_escaped"]),
+            {"id": 'you"tube', "contentId": "a-B_9cDeFgH"},
         )
 
 

@@ -408,13 +408,16 @@ std::optional<std::string> MatchChoice(const std::vector<Choice>& choices,
 }
 
 std::string ValidateCommand(const Command& command) {
-    static constexpr const char* kActions[] = {"on",          "off",        "volume_up",
-                                               "volume_down", "set_volume", "mute",
-                                               "unmute",      "open_app",   "input"};
+    static constexpr const char* kActions[] = {
+        "on",   "off",    "volume_up", "volume_down", "set_volume",
+        "mute", "unmute", "open_app",  "input",       "play_youtube"};
     if (std::none_of(std::begin(kActions), std::end(kActions),
                      [&](const char* action) { return command.action == action; })) {
         return "action must be one of on, off, volume_up, volume_down, set_volume, mute, unmute, "
-               "open_app, input";
+               "open_app, input, play_youtube";
+    }
+    if (command.action == "play_youtube" && !IsYouTubeVideoId(command.value)) {
+        return "play_youtube needs value: an 11-character YouTube video id from search_youtube";
     }
     if (command.level < -1 || command.level > 100) {
         return "level must be 0-100, or -1";
@@ -430,6 +433,17 @@ std::string ValidateCommand(const Command& command) {
         return command.action + " needs value: the app or the input to open";
     }
     return "";
+}
+
+bool IsYouTubeVideoId(std::string_view id) {
+    return id.size() == 11 && std::all_of(id.begin(), id.end(), [](char c) {
+               return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                      c == '-' || c == '_';
+           });
+}
+
+std::string YouTubeLaunchPayload(std::string_view app_id, std::string_view video_id) {
+    return "{\"id\":" + JsonString(app_id) + ",\"contentId\":" + JsonString(video_id) + "}";
 }
 
 }  // namespace webos
