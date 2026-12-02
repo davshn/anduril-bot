@@ -36,6 +36,7 @@ Intent:
     type: function_call
     functions:
       - search_youtube
+      - play_song
 
 plugins:
   search_youtube:

@@ -19,6 +19,7 @@ services:
       - ./providers/claude/claude.py:/opt/xiaozhi-esp32-server/core/providers/llm/claude/claude.py:ro
       - ./providers/groq/groq.py:/opt/xiaozhi-esp32-server/core/providers/asr/groq.py:ro
       - ./providers/youtube/search_youtube.py:/opt/xiaozhi-esp32-server/plugins_func/functions/search_youtube.py:ro
+      - ./providers/youtube/play_song.py:/opt/xiaozhi-esp32-server/plugins_func/functions/play_song.py:ro
 
   caddy:
     image: caddy:2.11
