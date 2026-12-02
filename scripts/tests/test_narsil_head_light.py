@@ -137,7 +137,7 @@ HEAD_PARSE_DRIVER = r'''
 int main(int argc, char **argv)
 {
     for (int i = 1; i < argc; i++) {
-        head_state_t state = {"parada", 1, "idle", "neutral", {LIGHT_NONE}};
+        head_state_t state = {.pose = "parada", .stage = 1, .voice = "idle", .emotion = "neutral", .light = {LIGHT_NONE}};
         link_reader_t reader;
         link_reader_reset(&reader);
         int valid = 0;

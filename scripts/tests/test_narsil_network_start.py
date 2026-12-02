@@ -18,6 +18,7 @@ MODULES = {
 # Tasks that never touch the network, so they need not wait for it.
 NETWORK_FREE_TASKS = {
     "main/narsil/github_client.cc": {"ConsoleTask"},
+    "main/narsil/webos_tv.cc": {"MusicLyricsTask"},
 }
 NETWORK_CALLS = re.compile(
     r"\b(socket|connect|sendto|recv|send|esp_tls_conn_new_sync|Discover|RunDiscover|"
@@ -31,10 +32,10 @@ def strip_comments(source):
 
 
 def function_body(source, signature):
-    start = source.find(signature)
-    if start < 0:
+    match = re.search(re.escape(signature).replace(r"\(void\*\)", r"\(void\*(?:\s+\w+)?\)"), source)
+    if match is None:
         raise AssertionError(f"{signature!r} not found")
-    open_brace = source.index("{", start + len(signature) - 1)
+    open_brace = match.end() - 1
     depth = 0
     for index in range(open_brace, len(source)):
         if source[index] == "{":

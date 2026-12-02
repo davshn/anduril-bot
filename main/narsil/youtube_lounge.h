@@ -51,8 +51,36 @@ std::string ConnectBody(std::string_view lounge_token, std::string_view device_i
 std::optional<BindSession> ParseBindSession(std::string_view text);
 
 std::string CommandUrl(std::string_view lounge_token, const BindSession& session,
-                       std::string_view name);
+                       std::string_view name, int rid = 1);
 std::string SetPlaylistBody(std::string_view video_id);
+// A command with no arguments, such as getNowPlaying or stopVideo; `ofs` counts the commands
+// sent in the session.
+std::string CommandBody(std::string_view command, int ofs);
+
+// The long poll that streams the session's events.
+std::string PollUrl(std::string_view lounge_token, const BindSession& session,
+                    std::string_view name);
+
+struct Event {
+    long long id;
+    std::string name;
+    std::string data;  // the event's JSON object, or "" when it has none
+};
+
+// Splits the bind stream ("<length>\n[[id,["name",{...}]],...]", in pieces of any size) into
+// events, by bracket balance.
+class EventStream {
+public:
+    std::vector<Event> Feed(std::string_view bytes);
+    void Reset() { buffer_.clear(); }
+
+private:
+    static constexpr size_t kMaxBuffer = 64 * 1024;
+    std::string buffer_;
+};
+
+// The string value of `key` in an event's data, or "" when it has none.
+std::string EventField(std::string_view data, std::string_view key);
 
 }  // namespace lounge
 

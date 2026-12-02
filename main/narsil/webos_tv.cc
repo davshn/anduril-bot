@@ -33,6 +33,14 @@
 #include "settings.h"
 #include "web_search_format.h"
 
+#ifdef CONFIG_NARSIL_HEAD_LINK
+#include <cstdint>
+#include <cstdlib>
+
+#include "narsil/head_link.h"
+#include "narsil/lyrics.h"
+#endif
+
 #define TAG "WebOsTv"
 
 namespace {
@@ -63,7 +71,7 @@ constexpr TickType_t kFirstRefresh = pdMS_TO_TICKS(20 * 1000);
 constexpr TickType_t kRefreshPeriod = pdMS_TO_TICKS(10 * 60 * 1000);
 constexpr TickType_t kStatusRefreshGap = pdMS_TO_TICKS(30 * 1000);
 
-enum class JobKind { kDiscover, kPair, kCommand, kRefresh };
+enum class JobKind { kDiscover, kPair, kCommand, kRefresh, kMusicAsk };
 
 struct Job {
     JobKind kind;
@@ -855,9 +863,12 @@ const std::string& DeviceId() {
     return id;
 }
 
-// Plays the video the way the phone's cast button does: the TV's DIAL server names the YouTube
-// app's screen, and YouTube's Lounge API tells that screen what to play.
-void PlayYouTube(const Command& command, std::string* error) {
+// Opens a remote-control session with the TV's YouTube app, the way the phone's cast button
+// does: the TV's DIAL server names the app's screen, and YouTube's Lounge API connects to it.
+// With `launch`, a closed app is started first; without it, a closed app returns false with no
+// error.
+bool OpenLounge(bool launch, std::string* token_out, lounge::BindSession* session_out,
+                std::string* error) {
     int64_t start = esp_timer_get_time();
     auto elapsed = [start] { return static_cast<int>((esp_timer_get_time() - start) / 1000); };
     std::string ip;
@@ -870,10 +881,13 @@ void PlayYouTube(const Command& command, std::string* error) {
     std::string screen = DialScreenId(dial_url, &state, error);
     ESP_LOGI(TAG, "YouTube DIAL: %s, screen %s (%d ms)", state.empty() ? "?" : state.c_str(),
              screen.empty() ? "missing" : "found", elapsed());
+    if (screen.empty() && !launch) {
+        return false;
+    }
     if (screen.empty()) {
         error->clear();
         if (!LaunchYouTube(dial_url, error)) {
-            return;
+            return false;
         }
         ESP_LOGI(TAG, "YouTube launched (%d ms)", elapsed());
         for (int waited = 0; screen.empty() && waited < kScreenWaitMs; waited += kPollMs) {
@@ -883,7 +897,7 @@ void PlayYouTube(const Command& command, std::string* error) {
         }
         if (screen.empty()) {
             *error = "the TV's YouTube app named no screen after the launch";
-            return;
+            return false;
         }
         ESP_LOGI(TAG, "YouTube screen found (%d ms)", elapsed());
     }
@@ -898,7 +912,7 @@ void PlayYouTube(const Command& command, std::string* error) {
             *error =
                 "YouTube gave no lounge token (HTTP " + std::to_string(token_reply->status) + ")";
         }
-        return;
+        return false;
     }
     ESP_LOGI(TAG, "YouTube lounge token (%d ms)", elapsed());
     bool online = false;
@@ -922,19 +936,340 @@ void PlayYouTube(const Command& command, std::string* error) {
             *error = "YouTube refused the remote-control session (HTTP " +
                      std::to_string(connect->status) + ")";
         }
-        return;
+        return false;
     }
     ESP_LOGI(TAG, "YouTube connected (%d ms)", elapsed());
-    auto play = Send("setPlaylist", "POST", lounge::CommandUrl(token, *session, kLoungeName),
+    *token_out = std::move(token);
+    *session_out = std::move(*session);
+    return true;
+}
+
+#ifdef CONFIG_NARSIL_HEAD_LINK
+void StartMusic(const std::string& video_id, const std::string& token,
+                const lounge::BindSession& session);
+void StopMusic();
+#endif
+
+// Plays the video the way the phone's cast button does (see OpenLounge).
+void PlayYouTube(const Command& command, std::string* error) {
+    int64_t start = esp_timer_get_time();
+    std::string token;
+    lounge::BindSession session;
+    if (!OpenLounge(true, &token, &session, error)) {
+        return;
+    }
+    auto play = Send("setPlaylist", "POST", lounge::CommandUrl(token, session, kLoungeName),
                      lounge::SetPlaylistBody(command.value), false, error);
     if (!play) {
         return;
     }
-    ESP_LOGI(TAG, "YouTube setPlaylist HTTP %d (%d ms)", play->status, elapsed());
+    ESP_LOGI(TAG, "YouTube setPlaylist HTTP %d (%d ms)", play->status,
+             static_cast<int>((esp_timer_get_time() - start) / 1000));
     if (play->status != 200) {
         *error = "YouTube refused the video (HTTP " + std::to_string(play->status) + ")";
+        return;
+    }
+#ifdef CONFIG_NARSIL_HEAD_LINK
+    StartMusic(command.value, token, session);
+#endif
+}
+
+// Stops the video on the TV's YouTube app; nothing to do when the app is closed.
+void StopYouTube(std::string* error) {
+#ifdef CONFIG_NARSIL_HEAD_LINK
+    StopMusic();
+#endif
+    std::string token;
+    lounge::BindSession session;
+    if (!OpenLounge(false, &token, &session, error)) {
+        return;
+    }
+    auto stop = Send("stopVideo", "POST", lounge::CommandUrl(token, session, kLoungeName),
+                     lounge::CommandBody("stopVideo", 0), false, error);
+    if (stop) {
+        ESP_LOGI(TAG, "YouTube stopVideo HTTP %d", stop->status);
+        if (stop->status != 200) {
+            *error =
+                "YouTube refused to stop the video (HTTP " + std::to_string(stop->status) + ")";
+        }
     }
 }
+
+#ifdef CONFIG_NARSIL_HEAD_LINK
+// Music mode: while a song with lyrics plays, the belly keeps the Lounge session that cast it,
+// follows its events and shows the line being sung on the head. Two tasks run per song: one
+// blocks on the event stream (a long poll), the other updates the head every 100 ms. The TV task
+// asks for the position every few seconds while the song plays or has not started yet, so
+// neither of them waits for a request.
+constexpr int kPollReadTimeoutMs = 30000;
+constexpr int kMaxPollFailures = 5;
+constexpr int64_t kAskEveryMs = 5000;
+constexpr int64_t kAskTimeoutMs = 10000;
+constexpr TickType_t kLyricsTick = pdMS_TO_TICKS(100);
+
+struct Music {
+    std::mutex mutex;
+    lyrics::Session session;
+    std::string token;
+    lounge::BindSession bind;
+    int rid = 1;
+    int ofs = 1;
+    bool ask_queued = false;
+    bool asking = false;
+    int64_t asked_ms = 0;
+    uint32_t generation = 0;
+    Http* poll = nullptr;
+};
+
+Music music;
+
+int64_t NowMs() { return esp_timer_get_time() / 1000; }
+
+double TimeField(const std::string& data, const char* key) {
+    std::string text = lounge::EventField(data, key);
+    char* end = nullptr;
+    double value = text.empty() ? -1 : std::strtod(text.c_str(), &end);
+    return end != nullptr && *end == '\0' && value >= 0 && value < lyrics::kMaxMs / 1000.0 ? value
+                                                                                           : -1;
+}
+
+int StateField(const std::string& data) {
+    std::string text = lounge::EventField(data, "state");
+    char* end = nullptr;
+    long value = text.empty() ? lyrics::kUnstarted : std::strtol(text.c_str(), &end, 10);
+    return end == nullptr || *end == '\0' ? static_cast<int>(value) : lyrics::kUnstarted;
+}
+
+// With music.mutex held: stops this song's tasks, which notice the new generation, and wakes
+// the poll from its read.
+void StopTasksLocked() {
+    music.generation++;
+    music.ask_queued = false;
+    music.asking = false;
+    if (music.poll != nullptr) {
+        music.poll->Close();
+    }
+}
+
+void ApplyEventLocked(const lounge::Event& event, int64_t now) {
+    music.bind.aid = std::to_string(event.id);
+    const std::string& data = event.data;
+    if (event.name == "nowPlaying") {
+        std::string id = lounge::EventField(data, "videoId");
+        int state = StateField(data);
+        double current = TimeField(data, "currentTime");
+        if (music.asking) {
+            music.asking = false;
+            music.session.OnPolledNowPlaying(id, state, current, music.asked_ms, now);
+        } else {
+            music.session.OnNowPlaying(id, state, current, now);
+        }
+    } else if (event.name == "onStateChange") {
+        music.session.OnState(StateField(data), TimeField(data, "currentTime"), now);
+    } else if (event.name == "playlistModified") {
+        music.session.OnPlaylist(lounge::EventField(data, "videoId"));
+    } else if (event.name == "adPlaying") {
+        music.session.OnAd(true, now);
+    }
+}
+
+void MusicPollTask(void* arg) {
+    NarsilWaitForNetwork();
+    const uint32_t generation = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
+    lounge::EventStream stream;
+    std::vector<char> buffer(1024);
+    int failures = 0;
+    while (true) {
+        std::string url;
+        {
+            std::lock_guard<std::mutex> lock(music.mutex);
+            if (music.generation != generation) {
+                break;
+            }
+            url = lounge::PollUrl(music.token, music.bind, kLoungeName);
+        }
+        auto network = Board::GetInstance().GetNetwork();
+        auto http = network ? network->CreateHttp(kHttpId) : nullptr;
+        int status = -1;
+        if (http) {
+            http->SetTimeout(kPollReadTimeoutMs);
+            if (http->Open("GET", url)) {
+                auto code = http->GetStatusCode();
+                status = code ? *code : -1;
+            }
+        }
+        if (status != 200) {
+            ESP_LOGW(TAG, "YouTube events: HTTP %d", status);
+            if (http) {
+                http->Close();
+            }
+            if (++failures >= kMaxPollFailures) {
+                std::lock_guard<std::mutex> lock(music.mutex);
+                if (music.generation == generation) {
+                    ESP_LOGW(TAG, "YouTube events lost: lyrics off");
+                    music.session.Off();
+                    StopTasksLocked();
+                    HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+                }
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(2000));
+            continue;
+        }
+        failures = 0;
+        stream.Reset();
+        bool stopped = false;
+        {
+            std::lock_guard<std::mutex> lock(music.mutex);
+            stopped = music.generation != generation;
+            if (!stopped) {
+                music.poll = http.get();
+            }
+        }
+        while (!stopped) {
+            auto read = http->Read(buffer.data(), buffer.size());
+            if (!read || *read <= 0) {
+                break;
+            }
+            auto events = stream.Feed(std::string_view(buffer.data(), *read));
+            std::lock_guard<std::mutex> lock(music.mutex);
+            stopped = music.generation != generation;
+            int64_t now = NowMs();
+            for (size_t i = 0; !stopped && i < events.size(); i++) {
+                ApplyEventLocked(events[i], now);
+            }
+        }
+        {
+            std::lock_guard<std::mutex> lock(music.mutex);
+            if (music.poll == http.get()) {
+                music.poll = nullptr;
+            }
+        }
+        http->Close();
+        if (stopped) {
+            break;
+        }
+    }
+    ESP_LOGI(TAG, "YouTube events: done");
+    vTaskDelete(nullptr);
+}
+
+HeadLyricsView ViewFor(const lyrics::Shown& shown) {
+    switch (shown.view) {
+        case lyrics::View::kLine:
+            return HeadLyricsView::kLine;
+        case lyrics::View::kNote:
+            return HeadLyricsView::kNote;
+        default:
+            return HeadLyricsView::kOff;
+    }
+}
+
+void MusicLyricsTask(void* arg) {
+    const uint32_t generation = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
+    while (true) {
+        int64_t now = NowMs();
+        lyrics::Shown shown;
+        bool ask = false;
+        {
+            std::lock_guard<std::mutex> lock(music.mutex);
+            if (music.generation != generation) {
+                break;
+            }
+            if (music.session.ExpireIfNotStarted(now)) {
+                ESP_LOGW(TAG, "The song did not start on the TV: lyrics dropped");
+            }
+            if (!music.session.armed()) {
+                ESP_LOGI(TAG, "Song over: the head shows Anduril again");
+                StopTasksLocked();
+                HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+                break;
+            }
+            shown = music.session.Show(now);
+            if (music.asking && now - music.asked_ms > kAskTimeoutMs) {
+                music.asking = false;
+            }
+            if (!music.ask_queued && !music.asking &&
+                (!music.session.started() || music.session.state() == lyrics::kPlaying) &&
+                now - music.asked_ms >= kAskEveryMs) {
+                music.ask_queued = true;
+                ask = true;
+            }
+        }
+        HeadLinkShowLyrics(ViewFor(shown), shown.text);
+        if (ask && !Enqueue(Job{JobKind::kMusicAsk, {}, {}})) {
+            std::lock_guard<std::mutex> lock(music.mutex);
+            music.ask_queued = false;
+        }
+        vTaskDelay(kLyricsTick);
+    }
+    vTaskDelete(nullptr);
+}
+
+// On the TV task: asks the TV where the song is. The answer arrives on the event stream.
+void RunMusicAsk() {
+    std::string url;
+    std::string body;
+    {
+        std::lock_guard<std::mutex> lock(music.mutex);
+        if (!music.ask_queued) {
+            return;
+        }
+        music.ask_queued = false;
+        music.asking = true;
+        music.asked_ms = NowMs();
+        url = lounge::CommandUrl(music.token, music.bind, kLoungeName, ++music.rid);
+        body = lounge::CommandBody("getNowPlaying", music.ofs++);
+    }
+    std::string error;
+    auto reply = Send("getNowPlaying", "POST", url, body, false, &error);
+    if (!reply || reply->status != 200) {
+        ESP_LOGW(TAG, "YouTube getNowPlaying failed: %s",
+                 reply ? ("HTTP " + std::to_string(reply->status)).c_str() : error.c_str());
+        std::lock_guard<std::mutex> lock(music.mutex);
+        music.asking = false;
+    }
+}
+
+// After a cast: follows the video if its lyrics are armed; any other video ends the lyrics.
+void StartMusic(const std::string& video_id, const std::string& token,
+                const lounge::BindSession& session) {
+    uint32_t generation;
+    {
+        std::lock_guard<std::mutex> lock(music.mutex);
+        StopTasksLocked();
+        if (!music.session.armed() || music.session.video_id() != video_id) {
+            music.session.Off();
+            HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+            return;
+        }
+        music.token = token;
+        music.bind = session;
+        music.rid = 1;
+        music.ofs = 1;
+        music.asked_ms = 0;
+        generation = music.generation;
+    }
+    void* arg = reinterpret_cast<void*>(static_cast<uintptr_t>(generation));
+    bool started = xTaskCreate(MusicPollTask, "yt_events", 10240, arg, 2, nullptr) == pdPASS;
+    started = started && xTaskCreate(MusicLyricsTask, "yt_lyrics", 4096, arg, 2, nullptr) == pdPASS;
+    if (!started) {
+        ESP_LOGE(TAG, "Could not start the lyrics tasks");
+        std::lock_guard<std::mutex> lock(music.mutex);
+        music.session.Off();
+        StopTasksLocked();
+        return;
+    }
+    ESP_LOGI(TAG, "Following the song for its lyrics");
+}
+
+void StopMusic() {
+    std::lock_guard<std::mutex> lock(music.mutex);
+    music.session.Off();
+    StopTasksLocked();
+    HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+}
+#endif
 
 void RunCommand(const Command& command) {
     if (command.action == "on") {
@@ -944,6 +1279,12 @@ void RunCommand(const Command& command) {
     if (command.action == "play_youtube") {
         std::string error;
         PlayYouTube(command, &error);
+        SetError(error);
+        return;
+    }
+    if (command.action == "stop_youtube") {
+        std::string error;
+        StopYouTube(&error);
         SetError(error);
         return;
     }
@@ -1071,6 +1412,11 @@ void WebOsTvTask(void*) {
                     break;
                 case JobKind::kRefresh:
                     RunRefresh();
+                    break;
+                case JobKind::kMusicAsk:
+#ifdef CONFIG_NARSIL_HEAD_LINK
+                    RunMusicAsk();
+#endif
                     break;
             }
         }
@@ -1252,19 +1598,67 @@ ToolResult Setup(const PropertyList& properties) {
         "with the remote within a minute; then check with self.tv.get_status.");
 }
 
+#ifdef CONFIG_NARSIL_HEAD_LINK
+ToolResult LyricsTool(const PropertyList& properties) {
+    std::string action = properties["action"].value<std::string>();
+    std::string video_id = properties["video_id"].value<std::string>();
+    std::string lines = properties["lines"].value<std::string>();
+    ESP_LOGI(TAG, "Tool self.tv.lyrics: %s, %u bytes", action.c_str(),
+             static_cast<unsigned>(lines.size()));
+    if (action == "off") {
+        StopMusic();
+        return std::string("Lyrics off: the head shows Anduril's face.");
+    }
+    if (action != "load") {
+        return std::unexpected(std::string("action must be load or off"));
+    }
+    if (!webos::IsYouTubeVideoId(video_id)) {
+        return std::unexpected(std::string("load needs video_id: the 11-character YouTube id"));
+    }
+    auto parsed = lyrics::Parse(lines);
+    if (!parsed || parsed->empty()) {
+        return std::unexpected(std::string("The lyrics are malformed."));
+    }
+    size_t count = parsed->size();
+    {
+        std::lock_guard<std::mutex> lock(music.mutex);
+        StopTasksLocked();
+        music.session.Load(video_id, std::move(*parsed), NowMs());
+    }
+    HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+    ESP_LOGI(TAG, "Lyrics armed: %u lines", static_cast<unsigned>(count));
+    return std::string("Lyrics ready: they show on the head while that video plays.");
+}
+#endif
+
 void RegisterTools() {
     auto& server = McpServer::GetInstance();
+#ifdef CONFIG_NARSIL_HEAD_LINK
+    server.AddTool(
+        "self.tv.lyrics",
+        "Time-synced lyrics on Anduril's head for the song on the TV.\n"
+        "action \"off\": hide the lyrics and show Anduril's face again; use it when the owner "
+        "says \"quita la letra\".\n"
+        "action \"load\": the server's play_song tool calls it before casting video_id; lines "
+        "holds the lyrics. Never call load yourself.",
+        PropertyList({Property("action", kPropertyTypeString).SetMaxLength(8),
+                      Property("video_id", kPropertyTypeString, std::string("")).SetMaxLength(11),
+                      Property("lines", kPropertyTypeString, std::string(""))
+                          .SetMaxLength(lyrics::kMaxPayload)}),
+        LyricsTool);
+#endif
     server.AddTool(
         "self.tv.control",
         "Control the owner's LG TV.\n"
         "action: on, off, volume_up, volume_down, set_volume, mute, unmute, open_app, input, "
-        "play_youtube.\n"
+        "play_youtube, stop_youtube.\n"
         "level: for set_volume the volume 0-100; for volume_up and volume_down the step "
         "(-1 means 5); otherwise -1.\n"
         "value: for open_app the app name (YouTube, Netflix...); for input the input name or "
         "number (HDMI 1, HDMI 2...); for play_youtube the 11-character video id that "
         "search_youtube returned. play_youtube opens the TV's YouTube app if needed and casts "
-        "that video to it, like a phone's cast button; it can take up to 20 seconds.\n"
+        "that video to it, like a phone's cast button; it can take up to 20 seconds. "
+        "stop_youtube stops the video or song playing on the TV (\"para la música\").\n"
         "\"on\" uses Wake-on-LAN and works only if \"Turn on via Wi-Fi\" is enabled on the TV. "
         "The command runs in the background; confirm it briefly.",
         PropertyList({Property("action", kPropertyTypeString).SetMaxLength(16),

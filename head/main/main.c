@@ -175,7 +175,7 @@ void app_main(void)
         ESP_LOGE(TAG, "anduril.bin is malformed");
         return;
     }
-    head_state_t state = {"parada", 1, "idle", "neutral", {LIGHT_NONE}};
+    head_state_t state = {.pose = "parada", .stage = 1, .voice = "idle", .emotion = "neutral", .light = {LIGHT_NONE}};
     face_init();
     boot_key_init();
     draw(&art, &state, 0, true);

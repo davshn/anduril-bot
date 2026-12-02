@@ -129,6 +129,54 @@ static bool parse_light(char **fields, int count, light_cmd_t *out)
     return true;
 }
 
+static bool lyric_seq_char(char c)
+{
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z');
+}
+
+// "off", or "<seq>,<k><n>,<text>": part k of the n parts of lyric view seq. The view changes
+// once every part of it arrived; the belly repeats it, so a lost part comes again.
+static bool apply_lyrics(const char *rest, link_reader_t *reader, head_state_t *state)
+{
+    if (strcmp(rest, "off") == 0) {
+        reader->lyric_seq = '\0';
+        state->lyrics = LYRICS_OFF;
+        state->lyrics_text[0] = '\0';
+        return true;
+    }
+    if (!lyric_seq_char(rest[0]) || rest[1] != ',' || rest[2] < '1' || rest[3] < rest[2] ||
+        rest[3] > '0' + LINK_LYRIC_PARTS || rest[4] != ',') {
+        return false;
+    }
+    const char *text = rest + 5;
+    size_t len = strlen(text);
+    if (len > LINK_LYRIC_PART) {
+        return false;
+    }
+    for (size_t i = 0; i < len; i++) {
+        if ((uint8_t)text[i] < 0x20 || text[i] == 0x7F) {
+            return false;
+        }
+    }
+    int part = rest[2] - '1';
+    int count = rest[3] - '0';
+    if (reader->lyric_seq != rest[0] || reader->lyric_count != count) {
+        reader->lyric_seq = rest[0];
+        reader->lyric_count = (uint8_t)count;
+        reader->lyric_have = 0;
+    }
+    memcpy(reader->lyric_parts[part], text, len + 1);
+    reader->lyric_have |= (uint8_t)(1u << part);
+    if (reader->lyric_have == (1u << count) - 1) {
+        state->lyrics_text[0] = '\0';
+        for (int i = 0; i < count; i++) {
+            strcat(state->lyrics_text, reader->lyric_parts[i]);
+        }
+        state->lyrics = state->lyrics_text[0] == '\0' ? LYRICS_NOTE : LYRICS_LINE;
+    }
+    return true;
+}
+
 static int split(char *body, char **fields)
 {
     int count = 0;
@@ -147,8 +195,11 @@ static int split(char *body, char **fields)
     }
 }
 
-static bool apply(char *body, head_state_t *state)
+static bool apply(char *body, link_reader_t *reader, head_state_t *state)
 {
+    if (strncmp(body, "N1,Y,", 5) == 0) {
+        return apply_lyrics(body + 5, reader, state);
+    }
     char *fields[MAX_FIELDS];
     int count = split(body, fields);
     if (count < 2 || strcmp(fields[0], "N1") != 0) {
@@ -183,7 +234,7 @@ static bool apply(char *body, head_state_t *state)
     return false;
 }
 
-static bool parse_line(char *line, size_t len, head_state_t *state)
+static bool parse_line(char *line, size_t len, link_reader_t *reader, head_state_t *state)
 {
     if (len < 4 || line[0] != '$' || line[len - 3] != '*') {
         return false;
@@ -201,7 +252,7 @@ static bool parse_line(char *line, size_t len, head_state_t *state)
         return false;
     }
     line[len - 3] = '\0';
-    return apply(line + 1, state);
+    return apply(line + 1, reader, state);
 }
 
 bool link_reader_feed(link_reader_t *reader, uint8_t byte, head_state_t *state)
@@ -224,5 +275,5 @@ bool link_reader_feed(link_reader_t *reader, uint8_t byte, head_state_t *state)
     size_t len = reader->len;
     reader->line[len] = '\0';
     link_reader_reset(reader);
-    return complete && strlen(reader->line) == len && parse_line(reader->line, len, state);
+    return complete && strlen(reader->line) == len && parse_line(reader->line, len, reader, state);
 }

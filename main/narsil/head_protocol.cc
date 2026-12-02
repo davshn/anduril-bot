@@ -1,5 +1,6 @@
 #include "head_protocol.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -25,6 +26,56 @@ std::string HeadVoiceLine(const char* voice) { return HeadLine(std::string("N1,V
 
 std::string HeadEmotionLine(const char* emotion) {
     return HeadLine(std::string("N1,E,") + HeadEmotionToSend(emotion));
+}
+
+std::string HeadLyricsOffLine() { return HeadLine("N1,Y,off"); }
+
+std::vector<std::string> HeadLyricLines(char seq, const std::string& text) {
+    std::string clean = text;
+    for (char& c : clean) {
+        if (c == '$') {
+            c = 'S';
+        } else if (static_cast<unsigned char>(c) < 0x20 || c == 0x7F) {
+            c = ' ';
+        }
+    }
+    std::vector<std::string> parts;
+    size_t start = 0;
+    do {
+        size_t end = std::min(clean.size(), start + kHeadLyricPart);
+        if (end < clean.size()) {
+            size_t space = clean.rfind(' ', end);
+            if (space != std::string::npos && space > start) {
+                end = space;
+            } else {
+                while (end > start && (static_cast<unsigned char>(clean[end]) & 0xC0) == 0x80) {
+                    end--;
+                }
+            }
+        }
+        parts.push_back(clean.substr(start, end - start));
+        start = end;
+    } while (start < clean.size() && parts.size() < static_cast<size_t>(kHeadLyricMaxParts));
+    std::vector<std::string> lines;
+    char count = static_cast<char>('0' + parts.size());
+    for (size_t i = 0; i < parts.size(); i++) {
+        lines.push_back(HeadLine(std::string("N1,Y,") + seq + "," + static_cast<char>('1' + i) +
+                                 count + "," + parts[i]));
+    }
+    return lines;
+}
+
+char HeadNextLyricSeq(char seq) {
+    if (seq >= '0' && seq < '9') {
+        return static_cast<char>(seq + 1);
+    }
+    if (seq == '9') {
+        return 'a';
+    }
+    if (seq >= 'a' && seq < 'z') {
+        return static_cast<char>(seq + 1);
+    }
+    return '0';
 }
 
 const char* HeadEmotionToSend(const char* emotion) {

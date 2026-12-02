@@ -55,6 +55,11 @@ static void show_emotion(const char *name, int valid)
     printf("%s=%d,%s\n", name, valid, state.emotion);
 }
 
+static void show_lyrics(const char *name, int valid)
+{
+    printf("%s=%d,%d,%s\n", name, valid, (int)state.lyrics, state.lyrics_text);
+}
+
 static void show_light(const char *name, int valid)
 {
     const light_cmd_t *l = &state.light;
@@ -65,7 +70,7 @@ static void show_light(const char *name, int valid)
 
 int main(void)
 {
-    head_state_t initial = {"parada", 1, "idle", "neutral", {LIGHT_NONE}};
+    head_state_t initial = {.pose = "parada", .stage = 1, .voice = "idle", .emotion = "neutral", .light = {LIGHT_NONE}};
     state = initial;
     link_reader_reset(&reader);
 
@@ -132,6 +137,31 @@ int main(void)
     show_light("light_wrong_checksum", feed("$N1,L,off*00\n"));
     show("light_keeps_pose_and_voice", feed(line("N1,L,on")));
     show_emotion("light_keeps_emotion", 0);
+    show_lyrics("lyrics_initial", 0);
+    show_lyrics("lyrics_line", feed(line("N1,Y,1,11,Hola")));
+    show_lyrics("lyrics_note", feed(line("N1,Y,2,11,")));
+    show_lyrics("lyrics_first_part", feed(line("N1,Y,3,12,Una l\xc3\xadnea")));
+    show_lyrics("lyrics_second_part", feed(line("N1,Y,3,22, partida")));
+    show_lyrics("lyrics_parts_out_of_order", feed(line("N1,Y,4,22,b")) + feed(line("N1,Y,4,12,a")));
+    show_lyrics("lyrics_repeat", feed(line("N1,Y,4,12,a")) + feed(line("N1,Y,4,22,b")));
+    show_lyrics("lyrics_new_view", feed(line("N1,Y,5,12,x")) + feed(line("N1,Y,6,12,y")));
+    show_lyrics("lyrics_old_part_dropped", feed(line("N1,Y,5,22,w")));
+    show_lyrics("lyrics_new_view_done", feed(line("N1,Y,6,12,y")) + feed(line("N1,Y,6,22,z")));
+    show_lyrics("lyrics_commas", feed(line("N1,Y,7,11,Uno, dos, tres")));
+    show_lyrics("lyrics_longest_part", feed(line("N1,Y,8,11,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")));
+    show("lyrics_keep_pose_and_voice", 0);
+    show_lyrics("lyrics_off", feed(line("N1,Y,off")));
+    show_lyrics("lyrics_uppercase_seq", feed(line("N1,Y,A,11,x")));
+    show_lyrics("lyrics_part_0", feed(line("N1,Y,9,01,x")));
+    show_lyrics("lyrics_part_after_count", feed(line("N1,Y,9,21,x")));
+    show_lyrics("lyrics_too_many_parts", feed(line("N1,Y,9,15,x")));
+    show_lyrics("lyrics_no_comma", feed(line("N1,Y,9,11x")));
+    show_lyrics("lyrics_no_text_field", feed(line("N1,Y,9,11")));
+    show_lyrics("lyrics_tab", feed(line("N1,Y,9,11,a\tb")));
+    show_lyrics("lyrics_off_extra", feed(line("N1,Y,off,x")));
+    show_lyrics("lyrics_empty", feed(line("N1,Y,")));
+    show_lyrics("lyrics_seq_only", feed(line("N1,Y,9")));
+    show_lyrics("lyrics_wrong_checksum", feed("$N1,Y,9,11,x*00\n"));
     printf("pose_index_parada=%d\n", link_pose_index("parada"));
     printf("pose_index_error=%d\n", link_pose_index("error"));
     printf("pose_index_unknown=%d\n", link_pose_index("dormida"));
@@ -154,6 +184,14 @@ static std::string Escape(const std::string& text) {
         }
     }
     return out;
+}
+
+static void Lyric(const char* name, char seq, const std::string& text) {
+    std::string joined;
+    for (const std::string& line : HeadLyricLines(seq, text)) {
+        joined += (joined.empty() ? "" : "|") + Escape(line);
+    }
+    std::printf("%s=%s\n", name, joined.c_str());
 }
 
 static int Feed(HeadHelloDetector& detector, const std::string& bytes) {
@@ -213,6 +251,18 @@ int main() {
     std::printf("hello_after_long_garbage=%d\n", Feed(detector, std::string(200, 'z') + "$N1,H*1B\n"));
     std::printf("hello_too_long=%d\n", Feed(detector, "$N1,H*1B" + std::string(70, ' ') + "\n"));
     std::printf("hello_with_nul=%d\n", Feed(detector, std::string("$N1,H\0*1B\n", 10)));
+    std::printf("lyrics_off=%s\n", Escape(HeadLyricsOffLine()).c_str());
+    Lyric("lyric_short", '3', "Primera l\xc3\xadnea inventada");
+    Lyric("lyric_note", '4', "");
+    Lyric("lyric_dollar_and_tab", '5', "Cuesta $5\tnada");
+    std::printf("seq_after_0=%c\n", HeadNextLyricSeq('0'));
+    std::printf("seq_after_9=%c\n", HeadNextLyricSeq('9'));
+    std::printf("seq_after_a=%c\n", HeadNextLyricSeq('a'));
+    std::printf("seq_after_z=%c\n", HeadNextLyricSeq('z'));
+    std::printf("seq_after_other=%c\n", HeadNextLyricSeq('#'));
+    Lyric("split_words", '6', SPLIT_WORDS);
+    Lyric("split_no_space", '7', SPLIT_NO_SPACE);
+    Lyric("split_too_long", '8', SPLIT_TOO_LONG);
     return 0;
 }
 '''
@@ -281,6 +331,31 @@ HEAD_EXPECTED = {
     "light_wrong_checksum": "0,0,0,000000,0,0",
     "light_keeps_pose_and_voice": "1,error,3,idle",
     "light_keeps_emotion": "0,abcdefghijklmno",
+    "lyrics_initial": "0,0,",
+    "lyrics_line": "1,2,Hola",
+    "lyrics_note": "1,1,",
+    "lyrics_first_part": "1,1,",
+    "lyrics_second_part": "1,2,Una línea partida",
+    "lyrics_parts_out_of_order": "2,2,ab",
+    "lyrics_repeat": "2,2,ab",
+    "lyrics_new_view": "2,2,ab",
+    "lyrics_old_part_dropped": "1,2,ab",
+    "lyrics_new_view_done": "2,2,yz",
+    "lyrics_commas": "1,2,Uno, dos, tres",
+    "lyrics_longest_part": "1,2," + "a" * 50,
+    "lyrics_keep_pose_and_voice": "0,error,3,idle",
+    "lyrics_off": "1,0,",
+    "lyrics_uppercase_seq": "0,0,",
+    "lyrics_part_0": "0,0,",
+    "lyrics_part_after_count": "0,0,",
+    "lyrics_too_many_parts": "0,0,",
+    "lyrics_no_comma": "0,0,",
+    "lyrics_no_text_field": "0,0,",
+    "lyrics_tab": "0,0,",
+    "lyrics_off_extra": "0,0,",
+    "lyrics_empty": "0,0,",
+    "lyrics_seq_only": "0,0,",
+    "lyrics_wrong_checksum": "0,0,",
     "pose_index_parada": "0",
     "pose_index_error": "4",
     "pose_index_unknown": "-1",
@@ -324,6 +399,80 @@ BELLY_EXPECTED = {
 }
 
 
+SPLIT_TEXTS = {
+    "SPLIT_WORDS": "Una línea larga inventada para probar que el corte cae justo antes de un espacio",
+    "SPLIT_NO_SPACE": "a" + "ñ" * 59,
+    "SPLIT_TOO_LONG": "palabra " * 80,
+}
+
+
+def c_string(text):
+    return '"' + "".join(f"\\{byte:03o}" for byte in text.encode("utf-8")) + '"'
+
+
+SPLIT_DEFINITIONS = "".join(
+    f"static const std::string {name} = {c_string(text)};\n" for name, text in SPLIT_TEXTS.items()
+)
+
+
+def framed(body):
+    checksum = 0
+    for byte in body.encode("utf-8"):
+        checksum ^= byte
+    return f"${body}*{checksum:02X}\\n"
+
+
+BELLY_EXPECTED.update(
+    {
+        "lyrics_off": framed("N1,Y,off"),
+        "lyric_short": framed("N1,Y,3,11,Primera línea inventada"),
+        "lyric_note": framed("N1,Y,4,11,"),
+        "lyric_dollar_and_tab": framed("N1,Y,5,11,Cuesta S5 nada"),
+        "seq_after_0": "1",
+        "seq_after_9": "a",
+        "seq_after_a": "b",
+        "seq_after_z": "0",
+        "seq_after_other": "0",
+    }
+)
+
+
+def lyric_parts(value):
+    parts = []
+    for line in value.split("|"):
+        assert line.endswith("\\n"), line
+        frame = line[: -len("\\n")]
+        assert len(frame.encode("utf-8")) <= 64, frame
+        body = frame[1:-3]
+        assert framed(body) == line, line
+        _, kind, seq, position, text = body.split(",", 4)
+        assert kind == "Y", body
+        parts.append((seq, position, text))
+    return parts
+
+
+ROUND_TRIP_DRIVER = r'''
+#include <stdio.h>
+#include "link_proto.h"
+
+int main(void) {
+    static head_state_t state;
+    static link_reader_t reader;
+    link_reader_reset(&reader);
+    int c, valid = 0;
+    while ((c = getchar()) != EOF) {
+        if (link_reader_feed(&reader, (uint8_t)c, &state)) valid++;
+    }
+    printf("%d,%d,%s", valid, (int)state.lyrics, state.lyrics_text);
+    return 0;
+}
+'''
+
+
+def belly_lines_as_sent(value):
+    return value.replace("|", "").replace("\\n", "\n").encode("utf-8")
+
+
 def run_driver(compiler_env, default, source, suffix, args):
     compiler = shlex.split(os.environ.get(compiler_env, default))
     if not compiler or shutil.which(compiler[0]) is None:
@@ -351,15 +500,67 @@ class HeadLinkProtocolTest(unittest.TestCase):
         )
         self.assertEqual(results, HEAD_EXPECTED)
 
-    def test_belly_formats_lines_maps_states_and_detects_hello(self):
-        results = run_driver(
+    def belly_results(self):
+        return run_driver(
             "CXX",
             "c++",
-            BELLY_DRIVER,
+            BELLY_DRIVER.replace('#include "narsil/head_protocol.h"\n', '#include "narsil/head_protocol.h"\n'
+                                 + SPLIT_DEFINITIONS),
             ".cc",
             ["-std=c++17", f"-I{ROOT / 'main'}", str(ROOT / "main" / "narsil" / "head_protocol.cc")],
         )
-        self.assertEqual(results, BELLY_EXPECTED)
+
+    def test_belly_formats_lines_maps_states_and_detects_hello(self):
+        results = self.belly_results()
+        self.assertEqual({k: v for k, v in results.items() if not k.startswith("split_")}, BELLY_EXPECTED)
+
+    def test_belly_splits_long_lyrics_into_lines_that_fit_the_link(self):
+        results = self.belly_results()
+        for name, seq, text in (
+            ("split_words", "6", SPLIT_TEXTS["SPLIT_WORDS"]),
+            ("split_no_space", "7", SPLIT_TEXTS["SPLIT_NO_SPACE"]),
+        ):
+            with self.subTest(name=name):
+                parts = lyric_parts(results[name])
+                self.assertGreater(len(parts), 1)
+                self.assertEqual({seq for seq, _, _ in parts}, {seq})
+                self.assertEqual(
+                    [position for _, position, _ in parts], [f"{k}{len(parts)}" for k in range(1, len(parts) + 1)]
+                )
+                self.assertEqual("".join(part for _, _, part in parts), text)
+        words = lyric_parts(results["split_words"])
+        self.assertTrue(all(part.startswith(" ") for _, _, part in words[1:]))
+        self.assertTrue(all(len(lyric_parts(results[name])) <= 4 for name in results if name.startswith("split_")))
+        too_long = lyric_parts(results["split_too_long"])
+        self.assertEqual([position for _, position, _ in too_long][-1], "44")
+        self.assertTrue(SPLIT_TEXTS["SPLIT_TOO_LONG"].startswith("".join(part for _, _, part in too_long)))
+
+    def test_the_head_shows_what_the_belly_sends(self):
+        results = self.belly_results()
+        compiler = shlex.split(os.environ.get("CC", "cc"))
+        if not compiler or shutil.which(compiler[0]) is None:
+            raise unittest.SkipTest("requires a host compiler (cc)")
+        with tempfile.TemporaryDirectory() as directory:
+            driver = Path(directory) / "round_trip.c"
+            driver.write_text(ROUND_TRIP_DRIVER)
+            binary = Path(directory) / "round_trip"
+            subprocess.run(
+                [*compiler, "-Wall", "-Wextra", "-Werror", "-std=c11", f"-I{ROOT / 'head' / 'main'}", str(driver),
+                 str(ROOT / "head" / "main" / "link_proto.c"), "-o", str(binary)],
+                check=True,
+            )
+
+            def head_after(*names):
+                sent = b"".join(belly_lines_as_sent(results[name]) for name in names)
+                return subprocess.run([str(binary)], input=sent, check=True, capture_output=True).stdout.decode("utf-8")
+
+            self.assertEqual(head_after("lyric_short"), "1,2,Primera línea inventada")
+            self.assertEqual(head_after("lyric_note"), "1,1,")
+            self.assertEqual(head_after("lyric_short", "lyrics_off"), "2,0,")
+            for name in ("split_words", "split_no_space"):
+                with self.subTest(name=name):
+                    parts = len(lyric_parts(results[name]))
+                    self.assertEqual(head_after(name), f"{parts},2,{SPLIT_TEXTS[name.upper()]}")
 
 
 if __name__ == "__main__":

@@ -37,7 +37,22 @@ CONNECT = (
     ',[5,["onPlaylistModeChanged",{"shuffleEnabled":"false","loopEnabled":"false"}]]\n]\n'
 )
 
+EVENTS = (
+    '412\n[[0,["c","session-id-1","",8]]\n,[1,["S","gsession-1"]]\n'
+    ',[2,["loungeStatus",{"devices":"[{\\"app\\":\\"lb-v4\\",\\"name\\":\\"YouTube [TV] }\\"}]"}]]\n'
+    ',[3,["playlistModified",{"listId":"q","videoId":"AAAAAAAAAAA"}]]\n]\n'
+    '180\n[[4,["nowPlaying",{"currentTime":"0","duration":"0","videoId":"AAAAAAAAAAA","state":"3"}]]\n'
+    ',[5,["onStateChange",{"currentTime":"0.5","state":"1"}]]\n'
+    ',[6,["noop"]]\n]\n'
+    '42\n[[7,["nowPlaying",{"listId":"q"}]]\n]\n'
+)
+EVENTS_SEEN = (
+    "0:c:::;1:S:::;2:loungeStatus:::;3:playlistModified:AAAAAAAAAAA::;"
+    "4:nowPlaying:AAAAAAAAAAA:3:0;5:onStateChange::1:0.5;6:noop:::;7:nowPlaying:::;"
+)
+
 FIXTURES = {
+    "events": EVENTS,
     "dial_running": DIAL_RUNNING,
     "dial_stopped": DIAL_STOPPED,
     "dial_garbage": "<html>forbidden</html>",
@@ -87,6 +102,26 @@ static void Session(const std::string& dir, const char* name)
     }
 }
 
+static std::string Events(EventStream& stream, const std::string& bytes, size_t chunk)
+{
+    std::string out;
+    for (size_t at = 0; at < bytes.size(); at += chunk) {
+        for (const Event& event : stream.Feed(std::string_view(bytes).substr(at, chunk))) {
+            out += std::to_string(event.id) + ":" + event.name + ":" + EventField(event.data, "videoId") +
+                   ":" + EventField(event.data, "state") + ":" + EventField(event.data, "currentTime") + ";";
+        }
+    }
+    return out;
+}
+
+static void Stream(const std::string& dir, const char* name, size_t chunk, const std::string& before)
+{
+    EventStream stream;
+    std::string seen = Events(stream, before, before.size() + 1);
+    seen += Events(stream, Read(dir, "events"), chunk);
+    std::printf("%s=%s\n", name, seen.c_str());
+}
+
 int main(int argc, char** argv)
 {
     std::string dir = argc > 1 ? argv[1] : ".";
@@ -111,6 +146,18 @@ int main(int argc, char** argv)
     BindSession session{"session-id-1", "gsession-1", "5"};
     std::printf("command_url=%s\n", CommandUrl("lounge-token-1", session, "Andúril").c_str());
     std::printf("play_body=%s\n", SetPlaylistBody("p5nl9zD7_yk").c_str());
+    std::printf("command_url_rid=%s\n", CommandUrl("lounge-token-1", session, "Andúril", 7).c_str());
+    std::printf("now_playing_body=%s\n", CommandBody("getNowPlaying", 3).c_str());
+    std::printf("poll_url=%s\n", PollUrl("lounge-token-1", session, "Andúril").c_str());
+    Stream(dir, "events_whole", 1 << 20, "");
+    Stream(dir, "events_bytes", 1, "");
+    Stream(dir, "events_chunks", 7, "");
+    Stream(dir, "events_after_garbage", 1 << 20, "<html>forbidden</html>");
+    Stream(dir, "events_after_overflow", 1 << 20, "12\n[[0,[\"c\"" + std::string(70 * 1024, 'x'));
+    EventStream open;
+    open.Feed("12\n[[0,[\"c\"");
+    open.Reset();
+    std::printf("events_after_reset=%s\n", Events(open, Read(dir, "events"), 1 << 20).c_str());
     return 0;
 }
 '''
@@ -215,6 +262,31 @@ class YouTubeLoungeTest(unittest.TestCase):
             form(self.results["play_body"]),
             {"count": "1", "ofs": "0", "req0__sc": "setPlaylist", "req0_videoId": "p5nl9zD7_yk"},
         )
+
+    def test_later_commands_count_their_request_id(self):
+        url = urllib.parse.urlsplit(self.results["command_url_rid"])
+        self.assertEqual(form(url.query)["RID"], "7")
+        self.assertEqual(
+            form(self.results["now_playing_body"]), {"count": "1", "ofs": "3", "req0__sc": "getNowPlaying"}
+        )
+
+    def test_the_poll_streams_the_session_events(self):
+        url = urllib.parse.urlsplit(self.results["poll_url"])
+        self.assertEqual(url._replace(query="").geturl(), "https://www.youtube.com/api/lounge/bc/bind")
+        query = form(url.query)
+        self.assertEqual((query["RID"], query["CI"], query["TYPE"]), ("rpc", "0", "xmlhttp"))
+        self.assertEqual((query["SID"], query["AID"], query["gsessionid"]), ("session-id-1", "5", "gsession-1"))
+        self.assertEqual(query["loungeIdToken"], "lounge-token-1")
+
+    def test_events_are_read_whatever_the_pieces_they_arrive_in(self):
+        for name in ("events_whole", "events_bytes", "events_chunks"):
+            with self.subTest(name=name):
+                self.assertEqual(self.results[name], EVENTS_SEEN)
+
+    def test_a_broken_stream_does_not_hide_later_events(self):
+        for name in ("events_after_garbage", "events_after_overflow", "events_after_reset"):
+            with self.subTest(name=name):
+                self.assertEqual(self.results[name], EVENTS_SEEN)
 
 
 if __name__ == "__main__":
