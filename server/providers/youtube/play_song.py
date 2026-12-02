@@ -94,7 +94,8 @@ BRACKETS = re.compile(r"[\(\[\{【]([^\)\]\}】]*)[\)\]\}】]")
 FEATURING = re.compile(r"\s+(?:feat\.?|ft\.?|featuring|with)\s+.*$", re.IGNORECASE)
 SEPARATOR = re.compile(r"\s+[-–—~|]\s+")
 CHANNEL_NOISE = re.compile(r"(?:\s*-\s*topic|vevo|\s+official|\s+oficial|\s+music)$", re.IGNORECASE)
-LRC_TAG = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
+CAMEL_BOUNDARY = re.compile(r"(?<=[a-z])(?=[A-Z])")
+LRC_TAG =re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
 LRC_OFFSET = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]\s*$", re.IGNORECASE)
 ISO_DURATION = re.compile(r"^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$")
 STOP_WORDS = frozenset(
@@ -218,13 +219,16 @@ def significant(text):
 
 def eligible(videos, entries, query, artist, track):
     """Videos worth playing: those whose title and channel hold every significant word of the
-    asked song (of the artist, when only an artist was asked for), or whose length matches a
-    lyrics entry with the asked track name."""
+    asked song or of the asked artist, or whose length matches a lyrics entry with the asked
+    track name."""
     by_artist = bool(artist) and not track
     needed = significant(artist if by_artist else track or query)
+    wanted_artist = set(significant(artist)) if artist else None
     out = []
     for video in videos:
-        if set(needed) <= set(words(f"{video['title']} {video['channel']}")):
+        channel = CAMEL_BOUNDARY.sub(" ", CHANNEL_NOISE.sub("", video["channel"] or ""))
+        found = set(words(f"{video['title']} {channel}"))
+        if set(needed) <= found or (wanted_artist and wanted_artist <= found):
             out.append(video)
         elif not by_artist and video.get("duration") is not None and any(
             significant(e.get("track")) == needed and abs(e["duration"] - video["duration"]) <= LOOSE_MATCH_SECONDS

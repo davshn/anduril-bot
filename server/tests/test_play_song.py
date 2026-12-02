@@ -610,6 +610,34 @@ class RelevanceTest(RoutedTest):
         answer = json.loads(run(query="prueba").result)
         self.assertEqual(answer["video_id"], "vidShort0001")
 
+    def test_the_right_artist_plays_even_when_the_track_name_is_in_another_language(self):
+        videos_route(("vidBeatles01", "The Inventados - Let It Be", "Canal Inventado", 200))
+        answer = json.loads(run(query="Los Inventados Déjalo ser", artist="Los Inventados", track="Déjalo ser").result)
+        self.assertEqual(answer["video_id"], "vidBeatles01")
+
+    def test_a_track_by_another_artist_still_does_not_play(self):
+        videos_route(("vidOther001", "Otro Grupo - Tema Distinto", "Canal Inventado", 200))
+        answer = json.loads(run(query="Los Inventados Déjalo ser", artist="Los Inventados", track="Déjalo ser").result)
+        self.assertEqual(answer["found"], False)
+        self.assertEqual(casts(), [])
+
+    def test_a_vevo_channel_with_the_artist_glued_together_matches_the_artist(self):
+        videos_route(("vidVevo00001", "Canción Inventada (Official Video)", "BandaInventadaVEVO", 200))
+        answer = json.loads(run(query="Banda Inventada", artist="Banda Inventada").result)
+        self.assertEqual(answer["video_id"], "vidVevo00001")
+
+    def test_a_topic_channel_is_cleaned_before_matching(self):
+        videos_route(("vidTopic0001", "Canción Inventada", "Banda Inventada - Topic", 200))
+        answer = json.loads(run(query="Banda Inventada", artist="Banda Inventada").result)
+        self.assertEqual(answer["video_id"], "vidTopic0001")
+
+    def test_a_misheard_name_without_an_artist_is_still_not_found(self):
+        videos_route(("vidVevo00001", "Canción Inventada (Official Video)", "BandaInventadaVEVO", 200))
+        answer = json.loads(run(query="Pandorid").result)
+        self.assertEqual(answer["found"], False)
+        self.assertEqual(answer["suggestions"], ["Canción Inventada (Official Video)"])
+        self.assertEqual(DEVICE_CALLS, [])
+
     def test_not_found_logs_only_counts(self):
         run(query="Pandorid")
         text = " ".join(message for _, message in LOGGER.records)
