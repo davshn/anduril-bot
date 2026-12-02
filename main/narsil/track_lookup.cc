@@ -643,12 +643,20 @@ std::vector<RawLine> ParseLrc(std::string_view lrc) {
         }
         std::vector<int64_t> stamps;
         while (auto stamp = ReadStamp(text)) {
-            stamps.push_back(stamp->first);
+            if (stamps.size() < kMaxStampsPerRow) {
+                stamps.push_back(stamp->first);
+            }
             text = Trim(text.substr(stamp->second));
         }
         std::string line = Encode(text);
         for (int64_t stamp : stamps) {
+            if (lines.size() == kMaxRawLines) {
+                break;
+            }
             lines.push_back(RawLine{stamp, line});
+        }
+        if (lines.size() == kMaxRawLines) {
+            break;
         }
     }
     for (RawLine& line : lines) {

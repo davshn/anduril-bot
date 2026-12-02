@@ -27,6 +27,10 @@ inline constexpr int64_t kFirstLineSpreadMs = 1500;
 inline constexpr size_t kMaxOembedBytes = 8 * 1024;
 inline constexpr size_t kMaxGetBytes = 64 * 1024;
 inline constexpr size_t kMaxSearchBytes = 192 * 1024;
+// Bounds on the timed lines read from one LRC text, so a crafted row of many timestamps cannot
+// copy its text without limit.
+inline constexpr size_t kMaxStampsPerRow = 16;
+inline constexpr size_t kMaxRawLines = 4 * lyrics::kMaxLines;
 
 inline constexpr const char* kUserAgent = "anduril-bot (https://github.com/davshn/anduril-bot)";
 
@@ -67,7 +71,8 @@ struct RawLine {
     std::string text;
 };
 
-// The timed lines of an LRC text, sorted, [offset:] applied.
+// The timed lines of an LRC text, sorted, [offset:] applied: the first kMaxStampsPerRow times of
+// a row and the first kMaxRawLines lines.
 std::vector<RawLine> ParseLrc(std::string_view lrc);
 // A lyric text as the head shows it: ASCII quotes and dashes, no control characters, single
 // spaces, at most lyrics::kMaxText bytes cut on a character boundary.

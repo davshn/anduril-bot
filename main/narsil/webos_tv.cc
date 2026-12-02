@@ -1459,6 +1459,9 @@ bool LookupCurrent(const LookupJob& job) {
 // The lyric lines of a video: its title from oEmbed, then LRCLIB by artist and track, as the
 // server's play_song does. Logs say how far it got, never a title, an artist or a lyric.
 std::vector<lyrics::Line> FindLyrics(const LookupJob& job) {
+    if (!LookupCurrent(job)) {
+        return {};
+    }
     std::optional<track::Title> title;
     {
         Body body(track::kMaxOembedBytes);

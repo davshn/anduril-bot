@@ -214,6 +214,16 @@ static int RunExtra() {
     Print("compact_latest", std::to_string(LinesFromLrc("[180:00.00]x\n[00:01.00]y").size()));
     Print("lines_from_lrc", std::to_string(LinesFromLrc("[ar:x]\n[00:01.00]a\n[00:02.00]a\n[00:03.00]b").size()));
     Print("lines_from_nothing", std::to_string(LinesFromLrc("").size()));
+    std::string many_stamps;
+    for (int i = 0; i < 40; i++) {
+        many_stamps += "[00:" + std::string(i < 10 ? "0" : "") + std::to_string(i) + ".00]";
+    }
+    Print("parse_lrc_stamp_cap", std::to_string(ParseLrc(many_stamps + "x").size()));
+    std::string many_rows;
+    for (int i = 0; i < 2000; i++) {
+        many_rows += "[00:01.00]x\n";
+    }
+    Print("parse_lrc_line_cap", std::to_string(ParseLrc(many_rows).size()));
     Print("first_line", FirstLineMs("[00:00.50]\n[00:09.00]   \n[01:00.00]x").value_or(-1) == 60000 ? "60000" : "wrong");
     Print("first_line_none", FirstLineMs("[00:01.00]\n").has_value() ? "some" : "none");
     Print("clean_line_control", CleanLine("a\x01" "b\x7f" "c"));
@@ -286,6 +296,8 @@ EXPECTED = {
     "compact_latest": "2",
     "lines_from_lrc": "2",
     "lines_from_nothing": "0",
+    "parse_lrc_stamp_cap": "16",
+    "parse_lrc_line_cap": "1600",
     "first_line": "60000",
     "first_line_none": "none",
     "clean_line_control": "a b c",
