@@ -404,6 +404,8 @@ With a YouTube API key on your voice server (see [YouTube search](../server/READ
 
 The server searches with the official YouTube Data API and tells Claude the top five results (title, channel); the belly then opens the chosen video in the TV's YouTube app by its id, as Home Assistant's webOS integration does. She has no access to your YouTube account: no playlists, no Watch later, no history, no subscriptions. If the TV asks "Who's watching?" or whether to play the video, answer with the remote.
 
+When YouTube is already on screen, the belly closes it first and opens it again with the video, because the TV only brings a running app forward and drops the video. The belly's log prints `YouTube launch {…} -> {…}` with the TV's answer. If a video does not start, ask her to try another launch form ("prueba la forma 1"): 0 sends the bare video id, 1 `v=<id>`, 2 the watch URL, 3 and 4 the YouTube app's `contentTarget`.
+
 ### Limits
 
 - **Only while the belly is on and on the same network as the TV.**

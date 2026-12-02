@@ -46,6 +46,9 @@ constexpr int kReadTimeoutMs = 8000;
 constexpr int kPairTimeoutMs = 60000;
 constexpr int kSsdpListenMs = 3000;
 constexpr int kDefaultVolumeStep = 5;
+constexpr int kCloseWaitSteps = 10;
+constexpr int kCloseWaitStepMs = 300;
+constexpr int kCloseSettleMs = 500;
 constexpr TickType_t kFirstRefresh = pdMS_TO_TICKS(20 * 1000);
 constexpr TickType_t kRefreshPeriod = pdMS_TO_TICKS(10 * 60 * 1000);
 constexpr TickType_t kStatusRefreshGap = pdMS_TO_TICKS(30 * 1000);
@@ -85,6 +88,8 @@ TaskHandle_t task = nullptr;
 // Read and written only by the TV task, around one TLS handshake at a time.
 std::string expected_pin;
 std::string seen_pin;
+// Read and written only by the TV task: the TV refused the signed manifest once since boot.
+bool prefer_unsigned = false;
 
 std::string Hex(const uint8_t* data, size_t length) {
     static constexpr char kDigits[] = "0123456789abcdef";
@@ -350,11 +355,12 @@ public:
 
     bool Register(const std::string& key, int timeout_ms, std::string* new_key,
                   std::string* error) {
-        if (!link_.SendText(webos::RegisterMessage(key))) {
+        bool signed_manifest = !prefer_unsigned;
+        bool retried = false;
+        if (!link_.SendText(webos::RegisterMessage(key, signed_manifest))) {
             *error = "sending the registration failed";
             return false;
         }
-        bool signed_manifest = true;
         TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
         while (xTaskGetTickCount() < deadline) {
             int left = pdTICKS_TO_MS(deadline - xTaskGetTickCount());
@@ -372,11 +378,15 @@ public:
                 *new_key = StringField(payload, "client-key");
                 return !new_key->empty() || !key.empty();
             }
-            if (type == "error" && signed_manifest) {
-                ESP_LOGI(TAG, "The TV refused the signed manifest (%s); retrying unsigned",
-                         StringField(message.get(), "error").c_str());
-                signed_manifest = false;
-                if (!link_.SendText(webos::RegisterMessage(key, false))) {
+            if (type == "error" && !retried) {
+                ESP_LOGI(TAG, "The TV refused the %s manifest (%s); retrying %s",
+                         signed_manifest ? "signed" : "unsigned",
+                         StringField(message.get(), "error").c_str(),
+                         signed_manifest ? "unsigned" : "signed");
+                retried = true;
+                signed_manifest = !signed_manifest;
+                prefer_unsigned = !signed_manifest;
+                if (!link_.SendText(webos::RegisterMessage(key, signed_manifest))) {
                     *error = "sending the registration failed";
                     return false;
                 }
@@ -736,6 +746,42 @@ std::string ChoiceId(const std::vector<Choice>& choices, const std::string& want
     return id ? *id : "";
 }
 
+std::string ForegroundApp(Session& session) {
+    std::string ignored;
+    Json current =
+        session.Request("com.webos.applicationManager/getForegroundAppInfo", "", &ignored);
+    return current ? StringField(current.get(), "appId") : "";
+}
+
+// A launch of the app already on screen only brings it forward and drops the video, so the
+// YouTube app is closed first when it is the foreground app.
+void PlayYouTube(Session& session, const Command& command, std::string* error) {
+    Json points = session.Request("com.webos.applicationManager/listLaunchPoints", "", error);
+    auto apps =
+        ParseChoices(points ? cJSON_GetObjectItem(points.get(), "launchPoints") : nullptr, "title");
+    std::string app = ChoiceId(apps, "YouTube");
+    if (app.empty()) {
+        app = webos::kYouTubeAppId;
+    }
+    error->clear();
+    if (ForegroundApp(session) == app) {
+        std::string closed;
+        session.Request("system.launcher/close", "{\"id\":" + webos::JsonString(app) + "}",
+                        &closed);
+        ESP_LOGI(TAG, "Closed %s before the launch: %s", app.c_str(),
+                 closed.empty() ? "ok" : closed.c_str());
+        for (int i = 0; i < kCloseWaitSteps && ForegroundApp(session) == app; i++) {
+            vTaskDelay(pdMS_TO_TICKS(kCloseWaitStepMs));
+        }
+        vTaskDelay(pdMS_TO_TICKS(kCloseSettleMs));
+    }
+    std::string payload = webos::YouTubeLaunchPayload(app, command.value, command.level);
+    Json result = session.Request("system.launcher/launch", payload, error);
+    char* answer = result ? cJSON_PrintUnformatted(result.get()) : nullptr;
+    ESP_LOGI(TAG, "YouTube launch %s -> %s", payload.c_str(), answer ? answer : error->c_str());
+    cJSON_free(answer);
+}
+
 void RunCommand(const Command& command) {
     if (command.action == "on") {
         SendWake();
@@ -781,15 +827,7 @@ void RunCommand(const Command& command) {
                             &error);
         }
     } else if (action == "play_youtube") {
-        Json points = session.Request("com.webos.applicationManager/listLaunchPoints", "", &error);
-        auto apps = ParseChoices(
-            points ? cJSON_GetObjectItem(points.get(), "launchPoints") : nullptr, "title");
-        std::string id = ChoiceId(apps, "YouTube");
-        error.clear();
-        session.Request(
-            "system.launcher/launch",
-            webos::YouTubeLaunchPayload(id.empty() ? webos::kYouTubeAppId : id, command.value),
-            &error);
+        PlayYouTube(session, command, &error);
     } else if (action == "input") {
         Json devices = session.Request("tv/getExternalInputList", "", &error);
         auto inputs = ParseChoices(
@@ -1064,7 +1102,8 @@ void RegisterTools() {
         "action: on, off, volume_up, volume_down, set_volume, mute, unmute, open_app, input, "
         "play_youtube.\n"
         "level: for set_volume the volume 0-100; for volume_up and volume_down the step "
-        "(-1 means 5).\n"
+        "(-1 means 5); for play_youtube -1, or the launch form 0-4 only when the owner asks to "
+        "try one.\n"
         "value: for open_app the app name (YouTube, Netflix...); for input the input name or "
         "number (HDMI 1, HDMI 2...); for play_youtube the 11-character video id that "
         "search_youtube returned, which plays that video in the TV's YouTube app.\n"
