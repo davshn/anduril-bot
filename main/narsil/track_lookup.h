@@ -94,13 +94,28 @@ std::string LrclibGetUrl(std::string_view artist, std::string_view track, double
 std::string LrclibSearchUrl(std::string_view artist, std::string_view track);
 
 enum class Source { kPlaylist, kNowPlaying };
-enum class Move { kNone, kNewVideo, kClosed };
+enum class Move { kNone, kNewVideo, kMaybeClosed };
 
 // What a Lounge event says about the video being followed. `polled` is a nowPlaying answer to
 // the belly's own getNowPlaying; `song_pending` is lyrics armed for a video that has not started
-// on the TV yet, when the events may still be about the video that was playing before.
+// on the TV yet, when the events may still be about the video that was playing before. A
+// nowPlaying with no video is only "maybe closed": YouTube also says it between two videos, so
+// the TV's DIAL state decides (see AppOpen).
 Move ClassifyMove(Source source, std::string_view video_id, std::string_view followed_id,
                   bool polled, double current_s, bool song_pending);
+
+// Whether the TV's YouTube app is still there: DIAL named its screen and did not say it stopped.
+bool AppOpen(std::string_view dial_state, bool has_screen);
+
+// Whether the Lounge session behind a failed request is gone, so it must be joined again: the
+// event stream answered 400, 401, 404 or 410, or nothing at all (-1).
+bool EventsSessionLost(int status);
+// Same for getNowPlaying, which answers 400 or 401 once the session or its token expired.
+bool AskSessionLost(int status);
+
+// The wait before rejoin attempt `attempt` (0 is the first), in milliseconds: 2, 4, 8, 16, 30
+// and 30 seconds, about two minutes in all; -1 once the attempts are used up.
+int RejoinDelayMs(int attempt);
 
 }  // namespace track
 

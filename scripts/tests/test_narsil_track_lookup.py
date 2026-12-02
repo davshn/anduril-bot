@@ -141,7 +141,11 @@ static std::string Oembed(const char* json) {
 }
 
 static std::string MoveName(Move move) {
-    return move == Move::kNewVideo ? "new" : move == Move::kClosed ? "closed" : "none";
+    return move == Move::kNewVideo ? "new" : move == Move::kMaybeClosed ? "maybe_closed" : "none";
+}
+
+static std::string Bool(bool value) {
+    return value ? "1" : "0";
 }
 
 static int RunExtra() {
@@ -244,6 +248,37 @@ static int RunExtra() {
     Print("move_now_closed", MoveName(ClassifyMove(kNow, "", "AAAAAAAAAAA", false, -1, false)));
     Print("move_now_closed_answer", MoveName(ClassifyMove(kNow, "", "AAAAAAAAAAA", true, -1, false)));
     Print("move_now_empty_before_start", MoveName(ClassifyMove(kNow, "", "AAAAAAAAAAA", true, -1, true)));
+    Print("move_playlist_empty_never_closes", MoveName(ClassifyMove(kPlaylist, "", "AAAAAAAAAAA", true, -1, false)));
+    // Following with nothing armed (the follow action): the first answer is a new video.
+    Print("move_follow_only_first_answer", MoveName(ClassifyMove(kNow, "BBBBBBBBBBB", "", true, 90, false)));
+    Print("move_follow_only_nothing_playing", MoveName(ClassifyMove(kNow, "", "", true, -1, false)));
+
+    // The DIAL state that decides whether a nowPlaying with no video means YouTube closed.
+    Print("app_open_running", Bool(AppOpen("running", true)));
+    Print("app_open_hidden", Bool(AppOpen("hidden", true)));
+    Print("app_open_no_state", Bool(AppOpen("", true)));
+    Print("app_open_stopped", Bool(AppOpen("stopped", true)));
+    Print("app_open_no_screen", Bool(AppOpen("running", false)));
+
+    // When a failed request means the Lounge session must be joined again.
+    std::string events;
+    for (int status : {-1, 0, 200, 204, 400, 401, 403, 404, 410, 429, 500, 503}) {
+        events += std::to_string(status) + ":" + Bool(EventsSessionLost(status)) + " ";
+    }
+    Print("events_session_lost", events);
+    std::string asks;
+    for (int status : {-1, 200, 400, 401, 404, 410, 500}) {
+        asks += std::to_string(status) + ":" + Bool(AskSessionLost(status)) + " ";
+    }
+    Print("ask_session_lost", asks);
+    std::string delays;
+    int total = 0;
+    for (int attempt = -1; attempt < 8; attempt++) {
+        delays += std::to_string(RejoinDelayMs(attempt)) + " ";
+        total += RejoinDelayMs(attempt) > 0 ? RejoinDelayMs(attempt) : 0;
+    }
+    Print("rejoin_delays", delays);
+    Print("rejoin_total_ms", std::to_string(total));
     return 0;
 }
 
@@ -312,9 +347,21 @@ EXPECTED = {
     "move_now_answer_far_in": "new",
     "move_now_answer_waiting": "none",
     "move_now_same": "none",
-    "move_now_closed": "closed",
-    "move_now_closed_answer": "closed",
+    "move_now_closed": "maybe_closed",
+    "move_now_closed_answer": "maybe_closed",
     "move_now_empty_before_start": "none",
+    "move_playlist_empty_never_closes": "none",
+    "move_follow_only_first_answer": "new",
+    "move_follow_only_nothing_playing": "maybe_closed",
+    "app_open_running": "1",
+    "app_open_hidden": "1",
+    "app_open_no_state": "1",
+    "app_open_stopped": "0",
+    "app_open_no_screen": "0",
+    "events_session_lost": "-1:1 0:0 200:0 204:0 400:1 401:1 403:0 404:1 410:1 429:0 500:0 503:0 ",
+    "ask_session_lost": "-1:0 200:0 400:1 401:1 404:0 410:0 500:0 ",
+    "rejoin_delays": "-1 2000 4000 8000 16000 30000 30000 -1 -1 ",
+    "rejoin_total_ms": "90000",
 }
 
 
@@ -429,6 +476,31 @@ class TrackLookupTest(unittest.TestCase):
                 # No string argument can carry a title, an artist, a lyric or an id.
                 self.assertNotIn("%s", log)
                 self.assertNotRegex(re.sub(r"\"[^\"]*\"", "", log), r"title|query|artist|lrc|video_id|url|body")
+
+    def test_the_rejoin_logs_carry_free_internal_ram_and_no_ids(self):
+        source = (ROOT / "main" / "narsil" / "webos_tv.cc").read_text(encoding="utf-8")
+        self.assertIn("heap_caps_get_free_size(MALLOC_CAP_INTERNAL)", source)
+        failures = ('"YouTube events: HTTP %d', '"YouTube getNowPlaying failed', '"YouTube rejoin failed',
+                    '"YouTube events lost', '"YouTube session lost')
+        for marker in failures:
+            with self.subTest(log=marker):
+                log = re.search(r"ESP_LOGW\(TAG,\s*" + re.escape(marker) + r"[^;]*;", source, flags=re.DOTALL)
+                self.assertIsNotNone(log)
+                self.assertIn("free internal RAM", log.group(0))
+        music = source[source.index("void EndLyricsLost("):source.index("void StopMusic() {")]
+        for log in re.findall(r"ESP_LOG[IWE]\(TAG,[^;]*;", music, flags=re.DOTALL):
+            with self.subTest(log=log):
+                # Only counts, HTTP codes, states and the step errors, which carry no id or token.
+                self.assertNotRegex(re.sub(r"\"[^\"]*\"", "", log),
+                                    r"\btoken\b|\bbind\b|\bsession\b|\bvideo_id\b|\burl\b|\bbody\b|\bscreen\.c_str")
+
+    def test_a_video_cast_twice_in_ten_seconds_is_not_cast_again(self):
+        source = (ROOT / "main" / "narsil" / "webos_tv.cc").read_text(encoding="utf-8")
+        self.assertIn("constexpr int64_t kRecastGuardMs = 10000;", source)
+        play = source[source.index("void PlayYouTube("):source.index("// Stops the video on the TV's YouTube app")]
+        # The guard comes before any request, and only a cast YouTube accepted starts it.
+        self.assertLess(play.index("kRecastGuardMs"), play.index("OpenLounge("))
+        self.assertLess(play.index("YouTube refused the video"), play.index("last_cast_id = command.value;"))
 
 
 if __name__ == "__main__":

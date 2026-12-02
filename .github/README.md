@@ -432,12 +432,15 @@ Ask Anduril for a song and she plays it on the TV through YouTube while the head
 
 - "Pon Despacito", "pon La Bicicleta de Shakira": that song.
 - "Pon música de Carlos Vives": a song by that artist.
+- "Pon la letra de lo que está sonando": with YouTube already open on the TV, she looks up the lyrics of the video that is playing and of the ones after it.
 - "Quita la letra": the song goes on and Anduril's face comes back, also for the videos after it.
 - "Para la música": the video stops and Anduril's face comes back.
 
 It needs everything [YouTube videos](#youtube-videos) needs, plus the server's `play_song` plugin (see [Songs with lyrics](../server/README.md#songs-with-lyrics)) and both boards updated. The server finds the song on YouTube and its time-synced lyrics on [LRCLIB](https://lrclib.net), picks the video whose length matches the lyrics, gives the lyrics to the belly, and the belly casts the video. While it plays, the belly keeps the remote-control session it cast with: YouTube tells it when the video plays, pauses, jumps, buffers, shows an ad or changes, and the belly asks where the song is every five seconds. It sends the head the line being sung, 0.4 seconds early so you read it as it is sung, and the line after it. A pause under 1.5 seconds between two lines keeps the last line on screen instead of flashing the note.
 
 When YouTube moves to another video (its autoplay, a video you pick with the remote or from the phone), the belly looks up its lyrics by itself, the way the server does: it asks YouTube's [oEmbed](https://oembed.com) page for the video's title and channel, turns them into artist and song, and asks LRCLIB for the version whose length matches the video's. It keeps following video after video until YouTube closes, "quita la letra", "para la música" or another song she puts on.
+
+The remote-control session can drop (a Wi-Fi hiccup, or YouTube expiring it). When it does, the belly joins the TV's YouTube again by itself, without ever opening the app, and keeps the lyrics: the head shows the note meanwhile, and once back the belly asks where the video is, so the lines catch up and a video that changed meanwhile gets its own lyrics. It tries after 2, 4, 8, 16, 30 and 30 seconds, about two minutes in all, then gives up and the head shows Anduril again; if the TV says YouTube is no longer open, it stops at once. When YouTube reports no video at all (it also does between two videos), the head shows the note while the belly asks the TV whether the app closed: if it did, the lyrics end; if not, she keeps following.
 
 What the head shows:
 
@@ -449,16 +452,21 @@ What the head shows:
 | The next line comes due                               | Both slide up; the new next line rises below |
 | Paused                                                | The same lines, still                      |
 | Another video starts                                  | The note while she looks up its lyrics, then its lines, or Anduril if it has none |
+| The connection to YouTube dropped                     | The note while she rejoins, then the lines again |
 | The last video ends, YouTube closes                   | Anduril again                              |
 
 The blue and green dots still show while she listens and speaks, and you can talk to her during the song; the lyrics stay. Lines too long for two rows of large letters show in smaller ones.
 
 ### Limits
 
+- **Only the song you asked for.** If no video on YouTube is the song or artist she heard, nothing plays: she says she did not find it, names what YouTube offered, and asks what you meant. Asking twice in a row, or Claude calling twice, plays it once.
 - **Only songs with time-synced lyrics on LRCLIB.** Without them the song plays anyway and the head keeps Anduril's face; for a song she put on, she also tells you there are none. Plain lyrics are never shown, because nothing keeps them in step.
 - **The video must be the song.** The server prefers the video whose length matches the lyrics, but a music video with a long intro or a different cut can still drift; the official audio usually matches. For the videos after it, the belly cannot choose the video: YouTube did. If no version of the lyrics is within 4 seconds of the video's length, the head keeps Anduril's face.
 - **The next video's title must name the song.** The belly reads "Artist - Song (Official Video)" or a channel named after the artist; a title such as "Live at Wembley 1986" finds nothing.
 - **YouTube must tell the video's length.** The belly waits up to 10 seconds for it after a new video starts; without it, that video plays without lyrics.
+- **"Pon la letra de lo que está sonando" needs YouTube open on the TV.** She does not open it herself: with the app closed she says so. The lyrics found this way are as good as those for the videos after a song: they depend on the video's title naming the song.
+- **A long outage ends the lyrics.** The belly rejoins for about two minutes after the connection drops; if the TV or the network is still gone by then, the head shows Anduril again, and "Pon la letra de lo que está sonando" brings the lyrics back.
+- **Asking for the same video twice casts it once.** A second request for the video she cast in the last 10 seconds is answered as done, so the song does not restart.
 - **Ads were not tested.** The owner's account has YouTube Premium. With an ad the head should show the note and pick the song up where it was; ads are not counted as part of the song.
 - **"Para la música" is not tested on the TV yet.** It asks YouTube to stop the video through the same remote-control session.
 - **The lyrics stay private and out of the repository.** The server and the belly keep them in memory for that song only, and neither logs them or tells Claude what they say. Following the next videos, the belly sends YouTube's oEmbed page the video's id and LRCLIB the artist, song and length, over HTTPS; it logs only HTTP codes and counts, never a title or an artist.

@@ -802,7 +802,7 @@ std::string LrclibSearchUrl(std::string_view artist, std::string_view track) {
 Move ClassifyMove(Source source, std::string_view video_id, std::string_view followed_id,
                   bool polled, double current_s, bool song_pending) {
     if (video_id.empty()) {
-        return source == Source::kNowPlaying && !song_pending ? Move::kClosed : Move::kNone;
+        return source == Source::kNowPlaying && !song_pending ? Move::kMaybeClosed : Move::kNone;
     }
     if (video_id == followed_id || song_pending) {
         return Move::kNone;
@@ -811,6 +811,22 @@ Move ClassifyMove(Source source, std::string_view video_id, std::string_view fol
         return Move::kNewVideo;
     }
     return Move::kNone;
+}
+
+bool AppOpen(std::string_view dial_state, bool has_screen) {
+    return has_screen && dial_state != "stopped";
+}
+
+bool EventsSessionLost(int status) {
+    return status == -1 || status == 400 || status == 401 || status == 404 || status == 410;
+}
+
+bool AskSessionLost(int status) { return status == 400 || status == 401; }
+
+int RejoinDelayMs(int attempt) {
+    static constexpr int kDelaysMs[] = {2000, 4000, 8000, 16000, 30000, 30000};
+    constexpr int kAttempts = static_cast<int>(sizeof(kDelaysMs) / sizeof(kDelaysMs[0]));
+    return attempt >= 0 && attempt < kAttempts ? kDelaysMs[attempt] : -1;
 }
 
 }  // namespace track
