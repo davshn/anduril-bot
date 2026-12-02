@@ -107,6 +107,10 @@ Move ClassifyMove(Source source, std::string_view video_id, std::string_view fol
 // Whether the TV's YouTube app is still there: DIAL named its screen and did not say it stopped.
 bool AppOpen(std::string_view dial_state, bool has_screen);
 
+// Whether a nowPlaying with no video needs a DIAL check: once the TV said the app is open, the
+// empty answers that follow need none until a video was seen again.
+bool ClosedCheckDue(bool open_since_last_video);
+
 // Whether the Lounge session behind a failed request is gone, so it must be joined again: the
 // event stream answered 400, 401, 404 or 410, or nothing at all (-1).
 bool EventsSessionLost(int status);

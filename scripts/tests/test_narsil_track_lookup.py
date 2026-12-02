@@ -259,6 +259,9 @@ static int RunExtra() {
     Print("app_open_no_state", Bool(AppOpen("", true)));
     Print("app_open_stopped", Bool(AppOpen("stopped", true)));
     Print("app_open_no_screen", Bool(AppOpen("running", false)));
+    // One DIAL check per "video seen -> no video": not again while the empty answers go on.
+    Print("closed_check_first_empty", Bool(ClosedCheckDue(false)));
+    Print("closed_check_after_open", Bool(ClosedCheckDue(true)));
 
     // When a failed request means the Lounge session must be joined again.
     std::string events;
@@ -358,6 +361,8 @@ EXPECTED = {
     "app_open_no_state": "1",
     "app_open_stopped": "0",
     "app_open_no_screen": "0",
+    "closed_check_first_empty": "1",
+    "closed_check_after_open": "0",
     "events_session_lost": "-1:1 0:0 200:0 204:0 400:1 401:1 403:0 404:1 410:1 429:0 500:0 503:0 ",
     "ask_session_lost": "-1:0 200:0 400:1 401:1 404:0 410:0 500:0 ",
     "rejoin_delays": "-1 2000 4000 8000 16000 30000 30000 -1 -1 ",
@@ -501,6 +506,26 @@ class TrackLookupTest(unittest.TestCase):
         # The guard comes before any request, and only a cast YouTube accepted starts it.
         self.assertLess(play.index("kRecastGuardMs"), play.index("OpenLounge("))
         self.assertLess(play.index("YouTube refused the video"), play.index("last_cast_id = command.value;"))
+        # A hit still joins the session and starts the music, so lyrics armed meanwhile follow.
+        hit = play[:play.index("std::string token;\n    lounge::BindSession session;\n    if (!OpenLounge(true")]
+        self.assertIn("OpenLounge(false", hit)
+        self.assertIn("StartMusic(command.value", hit)
+        self.assertNotIn("setPlaylist", hit)
+
+    def test_the_follow_tool_only_queues_and_a_stop_cancels_it(self):
+        source = (ROOT / "main" / "narsil" / "webos_tv.cc").read_text(encoding="utf-8").replace("\r\n", "\n")
+        tool = source[source.index("ToolResult FollowTool() {"):source.index("ToolResult LyricsTool(")]
+        self.assertNotIn("vTaskDelay", tool)
+        self.assertIn("Enqueue(Job{JobKind::kMusicFollow", tool)
+        start = source[source.index("void StartFollowOnly("):source.index("void RunMusicFollow(")]
+        self.assertLess(start.index("music.generation != requested"), start.index("StopTasksLocked();"))
+
+    def test_a_rejoin_fails_at_once_while_the_network_is_down(self):
+        source = (ROOT / "main" / "narsil" / "webos_tv.cc").read_text(encoding="utf-8").replace("\r\n", "\n")
+        wait = source[source.index("Rejoin WaitForRejoin("):source.index("bool RejoinLounge(")]
+        self.assertIn("NarsilNetworkReady()", wait)
+        rejoin = source[source.index("bool RejoinLounge("):source.index("void MusicPollTask(")]
+        self.assertLess(rejoin.index("NarsilNetworkReady()"), rejoin.index("Enqueue(Job{JobKind::kMusicRejoin"))
 
 
 if __name__ == "__main__":

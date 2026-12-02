@@ -817,6 +817,8 @@ bool AppOpen(std::string_view dial_state, bool has_screen) {
     return has_screen && dial_state != "stopped";
 }
 
+bool ClosedCheckDue(bool open_since_last_video) { return !open_since_last_video; }
+
 bool EventsSessionLost(int status) {
     return status == -1 || status == 400 || status == 401 || status == 404 || status == 410;
 }
