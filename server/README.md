@@ -194,7 +194,7 @@ docker compose logs xiaozhi-esp32-server 2>&1 | grep -E "intent成功|客户端�
 
 ### YouTube search
 
-"Pon en la tele un video de …" needs two tools: the server's `search_youtube`, in `providers/youtube/search_youtube.py` and mounted into the image as a server plugin, searches the official [YouTube Data API v3](https://developers.google.com/youtube/v3/docs/search/list) and gives Claude the top five videos (id, title, channel); then the belly's `self.tv.control` with action `play_youtube` opens the chosen id in the TV's YouTube app. Without a key the search answers that none is set, and everything else works as before.
+"Pon en la tele un video de …" needs two tools: the server's `search_youtube`, in `providers/youtube/search_youtube.py` and mounted into the image as a server plugin, searches the official [YouTube Data API v3](https://developers.google.com/youtube/v3/docs/search/list) and gives Claude the top five videos (id, title, channel); then the belly's `self.tv.control` with action `play_youtube` casts the chosen id to the TV's YouTube app (see [YouTube videos](../.github/README.md#youtube-videos)). Without a key the search answers that none is set, and everything else works as before.
 
 The key needs a Google account and no card:
 

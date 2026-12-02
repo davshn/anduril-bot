@@ -419,9 +419,6 @@ std::string ValidateCommand(const Command& command) {
     if (command.action == "play_youtube" && !IsYouTubeVideoId(command.value)) {
         return "play_youtube needs value: an 11-character YouTube video id from search_youtube";
     }
-    if (command.action == "play_youtube" && command.level >= kYouTubeLaunchForms) {
-        return "play_youtube level must be -1, or a launch form 0-4";
-    }
     if (command.level < -1 || command.level > 100) {
         return "level must be 0-100, or -1";
     }
@@ -443,25 +440,6 @@ bool IsYouTubeVideoId(std::string_view id) {
                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
                       c == '-' || c == '_';
            });
-}
-
-std::string YouTubeLaunchPayload(std::string_view app_id, std::string_view video_id, int form) {
-    std::string id(video_id);
-    std::string head = "{\"id\":" + JsonString(app_id);
-    switch (form) {
-        case 1:
-            return head + ",\"contentId\":" + JsonString("v=" + id) + "}";
-        case 2:
-            return head + ",\"contentId\":" + JsonString("https://www.youtube.com/watch?v=" + id) +
-                   "}";
-        case 3:
-            return head + ",\"params\":{\"contentTarget\":" + JsonString("v=" + id) + "}}";
-        case 4:
-            return head + ",\"params\":{\"contentTarget\":" +
-                   JsonString("https://www.youtube.com/tv?v=" + id) + "}}";
-        default:
-            return head + ",\"contentId\":" + JsonString(id) + "}";
-    }
 }
 
 }  // namespace webos

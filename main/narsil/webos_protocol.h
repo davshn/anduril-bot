@@ -93,12 +93,6 @@ inline constexpr const char* kYouTubeAppId = "youtube.leanback.v4";
 
 // True for an 11-character YouTube video id: letters, digits, '-' and '_'.
 bool IsYouTubeVideoId(std::string_view id);
-inline constexpr int kYouTubeLaunchForms = 5;
-
-// The system.launcher/launch payload that opens `video_id` in the YouTube app `app_id`.
-// `form` 0 (or any value outside 0-4) sends the bare id as contentId, 1 "v=<id>",
-// 2 the watch URL, 3 params.contentTarget "v=<id>", 4 params.contentTarget the TV URL.
-std::string YouTubeLaunchPayload(std::string_view app_id, std::string_view video_id, int form = 0);
 
 }  // namespace webos
 

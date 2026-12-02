@@ -374,7 +374,7 @@ The belly sends the light as one more line type of the [head link](../head/READM
 
 ## TV
 
-Anduril controls an LG TV with webOS: she turns it off and on, sets the volume, mutes it, opens apps and switches inputs. The belly talks to the TV on your home network with the same local protocol as LG's phone app and Home Assistant's [webOS integration](https://www.home-assistant.io/integrations/webostv) (the [aiowebostv](https://github.com/home-assistant-libs/aiowebostv) library). No LG account and no cloud are involved. Like the light, it needs your own voice server with its tools on.
+Anduril controls an LG TV with webOS: she turns it off and on, sets the volume, mutes it, opens apps and switches inputs. The belly talks to the TV on your home network with the same local protocol as LG's phone app and Home Assistant's [webOS integration](https://www.home-assistant.io/integrations/webostv) (the [aiowebostv](https://github.com/home-assistant-libs/aiowebostv) library). No LG account and no cloud are involved, except YouTube's own servers when she casts a video (see [YouTube videos](#youtube-videos)). Like the light, it needs your own voice server with its tools on.
 
 ### Pair it once
 
@@ -402,9 +402,15 @@ With a YouTube API key on your voice server (see [YouTube search](../server/READ
 - "El siguiente": the next result of that search, without searching again.
 - "Pon el último de ese canal" / "pon otro de ese canal": a new search in the channel of the video that is playing.
 
-The server searches with the official YouTube Data API and tells Claude the top five results (title, channel); the belly then opens the chosen video in the TV's YouTube app by its id, as Home Assistant's webOS integration does. She has no access to your YouTube account: no playlists, no Watch later, no history, no subscriptions. If the TV asks "Who's watching?" or whether to play the video, answer with the remote.
+The server searches with the official YouTube Data API and tells Claude the top five results (title, channel). The belly then casts the chosen video the way a phone's cast button does. She has no access to your YouTube account: no playlists, no Watch later, no history, no subscriptions. If the TV asks "Who's watching?", answer with the remote.
 
-When YouTube is already on screen, the belly closes it first and opens it again with the video, because the TV only brings a running app forward and drops the video. The belly's log prints `YouTube launch {…} -> {…}` with the TV's answer. If a video does not start, ask her to try another launch form ("prueba la forma 1"): 0 sends the bare video id, 1 `v=<id>`, 2 the watch URL, 3 and 4 the YouTube app's `contentTarget`.
+How the belly casts:
+
+1. It asks the TV's DIAL server (port 36866) for the YouTube app. While the app runs, the answer names its screen. If YouTube is closed, the belly starts it through DIAL (or over the paired connection if DIAL refuses) and waits up to 10 seconds for the screen.
+2. It sends that screen to YouTube's Lounge API (`www.youtube.com/api/lounge`) and gets a lounge token for it.
+3. It opens a remote-control session as "Andúril" and asks the screen to play the video.
+
+The TV's own launch request with a video id opens YouTube but does not play the video on this TV, which is why the belly casts instead. The Lounge API is the one the YouTube apps use to cast, but Google does not document it, so a change on Google's side can break it. The belly's log prints one line per step with the time since the request, for example `YouTube setPlaylist HTTP 200 (2310 ms)`. It never logs the screen id or the token: anyone with the screen id can send videos to your TV's YouTube app.
 
 ### Limits
 

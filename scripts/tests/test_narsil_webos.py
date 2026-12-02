@@ -161,15 +161,7 @@ int main(void)
     Validate("invalid_play_youtube_url", "play_youtube", "https://youtu.be/a-B_9cDeFgH", -1);
     Validate("invalid_play_youtube_short", "play_youtube", "a-B_9cDeFg", -1);
     Validate("invalid_play_youtube_quote", "play_youtube", "a-B_9cDeF\"H", -1);
-    Validate("valid_play_youtube_form", "play_youtube", "a-B_9cDeFgH", 4);
-    Validate("invalid_play_youtube_form", "play_youtube", "a-B_9cDeFgH", 5);
     std::printf("youtube_app=%s\n", kYouTubeAppId);
-    std::printf("youtube_launch=%s\n", YouTubeLaunchPayload("youtube.leanback.v4", "a-B_9cDeFgH").c_str());
-    std::printf("youtube_launch_escaped=%s\n", YouTubeLaunchPayload("you\"tube", "a-B_9cDeFgH").c_str());
-    for (int form = -1; form <= 5; form++) {
-        std::printf("youtube_form_%d=%s\n", form + 1,
-                    YouTubeLaunchPayload("youtube.leanback.v4", "a-B_9cDeFgH", form).c_str());
-    }
     return 0;
 }
 '''
@@ -259,8 +251,6 @@ EXPECTED = {
     "invalid_play_youtube_url": "error",
     "invalid_play_youtube_short": "error",
     "invalid_play_youtube_quote": "error",
-    "valid_play_youtube_form": "ok",
-    "invalid_play_youtube_form": "error",
     "youtube_app": "youtube.leanback.v4",
 }
 
@@ -271,9 +261,6 @@ JSON_KEYS = (
     "register_unsigned",
     "request",
     "request_empty",
-    "youtube_launch",
-    "youtube_launch_escaped",
-    *(f"youtube_form_{i}" for i in range(7)),
 )
 
 
@@ -355,31 +342,6 @@ class WebOsProtocolTest(unittest.TestCase):
             json.loads(self.results["request_empty"]),
             {"id": "req_2", "type": "request", "uri": "ssap://system/turnOff", "payload": {}},
         )
-
-    def test_youtube_launch_opens_the_video_by_content_id(self):
-        self.assertEqual(
-            json.loads(self.results["youtube_launch"]),
-            {"id": "youtube.leanback.v4", "contentId": "a-B_9cDeFgH"},
-        )
-        self.assertEqual(
-            json.loads(self.results["youtube_launch_escaped"]),
-            {"id": 'you"tube', "contentId": "a-B_9cDeFgH"},
-        )
-
-    def test_youtube_launch_forms(self):
-        app = "youtube.leanback.v4"
-        video = "a-B_9cDeFgH"
-        bare = {"id": app, "contentId": video}
-        expected = [
-            bare,
-            bare,
-            {"id": app, "contentId": f"v={video}"},
-            {"id": app, "contentId": f"https://www.youtube.com/watch?v={video}"},
-            {"id": app, "params": {"contentTarget": f"v={video}"}},
-            {"id": app, "params": {"contentTarget": f"https://www.youtube.com/tv?v={video}"}},
-            bare,
-        ]
-        self.assertEqual([json.loads(self.results[f"youtube_form_{i}"]) for i in range(7)], expected)
 
 
 if __name__ == "__main__":
