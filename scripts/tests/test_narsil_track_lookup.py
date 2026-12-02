@@ -282,6 +282,38 @@ static int RunExtra() {
     }
     Print("rejoin_delays", delays);
     Print("rejoin_total_ms", std::to_string(total));
+    // A cast sent setPlaylist as message 0; a session opened only to follow starts at 0.
+    Print("first_ofs", "cast:" + std::to_string(FirstCommandOfs(true)) +
+                           " follow:" + std::to_string(FirstCommandOfs(false)));
+    std::string screens;
+    for (const char* name : {"nowPlaying", "onStateChange", "noop", "loungeScreenDisconnected",
+                             "loungeStatus", ""}) {
+        screens += std::string(name) + ":" + Bool(ShowsScreen(name)) + " ";
+    }
+    Print("shows_screen", screens);
+    // Twelve rejoins per song, then none until the next song.
+    RejoinBudget song;
+    std::string per_song;
+    for (int i = 0; i < 13; i++) {
+        per_song += Bool(song.Take(i * 1000));
+    }
+    song.NewSong();
+    per_song += " " + Bool(song.Take(13000));
+    Print("rejoin_budget_song", per_song);
+    // Thirty rejoins in any hour across songs, then one more only once the oldest is an hour old.
+    RejoinBudget hour;
+    std::string per_hour;
+    for (int i = 0; i < 31; i++) {
+        if (i % 10 == 0) {
+            hour.NewSong();
+        }
+        per_hour += Bool(hour.Take(i * 1000));
+    }
+    per_hour += " ";
+    for (int64_t at : {3599999, 3600000, 3600000}) {
+        per_hour += Bool(hour.Take(at));
+    }
+    Print("rejoin_budget_hour", per_hour);
     return 0;
 }
 
@@ -367,6 +399,10 @@ EXPECTED = {
     "ask_session_lost": "-1:0 200:0 400:1 401:1 404:0 410:0 500:0 ",
     "rejoin_delays": "-1 2000 4000 8000 16000 30000 30000 -1 -1 ",
     "rejoin_total_ms": "90000",
+    "first_ofs": "cast:1 follow:0",
+    "shows_screen": "nowPlaying:1 onStateChange:1 noop:0 loungeScreenDisconnected:0 loungeStatus:0 :0 ",
+    "rejoin_budget_song": "1" * 12 + "0 1",
+    "rejoin_budget_hour": "1" * 30 + "0 010",
 }
 
 
@@ -526,6 +562,42 @@ class TrackLookupTest(unittest.TestCase):
         self.assertIn("NarsilNetworkReady()", wait)
         rejoin = source[source.index("bool RejoinLounge("):source.index("void MusicPollTask(")]
         self.assertLess(rejoin.index("NarsilNetworkReady()"), rejoin.index("Enqueue(Job{JobKind::kMusicRejoin"))
+
+
+    def test_new_sessions_start_at_ofs_0_and_rejoins_are_bounded(self):
+        source = (ROOT / "main" / "narsil" / "webos_tv.cc").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+        def body(signature):
+            # The definition, after any forward declaration.
+            start = source.rindex(signature)
+            return source[start:source.index("\n}\n", start)]
+
+        self.assertIn("music.ofs = track::FirstCommandOfs(cast);", body("void StartMusic("))
+        # Only the session that sent setPlaylist counts as a cast; a recast joins a new one.
+        play = body("void PlayYouTube(")
+        guard = play[:play.index("if (!OpenLounge(true")]
+        self.assertIn("StartMusic(command.value, token, session, false);", guard)
+        self.assertNotIn("StartMusic(command.value, token, session, true);", guard)
+        self.assertLess(play.index("YouTube refused the video"),
+                        play.index("StartMusic(command.value, token, session, true);"))
+        for signature in ("void RunMusicRejoin(", "void StartFollowOnly("):
+            with self.subTest(function=signature):
+                self.assertIn("music.ofs = track::FirstCommandOfs(false);", body(signature))
+        self.assertNotIn("music.ofs = 1;", source)
+        for signature in ("void StartMusic(", "void StartFollowOnly("):
+            with self.subTest(function=signature):
+                self.assertIn("music.rejoin_budget.NewSong();", body(signature))
+                self.assertIn("music.healthy = false;", body(signature))
+        # Only a session that showed the screen resets the backoff; an events 200 alone does not.
+        self.assertNotRegex(body("void MusicPollTask("), r"\n\s+rejoins = 0;")
+        self.assertIn("track::ShowsScreen(event.name)", body("void ApplyEventLocked("))
+        rejoin = body("bool RejoinLounge(")
+        self.assertIn("if (music.healthy)", rejoin)
+        self.assertLess(rejoin.index("rejoin_budget.Take("), rejoin.index("Enqueue(Job{JobKind::kMusicRejoin"))
+        # A used-up budget ends the lyrics instead of trying again.
+        limit = rejoin[rejoin.index("if (!allowed)"):rejoin.index("Enqueue(Job{JobKind::kMusicRejoin")]
+        self.assertLess(limit.index("EndLyricsLost(generation);"), limit.index("return false;"))
+        self.assertIn("music.healthy = false;", rejoin)
 
 
 if __name__ == "__main__":

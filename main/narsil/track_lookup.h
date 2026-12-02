@@ -121,6 +121,33 @@ bool AskSessionLost(int status);
 // and 30 seconds, about two minutes in all; -1 once the attempts are used up.
 int RejoinDelayMs(int attempt);
 
+// The ofs of the next command in a Lounge session: a cast sent setPlaylist as message 0, so its
+// next command is 1; a session opened only to follow (a rejoin, "follow") starts at 0.
+int FirstCommandOfs(bool cast);
+
+// Whether a Lounge event shows that the TV's screen is behind the session: a nowPlaying or a
+// state change. An events 200 alone does not, so it never resets the rejoin backoff.
+bool ShowsScreen(std::string_view event_name);
+
+// Caps the rejoins actually sent: kPerSong while one cast or follow lasts and kPerHour in any
+// hour, so a session that keeps failing cannot flood YouTube's servers.
+class RejoinBudget {
+public:
+    static constexpr int kPerSong = 12;
+    static constexpr int kPerHour = 30;
+    static constexpr int64_t kHourMs = 3600000;
+
+    void NewSong() { song_ = 0; }
+    // Takes one rejoin at `now_ms`; false when either cap is used up.
+    bool Take(int64_t now_ms);
+
+private:
+    int song_ = 0;
+    int64_t sent_ms_[kPerHour] = {};
+    int count_ = 0;
+    int next_ = 0;
+};
+
 }  // namespace track
 
 #endif  // NARSIL_TRACK_LOOKUP_H_
