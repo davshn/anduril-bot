@@ -1,0 +1,468 @@
+#include "narsil/github_client.h"
+
+#include <driver/uart.h>
+#include <esp_log.h>
+#include <freertos/FreeRTOS.h>
+#include <freertos/task.h>
+
+#include <cstdio>
+#include <deque>
+#include <mutex>
+#include <utility>
+
+#include "board.h"
+#include "mcp_server.h"
+#include "narsil/narsil_network.h"
+#include "settings.h"
+#include "web_search_format.h"
+
+#define TAG "GitHub"
+
+namespace github_tab {
+
+namespace {
+
+constexpr const char* kSettingsNamespace = "github";
+constexpr const char* kTokenKey = "token";
+constexpr int kHttpId = 5;
+constexpr int kHttpTimeoutMs = 10000;
+constexpr size_t kMaxReplyBytes = 64 * 1024;
+constexpr TickType_t kVisiblePoll = pdMS_TO_TICKS(60 * 1000);
+constexpr TickType_t kHiddenPoll = pdMS_TO_TICKS(5 * 60 * 1000);
+constexpr TickType_t kMinRefreshGap = pdMS_TO_TICKS(15 * 1000);
+constexpr size_t kMaxJobs = 8;
+constexpr uart_port_t kConsoleUart = UART_NUM_0;
+constexpr size_t kConsoleLine = 300;
+
+enum class JobKind { kRefresh, kDetail, kMerge, kReview };
+
+struct Job {
+    JobKind kind = JobKind::kRefresh;
+    std::string repo;
+    int number = 0;
+    github::ReviewEvent event = github::ReviewEvent::kApprove;
+};
+
+std::mutex mutex;
+std::string token;
+Snapshot snapshot;
+DetailSnapshot detail;
+std::deque<Job> jobs;
+bool screen_visible = false;
+TickType_t last_refresh = 0;
+TaskHandle_t task = nullptr;
+
+void Touch(Snapshot& s) { s.version++; }
+void Touch(DetailSnapshot& d) { d.version++; }
+
+void Enqueue(Job job) {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (jobs.size() >= kMaxJobs) {
+            return;
+        }
+        jobs.push_back(std::move(job));
+    }
+    if (task != nullptr) {
+        xTaskNotifyGive(task);
+    }
+}
+
+std::deque<Job> TakeJobs() {
+    std::lock_guard<std::mutex> lock(mutex);
+    std::deque<Job> taken;
+    taken.swap(jobs);
+    return taken;
+}
+
+std::string CurrentToken() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return token;
+}
+
+// One GraphQL call: the HTTP status and body, or a Spanish error.
+std::expected<std::pair<int, std::string>, std::string> Post(const std::string& body) {
+    std::string bearer = CurrentToken();
+    if (bearer.empty()) {
+        return std::unexpected(std::string("Falta el token de GitHub."));
+    }
+    auto network = Board::GetInstance().GetNetwork();
+    auto http = network ? network->CreateHttp(kHttpId) : nullptr;
+    if (!http) {
+        return std::unexpected(std::string("Sin red."));
+    }
+    http->SetTimeout(kHttpTimeoutMs);
+    http->SetHeader("Authorization", "Bearer " + bearer);
+    http->SetHeader("Content-Type", "application/json");
+    http->SetHeader("User-Agent", "anduril-belly");
+    http->SetContent(std::string(body));
+    if (auto opened = http->Open("POST", github::kGraphqlUrl); !opened) {
+        return std::unexpected(std::string("No pude conectar con GitHub."));
+    }
+    auto status = http->GetStatusCode();
+    if (!status) {
+        http->Close();
+        return std::unexpected(std::string("GitHub no respondió."));
+    }
+    auto reply = ReadBounded(*http, kMaxReplyBytes);
+    http->Close();
+    if (!reply) {
+        return std::unexpected(std::string("La respuesta de GitHub fue demasiado grande."));
+    }
+    return std::make_pair(*status, std::move(*reply));
+}
+
+bool EnsureLogin() {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!snapshot.login.empty()) {
+            return true;
+        }
+    }
+    auto reply = Post(github::ViewerRequest());
+    auto login = reply ? github::ParseViewer(reply->first, reply->second)
+                       : std::expected<std::string, std::string>(std::unexpected(reply.error()));
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!login) {
+        snapshot.phase = Phase::kError;
+        snapshot.message = login.error();
+        Touch(snapshot);
+        ESP_LOGW(TAG, "Login failed: %s", login.error().c_str());
+        return false;
+    }
+    snapshot.login = *login;
+    return true;
+}
+
+void RunRefresh() {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        last_refresh = xTaskGetTickCount();
+    }
+    if (!EnsureLogin()) {
+        return;
+    }
+    std::string login;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        login = snapshot.login;
+        if (snapshot.phase != Phase::kReady) {
+            snapshot.phase = Phase::kLoading;
+            Touch(snapshot);
+        }
+    }
+    auto reply = Post(github::ListRequest(login));
+    auto prs = reply ? github::ParseList(reply->first, reply->second)
+                     : std::expected<std::vector<github::PullRequest>, std::string>(
+                           std::unexpected(reply.error()));
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!prs) {
+        snapshot.phase = Phase::kError;
+        snapshot.message = prs.error();
+        ESP_LOGW(TAG, "Refresh failed: %s", prs.error().c_str());
+    } else {
+        snapshot.phase = Phase::kReady;
+        snapshot.message.clear();
+        snapshot.prs = std::move(*prs);
+        ESP_LOGI(TAG, "%u open pull request(s)", static_cast<unsigned>(snapshot.prs.size()));
+    }
+    Touch(snapshot);
+}
+
+void RunDetail(const Job& job) {
+    auto reply = Post(github::DetailRequest(job.repo, job.number));
+    auto parsed = reply
+                      ? github::ParseDetail(reply->first, reply->second)
+                      : std::expected<github::Detail, std::string>(std::unexpected(reply.error()));
+    std::lock_guard<std::mutex> lock(mutex);
+    if (!detail.open) {
+        return;
+    }
+    detail.loading = false;
+    detail.busy = false;
+    if (parsed) {
+        detail.detail = std::move(*parsed);
+    } else {
+        detail.message = parsed.error();
+    }
+    Touch(detail);
+}
+
+void RunAction(const Job& job) {
+    std::string id;
+    std::string repo;
+    int number = 0;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!detail.open || !detail.detail) {
+            return;
+        }
+        id = detail.detail->pr.id;
+        repo = detail.detail->pr.repo;
+        number = detail.detail->pr.number;
+    }
+    std::string label = "#" + std::to_string(number) + " en " + repo;
+    std::string body = job.kind == JobKind::kMerge ? github::MergeRequest(id)
+                                                   : github::ReviewRequest(id, job.event);
+    auto reply = Post(body);
+    auto done = reply ? github::ParseMutation(reply->first, reply->second)
+                      : std::expected<void, std::string>(std::unexpected(reply.error()));
+    if (!done) {
+        ESP_LOGW(TAG, "Action on %s failed: %s", label.c_str(), done.error().c_str());
+        std::lock_guard<std::mutex> lock(mutex);
+        detail.busy = false;
+        detail.message = done.error();
+        Touch(detail);
+        return;
+    }
+    if (job.kind == JobKind::kMerge) {
+        ESP_LOGI(TAG, "Merged %s", label.c_str());
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            detail = DetailSnapshot{false, false, false, "", std::nullopt, detail.version + 1};
+            snapshot.notice = "Merge hecho: " + label + ".";
+            Touch(snapshot);
+        }
+        RunRefresh();
+        return;
+    }
+    ESP_LOGI(TAG, "Reviewed %s", label.c_str());
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        detail.message =
+            job.event == github::ReviewEvent::kApprove ? "Aprobado." : "Cambios pedidos.";
+        Touch(detail);
+    }
+    RunDetail(Job{JobKind::kDetail, repo, number});
+}
+
+void ClientTask(void*) {
+    NarsilWaitForNetwork();
+    Enqueue(Job{JobKind::kRefresh});
+    while (true) {
+        TickType_t wait;
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            wait = screen_visible ? kVisiblePoll : kHiddenPoll;
+        }
+        bool notified = ulTaskNotifyTake(pdTRUE, wait) > 0;
+        if (CurrentToken().empty() || !NarsilNetworkReady()) {
+            TakeJobs();
+            continue;
+        }
+        std::deque<Job> pending = TakeJobs();
+        if (!notified && pending.empty()) {
+            pending.push_back(Job{JobKind::kRefresh});
+        }
+        bool refreshed = false;
+        for (const Job& job : pending) {
+            switch (job.kind) {
+                case JobKind::kRefresh:
+                    if (!refreshed) {
+                        RunRefresh();
+                        refreshed = true;
+                    }
+                    break;
+                case JobKind::kDetail:
+                    RunDetail(job);
+                    break;
+                case JobKind::kMerge:
+                case JobKind::kReview:
+                    RunAction(job);
+                    break;
+            }
+        }
+    }
+}
+
+void StoreToken(const std::string& value) {
+    {
+        Settings settings(kSettingsNamespace, true);
+        if (value.empty()) {
+            settings.EraseKey(kTokenKey);
+        } else {
+            settings.SetString(kTokenKey, value);
+        }
+    }
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        token = value;
+        uint32_t version = snapshot.version;
+        snapshot = Snapshot{};
+        snapshot.phase = value.empty() ? Phase::kNoToken : Phase::kLoading;
+        snapshot.version = version + 1;
+    }
+    if (!value.empty()) {
+        Enqueue(Job{JobKind::kRefresh});
+    }
+}
+
+void HandleConsoleLine(const std::string& line) {
+    if (line == "GHTOKEN ?") {
+        std::printf("github token %s\n", CurrentToken().empty() ? "missing" : "present");
+        return;
+    }
+    if (line == "GHTOKEN -") {
+        StoreToken("");
+        std::printf("github token erased\n");
+        return;
+    }
+    if (line.rfind("GHTOKEN ", 0) != 0) {
+        return;
+    }
+    std::string value = line.substr(8);
+    if (!github::ValidToken(value)) {
+        std::printf("github token rejected: not a GitHub token\n");
+        return;
+    }
+    StoreToken(value);
+    std::printf("github token saved\n");
+}
+
+void ConsoleTask(void*) {
+    std::string line;
+    bool overflow = false;
+    while (true) {
+        uint8_t c;
+        if (uart_read_bytes(kConsoleUart, &c, 1, portMAX_DELAY) != 1 || c == '\r') {
+            continue;
+        }
+        if (c != '\n') {
+            if (line.size() < kConsoleLine) {
+                line.push_back(static_cast<char>(c));
+            } else {
+                overflow = true;
+            }
+            continue;
+        }
+        if (!overflow) {
+            HandleConsoleLine(line);
+        }
+        line.clear();
+        overflow = false;
+    }
+}
+
+ToolResult GetStatusTool(const PropertyList&) {
+    ESP_LOGI(TAG, "Tool self.github.get_status");
+    Snapshot s = GetSnapshot();
+    if (s.phase == Phase::kNoToken) {
+        return std::string(
+            "No tengo el token de GitHub: hay que cargarlo una vez por USB en la panza.");
+    }
+    RequestRefresh();
+    if (s.phase == Phase::kError && s.prs.empty()) {
+        return s.message;
+    }
+    if (s.phase == Phase::kLoading && s.prs.empty()) {
+        return std::string("Estoy consultando GitHub; pregúntame de nuevo en unos segundos.");
+    }
+    return github::VoiceSummary(s.prs);
+}
+
+}  // namespace
+
+Snapshot GetSnapshot() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return snapshot;
+}
+
+DetailSnapshot GetDetail() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return detail;
+}
+
+void SetScreenVisible(bool visible) {
+    bool refresh = false;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        refresh = visible && !screen_visible && xTaskGetTickCount() - last_refresh > kMinRefreshGap;
+        screen_visible = visible;
+    }
+    if (refresh) {
+        Enqueue(Job{JobKind::kRefresh});
+    } else if (task != nullptr) {
+        xTaskNotifyGive(task);
+    }
+}
+
+void RequestRefresh() {
+    bool stale;
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        stale = xTaskGetTickCount() - last_refresh > kMinRefreshGap;
+    }
+    if (stale) {
+        Enqueue(Job{JobKind::kRefresh});
+    }
+}
+
+void OpenDetail(const std::string& repo, int number) {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        detail = DetailSnapshot{true, true, false, "", std::nullopt, detail.version + 1};
+    }
+    Enqueue(Job{JobKind::kDetail, repo, number});
+}
+
+void CloseDetail() {
+    std::lock_guard<std::mutex> lock(mutex);
+    detail = DetailSnapshot{false, false, false, "", std::nullopt, detail.version + 1};
+}
+
+void RequestMerge() {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!detail.open || !detail.detail || detail.busy) {
+            return;
+        }
+        detail.busy = true;
+        detail.message = "Haciendo merge...";
+        Touch(detail);
+    }
+    Enqueue(Job{JobKind::kMerge});
+}
+
+void RequestReview(github::ReviewEvent event) {
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        if (!detail.open || !detail.detail || detail.busy) {
+            return;
+        }
+        detail.busy = true;
+        detail.message = "Enviando revisión...";
+        Touch(detail);
+    }
+    Job job{JobKind::kReview};
+    job.event = event;
+    Enqueue(std::move(job));
+}
+
+void StartGitHub() {
+    {
+        Settings settings(kSettingsNamespace, false);
+        std::string stored = settings.GetString(kTokenKey);
+        std::lock_guard<std::mutex> lock(mutex);
+        token = github::ValidToken(stored) ? stored : "";
+        snapshot.phase = token.empty() ? Phase::kNoToken : Phase::kLoading;
+        snapshot.version = 1;
+    }
+    ESP_LOGI(TAG, "GitHub token %s", CurrentToken().empty() ? "missing" : "loaded");
+
+    if (uart_driver_install(kConsoleUart, 512, 0, 0, nullptr, 0) == ESP_OK) {
+        xTaskCreate(ConsoleTask, "github_console", 4096, nullptr, 2, nullptr);
+    } else {
+        ESP_LOGW(TAG, "USB console input unavailable: the token cannot be set");
+    }
+    xTaskCreate(ClientTask, "github", 8192, nullptr, 2, &task);
+
+    McpServer::GetInstance().AddTool(
+        "self.github.get_status",
+        "The owner's open GitHub pull requests and their CI: repository, number, title and "
+        "whether CI is green, red or running. Use it for \"¿cómo van mis PRs?\" or \"¿pasó el "
+        "CI?\". Read only: it never merges or reviews; that is done only on the belly's "
+        "touchscreen GitHub tab, so never offer to merge by voice. Summarize it briefly.",
+        PropertyList(), GetStatusTool);
+}
+
+}  // namespace github_tab

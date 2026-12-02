@@ -1278,6 +1278,17 @@ menu "Narsil"
             sends each command down the head link, and the head sends it to
             the bulbs over Bluetooth.
 
+    config NARSIL_GITHUB
+        bool "GitHub tab on the belly's touchscreen"
+        default n
+        help
+            Split the belly's screen into tabs, with the face first and a GitHub
+            tab that lists the owner's open pull requests and their CI, shows a
+            pull request's checks and comments, and merges or reviews it after a
+            confirmation on the touchscreen. Also offers a read-only MCP tool for
+            the pull requests' status. The GitHub token is stored over the USB
+            console.
+
     config NARSIL_WEBOS_TV
         bool "LG webOS TV over the home network"
         default n
