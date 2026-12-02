@@ -1031,7 +1031,8 @@ if (CONFIG_NARSIL_WEBOS_TV)
 endif ()
 if (CONFIG_NARSIL_GITHUB)
     list(APPEND SOURCES "narsil/github_protocol.cc" "narsil/github_client.cc"
-                        "narsil/github_screen.cc" "narsil/belly_tabs.cc")
+                        "narsil/github_screen.cc" "narsil/belly_tabs.cc"
+                        "narsil/belly_tab_icons.c")
 endif ()
 if (CONFIG_NARSIL_WEBOS_TV OR CONFIG_NARSIL_GITHUB)
     list(APPEND SOURCES "narsil/narsil_network.cc")

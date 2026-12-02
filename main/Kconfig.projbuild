@@ -1289,6 +1289,25 @@ menu "Narsil"
             the pull requests' status. The GitHub token is stored over the USB
             console.
 
+    config NARSIL_BELLY_LANDSCAPE
+        bool "Belly screen in landscape"
+        depends on NARSIL_GITHUB
+        default n
+        help
+            Rotate the belly's whole UI to landscape with LVGL's software
+            rotation (the PPA on the ESP32-P4), with the tab bar as a rail on
+            the left. Touch follows the rotation.
+
+    choice NARSIL_BELLY_ROTATION
+        prompt "Landscape rotation"
+        depends on NARSIL_BELLY_LANDSCAPE
+        default NARSIL_BELLY_ROTATION_90
+        config NARSIL_BELLY_ROTATION_90
+            bool "90 degrees"
+        config NARSIL_BELLY_ROTATION_270
+            bool "270 degrees (the other way up)"
+    endchoice
+
     config NARSIL_WEBOS_TV
         bool "LG webOS TV over the home network"
         default n

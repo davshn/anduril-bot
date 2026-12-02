@@ -406,12 +406,16 @@ The belly's log prints `WebOsTv: TV …` at boot, `… LG webOS TV(s) on the net
 
 ## GitHub tab
 
-The belly's screen has a tab bar at the bottom. The first tab, **Anduril**, is her face, the chat and the status bars, as before. The second, **GitHub**, lists the open pull requests in all the repositories you own, yours and other people's (such as Dependabot's), newest first, each with a dot for its CI: green when it passed, red when it failed, yellow while it runs, grey without CI.
+The belly's screen is in landscape (800 × 480), with a rail of tabs on its left: Anduril's face opens her tab, the GitHub mark opens GitHub. Both follow the look of the owner's anduril-proxy app: her tab, with her face, the chat and the status bars as before, uses its light forest palette; the GitHub tab uses its dark one; and the rail takes the colors of the tab on screen.
 
-- Tap a pull request to see its checks, its last comments and reviews, and whether it can be merged. **Merge** appears when GitHub says it has no conflicts; **Aprobar** and **Pedir cambios** appear only on pull requests that someone else opened, because GitHub does not let an author review their own.
+The GitHub tab lists, on the left, the open pull requests in all the repositories you own, yours and other people's (such as Dependabot's), newest first, each with a dot for its CI: teal when it passed, red when it failed, amber while it runs, grey without CI or when GitHub does not say.
+
+- Tap a pull request to see, on the right, its checks, its last comments and reviews, and whether it can be merged. **Merge** appears when GitHub says it has no conflicts; **Aprobar** and **Pedir cambios** appear only on pull requests that someone else opened, because GitHub does not let an author review their own.
 - Every action asks first ("¿Hacer merge de #19 en anduril-bot? CI en verde."). Nothing is merged or reviewed by voice. A merge only goes through if the branch still ends at the commit you were looking at, and branch protection still applies: when either blocks a merge, the screen shows GitHub's reason.
 - "¿Cómo van mis PRs?" or "¿pasó el CI?" gets a spoken summary from the `self.github.get_status` tool, which only reads.
 - When you say "Andúril", the screen goes back to her face, so she is visible while she listens and speaks.
+- The rotation is LVGL's software rotation (`CONFIG_NARSIL_BELLY_LANDSCAPE`); if the screen shows upside down for the way the belly stands, choose the 270° rotation (`CONFIG_NARSIL_BELLY_ROTATION_270`). Touch follows it.
+- The tab icons are generated into `main/narsil/belly_tab_icons.c` by `scripts/narsil_tab_icons.py` (its docstring has the command) from `head/art/anduril-neutral.png` and the Octicons GitHub mark in `main/narsil/icons/`.
 
 The belly asks GitHub every minute while the tab is open and every five minutes otherwise, with one GraphQL request each time, far below GitHub's limit of 5,000 an hour.
 
@@ -586,3 +590,5 @@ Anduril is the desk-bot member of a small family. Each one works on its own.
 MIT, like Xiaozhi (see [`LICENSE`](../LICENSE)). In short: you can use, change, and share it freely, as long as the copyright notice goes with it. It comes with no warranty.
 
 Anduril's art was generated with Google Gemini, using Narsil's art as a style reference; where each image comes from is described in [`head/README.md`](../head/README.md).
+
+The GitHub mark on the belly's GitHub tab comes from [Octicons](https://github.com/primer/octicons) (MIT, Copyright GitHub Inc.); its license is in [`main/narsil/icons/LICENSE-octicons`](../main/narsil/icons/LICENSE-octicons).
