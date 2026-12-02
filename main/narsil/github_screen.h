@@ -1,0 +1,13 @@
+#ifndef NARSIL_GITHUB_SCREEN_H_
+#define NARSIL_GITHUB_SCREEN_H_
+
+#include <lvgl.h>
+
+// The GitHub tab, in the dark palette of anduril-proxy: the owner's open pull requests
+// with their CI on the left, the chosen one's checks and comments on the right, and
+// merge or review behind a confirmation. It draws the client's snapshots and queues
+// requests; it never waits on the network. Both functions run with the LVGL lock held.
+void GitHubScreenCreate(lv_obj_t* page);
+void GitHubScreenShown(bool shown);
+
+#endif  // NARSIL_GITHUB_SCREEN_H_

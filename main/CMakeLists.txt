@@ -1029,7 +1029,12 @@ endif ()
 if (CONFIG_NARSIL_WEBOS_TV)
     list(APPEND SOURCES "narsil/webos_tv.cc" "narsil/webos_protocol.cc")
 endif ()
-if (CONFIG_NARSIL_WEBOS_TV)
+if (CONFIG_NARSIL_GITHUB)
+    list(APPEND SOURCES "narsil/github_protocol.cc" "narsil/github_client.cc"
+                        "narsil/github_screen.cc" "narsil/belly_tabs.cc"
+                        "narsil/belly_tab_icons.c")
+endif ()
+if (CONFIG_NARSIL_WEBOS_TV OR CONFIG_NARSIL_GITHUB)
     list(APPEND SOURCES "narsil/narsil_network.cc")
 endif ()
 if (CONFIG_USE_ESP_BLUFI_WIFI_PROVISIONING)

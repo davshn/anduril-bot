@@ -22,7 +22,9 @@
                 "CONFIG_ESP_HOSTED_MEMPOOL_PREFER_SPIRAM=y",
                 "CONFIG_NARSIL_HEAD_LINK=y",
                 "CONFIG_NARSIL_HEAD_LIGHT=y",
-                "CONFIG_NARSIL_WEBOS_TV=y"
+                "CONFIG_NARSIL_WEBOS_TV=y",
+                "CONFIG_NARSIL_GITHUB=y",
+                "CONFIG_NARSIL_BELLY_LANDSCAPE=y"
             ]
         },
         {
@@ -40,7 +42,9 @@
                 "CONFIG_ESP_HOSTED_MEMPOOL_PREFER_SPIRAM=y",
                 "CONFIG_NARSIL_HEAD_LINK=y",
                 "CONFIG_NARSIL_HEAD_LIGHT=y",
-                "CONFIG_NARSIL_WEBOS_TV=y"
+                "CONFIG_NARSIL_WEBOS_TV=y",
+                "CONFIG_NARSIL_GITHUB=y",
+                "CONFIG_NARSIL_BELLY_LANDSCAPE=y"
             ]
         }
     ]

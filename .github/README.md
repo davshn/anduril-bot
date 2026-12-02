@@ -28,6 +28,7 @@ It is **open source** firmware, released under the [MIT](#license) license, and 
   - [4. Join belly and head](#4-join-belly-and-head)
 - [Room light](#room-light)
 - [TV](#tv)
+- [GitHub tab](#github-tab)
 - [Logs](#logs)
 - [Wake word "Anduril" (test)](#wake-word-anduril-test)
 - [Syncing with Xiaozhi](#syncing-with-xiaozhi)
@@ -51,6 +52,7 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 - **She has a face.** Under the cube, Anduril floats gently up and down, blinks every few seconds (every third blink is a double one), and the gems on her hood pulse with amber light.
 - **Her face follows her body.** She makes the same face the belly shows: happy, sad, angry, surprised, thinking, loving, sleepy or calm. A blue dot shows above her while she listens and a green one while she speaks. When the belly goes quiet, the head dims to 20 % and keeps animating; it lights up again as soon as the belly is back.
 - **She runs the room light.** "Apaga la luz", "pon la luz roja", "baja el brillo": the belly tells the head, and the head sends the command to your Bluetooth bulbs. See [Room light](#room-light).
+- **She shows your pull requests.** The belly's screen has tabs: her face, and GitHub, with your open pull requests and their CI. From the touchscreen you can open one, see its checks and comments, and merge it after a confirmation. By voice, "¿cómo van mis PRs?" gets a summary. See [GitHub tab](#github-tab).
 - **She runs the TV.** "Apaga el televisor", "sube el volumen", "abre YouTube", "pon el HDMI 2": the belly talks to your LG webOS TV on the home network. See [TV](#tv).
 
 ### What she will do
@@ -402,6 +404,46 @@ To let Anduril turn the TV **on**, enable **Turn on via Wi-Fi** once in the TV's
 
 The belly's log prints `WebOsTv: TV …` at boot, `… LG webOS TV(s) on the network` after each search, `Waiting for the owner to accept on the TV` while pairing, and any error the TV returns.
 
+## GitHub tab
+
+The belly's screen is in landscape (800 × 480), with a rail of tabs on its left: Anduril's face opens her tab, the GitHub mark opens GitHub. Both follow the look of the owner's anduril-proxy app: her tab, with her face, the chat and the status bars as before, uses its light forest palette; the GitHub tab uses its dark one; and the rail takes the colors of the tab on screen.
+
+The GitHub tab lists, on the left, the open pull requests in all the repositories you own, yours and other people's (such as Dependabot's), newest first, each with a dot for its CI: teal when it passed, red when it failed, amber while it runs, grey without CI or when GitHub does not say.
+
+- Tap a pull request to see, on the right, its checks, its last comments and reviews, and whether it can be merged. **Merge** appears when GitHub says it has no conflicts; **Aprobar** and **Pedir cambios** appear only on pull requests that someone else opened, because GitHub does not let an author review their own.
+- Every action asks first ("¿Hacer merge de #19 en anduril-bot? CI en verde."). Nothing is merged or reviewed by voice. A merge only goes through if the branch still ends at the commit you were looking at, and branch protection still applies: when either blocks a merge, the screen shows GitHub's reason.
+- "¿Cómo van mis PRs?" or "¿pasó el CI?" gets a spoken summary from the `self.github.get_status` tool, which only reads.
+- When you say "Andúril", the screen goes back to her face, so she is visible while she listens and speaks.
+- The rotation is LVGL's software rotation (`CONFIG_NARSIL_BELLY_LANDSCAPE`); if the screen shows upside down for the way the belly stands, choose the 270° rotation (`CONFIG_NARSIL_BELLY_ROTATION_270`). Touch follows it.
+- The tab icons are generated into `main/narsil/belly_tab_icons.c` by `scripts/narsil_tab_icons.py` (its docstring has the command) from `head/art/anduril-neutral.png` and the Octicons GitHub mark in `main/narsil/icons/`.
+
+The belly asks GitHub every minute while the tab is open and every five minutes otherwise, with one GraphQL request each time, far below GitHub's limit of 5,000 an hour.
+
+### Give the belly a GitHub token once
+
+1. On GitHub, open **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. Resource owner: your account. Repository access: **All repositories**, or the ones you want on the screen. Expiration: as long as you like; the robot stays at home.
+3. Repository permissions: **Pull requests: Read and write** and **Contents: Read and write** (merge and reviews need them), **Commit statuses: Read** and **Actions: Read**. Metadata is read-only and added by GitHub. Fine-grained tokens have no **Checks** permission (GitHub gives it only to GitHub Apps), so the tab reads the CI from your GitHub Actions workflow runs and commit statuses instead.
+4. Save the token in `%USERPROFILE%\.anduril-secrets\github-token.txt`, outside this repository. **It never goes into the repository, a commit, an issue or a log.**
+5. With the belly connected to the PC, run:
+
+   ```powershell
+   .\scripts\provision-github-token.ps1 -Port COM5
+   ```
+
+   It prints `The belly answered: github token saved.` The belly keeps the token in its NVS and never prints it. `-Erase` removes it.
+
+The token survives restarts and [app-only updates](#flash-the-belly). A full flash of `merged-binary.bin` at `0x0` or an erase clears it: run the script again after one. Without a token, the tab says so.
+
+### Limits
+
+- **Up to 20 pull requests, five comments and 20 checks** per pull request; long titles and comments are cut.
+- **CI from GitHub Actions and commit statuses only.** Checks that another app reports (not Actions, not a commit status) cannot be read with a fine-grained token: when GitHub gives no CI state at all, the dot is grey and the detail says "CI sin datos".
+- **Text uses the screen's font**, which may lack some characters, such as emoji, in titles.
+- **The token is stored without encryption** in the belly's flash. Anyone with the belly and a USB cable could read it; revoke it on GitHub if the belly is lost.
+
+The belly's log prints `GitHub token loaded` at boot, `N open pull request(s)` after each refresh, `Merged #N en owner/repo` after a merge, and a short reason when GitHub refuses something. It never prints the token.
+
 ## Logs
 
 esptool does not open a serial monitor. Any serial terminal at 115200 baud on the board's COM port shows the boot log, or run ESP-IDF's monitor through the serial bridge that ships next to `esptool.exe`:
@@ -548,3 +590,5 @@ Anduril is the desk-bot member of a small family. Each one works on its own.
 MIT, like Xiaozhi (see [`LICENSE`](../LICENSE)). In short: you can use, change, and share it freely, as long as the copyright notice goes with it. It comes with no warranty.
 
 Anduril's art was generated with Google Gemini, using Narsil's art as a style reference; where each image comes from is described in [`head/README.md`](../head/README.md).
+
+The GitHub mark on the belly's GitHub tab comes from [Octicons](https://github.com/primer/octicons) (MIT, Copyright GitHub Inc.); its license is in [`main/narsil/icons/LICENSE-octicons`](../main/narsil/icons/LICENSE-octicons).
