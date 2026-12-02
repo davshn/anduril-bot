@@ -1268,13 +1268,15 @@ menu "Narsil"
         depends on NARSIL_HEAD_LINK
         default 5
 
-    config NARSIL_MAGIC_HOME
-        bool "Room light: Magic Home over the home network"
+    config NARSIL_HEAD_LIGHT
+        bool "Room light: Bluetooth bulbs through the head"
+        depends on NARSIL_HEAD_LINK
         default n
         help
-            Offer MCP tools that find the owner's Magic Home (Zengge) light on
-            the local network and turn it on and off, change its color and its
-            brightness, over the local protocol the flux_led library uses.
+            Offer MCP tools that turn the owner's FastCon (BRMesh) Bluetooth
+            bulbs on and off and change their color and brightness. The belly
+            sends each command down the head link, and the head sends it to
+            the bulbs over Bluetooth.
 
     config NARSIL_WEBOS_TV
         bool "LG webOS TV over the home network"

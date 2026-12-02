@@ -6,6 +6,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <deque>
 #include <mutex>
 #include <string>
 
@@ -24,9 +25,13 @@ constexpr TickType_t kPollPeriod = pdMS_TO_TICKS(100);
 constexpr TickType_t kRepeatPeriod = pdMS_TO_TICKS(5000);
 constexpr const char* kBasePose = "parada";
 constexpr int kBaseStage = 1;
+constexpr size_t kMaxLightLines = 8;
 
 std::mutex emotion_mutex;
 std::string emotion = "neutral";
+
+std::mutex light_mutex;
+std::deque<std::string> light_lines;
 
 std::string CurrentEmotion() {
     std::lock_guard<std::mutex> lock(emotion_mutex);
@@ -34,6 +39,18 @@ std::string CurrentEmotion() {
 }
 
 void Send(const std::string& line) { uart_write_bytes(kUart, line.data(), line.size()); }
+
+void SendLightLines() {
+    std::deque<std::string> pending;
+    {
+        std::lock_guard<std::mutex> lock(light_mutex);
+        pending.swap(light_lines);
+    }
+    for (const std::string& body : pending) {
+        ESP_LOGI(TAG, "Head: light %s", body.c_str());
+        Send(HeadLine(body));
+    }
+}
 
 void HeadLinkTask(void*) {
     HeadHelloDetector hello;
@@ -73,6 +90,7 @@ void HeadLinkTask(void*) {
             last_sent = now;
             send_now = false;
         }
+        SendLightLines();
         vTaskDelay(kPollPeriod);
     }
 }
@@ -82,6 +100,15 @@ void HeadLinkTask(void*) {
 void HeadLinkSetEmotion(const char* value) {
     std::lock_guard<std::mutex> lock(emotion_mutex);
     emotion = value == nullptr ? "" : value;
+}
+
+bool HeadLinkSendLight(const std::string& body) {
+    std::lock_guard<std::mutex> lock(light_mutex);
+    if (light_lines.size() >= kMaxLightLines) {
+        return false;
+    }
+    light_lines.push_back(body);
+    return true;
 }
 
 void StartHeadLink() {

@@ -158,7 +158,7 @@ The belly offers tools to the model over MCP: its volume and screen brightness a
 
 The server also adds a few example turns in Chinese to show Claude how to use `direct_answer`; Anduril's prompt keeps her answers in Spanish.
 
-The image's prompt template tells Claude to call a tool only when the request "clearly matches" it and names Home Assistant tools for devices, which this server does not have. With it, Claude answered "configura la luz" by asking which lights instead of using the belly's setup tool. So the `Dockerfile` also rewrites that template's tool rules in `narsil-prompt.txt`: the room light maps to `self_light_*`, the TV to `self_tv_*`, there is exactly one of each, and "configura" means the setup tool with action `list`. A pull and `docker compose up -d --build` apply it; `data/.config.yaml` does not change.
+The image's prompt template tells Claude to call a tool only when the request "clearly matches" it and names Home Assistant tools for devices, which this server does not have. With it, Claude answered "configura la luz" by asking which lights instead of using the belly's tools. So the `Dockerfile` also rewrites that template's tool rules in `narsil-prompt.txt`: the room light maps to `self_light_*`, the TV to `self_tv_*`, there is exactly one of each, "configura" the TV means its setup tool with action `list`, and the light needs no setup. A pull and `docker compose up -d --build` apply it; `data/.config.yaml` does not change.
 
 To turn the tools on in a server set up before them, add to `data/.config.yaml`:
 
@@ -184,10 +184,10 @@ docker compose logs xiaozhi-esp32-server 2>&1 | grep -E "intent成功|客户端�
 | --- | --- |
 | `初始化组件: intent成功 function_call` | At start: tools are on. `nointent` means the `Intent` change is missing. |
 | `客户端设备支持的工具数量: N` | The belly connected and sent N tools (one line per page of its list). |
-| `当前支持的函数列表: [...]` | Every tool the server can use for this belly; it must name `self_light_set`, `self_light_setup`, `self_tv_control`… |
+| `当前支持的函数列表: [...]` | Every tool the server can use for this belly; it must name `self_light_set`, `self_light_get_status`, `self_tv_control`… |
 | `Claude tools (N): …` | One line per question: the tools sent to Claude with it. |
-| `Claude calls self_light_setup` | Claude chose a tool. |
-| `发送客户端mcp工具调用请求: self.light.setup，参数: {…}` | The server passed the call to the belly ("sending the client's MCP tool call"). |
+| `Claude calls self_light_set` | Claude chose a tool. |
+| `发送客户端mcp工具调用请求: self.light.set，参数: {…}` | The server passed the call to the belly ("sending the client's MCP tool call"). |
 | `LLM 处理出错` / `工具调用超时或异常` | The request to Claude failed, or the belly did not answer a tool call in time. |
 
 ### Updating

@@ -50,7 +50,7 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 - **She talks.** Say the wake word, "Hi ESP", and ask her anything in Spanish. On your own server, Claude answers and an Edge voice (`es-MX-DaliaNeural`) says it.
 - **She has a face.** Under the cube, Anduril floats gently up and down, blinks every few seconds (every third blink is a double one), and the gems on her hood pulse with amber light.
 - **Her face follows her body.** She makes the same face the belly shows: happy, sad, angry, surprised, thinking, loving, sleepy or calm. A blue dot shows above her while she listens and a green one while she speaks. When the belly goes quiet, the head dims to 20 % and keeps animating; it lights up again as soon as the belly is back.
-- **She runs the room light.** "Apaga la luz", "pon la luz en azul", "baja el brillo": the belly talks to your Magic Home light controller on the home network. See [Room light](#room-light).
+- **She runs the room light.** "Apaga la luz", "pon la luz roja", "baja el brillo": the belly tells the head, and the head sends the command to your Bluetooth bulbs. See [Room light](#room-light).
 - **She runs the TV.** "Apaga el televisor", "sube el volumen", "abre YouTube", "pon el HDMI 2": the belly talks to your LG webOS TV on the home network. See [TV](#tv).
 
 ### What she will do
@@ -185,7 +185,7 @@ To build in about 16 minutes instead, copy the repository into the container's o
 ```powershell
 docker run --rm -v ${PWD}:/src -e HOME=/tmp -e IDF_GIT_SAFE_DIR=/project `
   espressif/idf:release-v6.1 `
-  sh -c 'mkdir /project && tar -C /src --exclude=./build --exclude=./managed_components -cf - . | tar -C /project -xf - && cd /project && python scripts/build.py waveshare/esp32-p4-wifi6-touch-lcd -c narsil.json --name esp32-p4-wifi6-touch-lcd-4.3 --language es-ES && mkdir -p /src/build && cp build/merged-binary.bin /src/build/'
+  sh -c 'mkdir /project && tar -C /src --exclude=./build --exclude=./managed_components -cf - . | tar -C /project -xf - && cd /project && python scripts/build.py waveshare/esp32-p4-wifi6-touch-lcd -c narsil.json --name esp32-p4-wifi6-touch-lcd-4.3 --language es-ES && mkdir -p /src/build && cp build/merged-binary.bin build/xiaozhi.bin /src/build/'
 ```
 
 #### Flash the belly
@@ -193,6 +193,15 @@ docker run --rm -v ${PWD}:/src -e HOME=/tmp -e IDF_GIT_SAFE_DIR=/project `
 ```powershell
 & $esptool --port COM5 write-flash 0x0 build/merged-binary.bin
 ```
+
+This writes everything: it erases the Wi-Fi, the OTA URL and the TV pairing, and rewrites the assets with the stock wake word. To update only the firmware of a belly that already runs, keeping all of that, write the app alone (`build/xiaozhi.bin`, also in the `narsil-belly_…` CI artifact):
+
+```powershell
+& $esptool --port COM5 write-flash 0x20000 build/xiaozhi.bin
+& $esptool --port COM5 erase-region 0xd000 0x2000
+```
+
+The first command writes the app slot `ota_0`. The second clears `otadata`, which only records which of the two app slots started last, so the belly starts from `ota_0` even after an update over the air. NVS (`0x9000`) and the assets (`0x1000000`) stay as they were. Both layouts below put `ota_0` at `0x20000`.
 
 If the board does not answer, hold **BOOT**, press **RESET**, release **BOOT**, and try again.
 
@@ -214,7 +223,7 @@ A belly flashed before this layout needs one full erase and flash, because an up
 & $esptool --port COM5 write-flash 0x0 build/merged-binary.bin
 ```
 
-The erase clears everything the belly saved, so do the [first boot](#first-boot) again: Wi-Fi, the OTA URL in the **Advanced** tab, and then the [room light](#room-light) and the [TV](#tv) setup. Updates over the air work as before after that, with the larger slots.
+The erase clears everything the belly saved, so do the [first boot](#first-boot) again: Wi-Fi, the OTA URL in the **Advanced** tab, and then the [TV](#tv) setup. Updates over the air work as before after that, with the larger slots.
 
 #### First boot
 
@@ -241,6 +250,12 @@ docker run --rm -v ${PWD}:/project -w /project/head -e HOME=/tmp -e IDF_GIT_SAFE
 
 ```powershell
 & $esptool --port COM6 write-flash 0x0 head/build/merged-binary.bin
+```
+
+This erases the [light's key](#give-the-head-the-lights-key-once). To update a head that already runs, keeping the key, write the app alone (`head/build/narsil-head.bin`, also in the `narsil-head_…` CI artifact):
+
+```powershell
+& $esptool --port COM6 write-flash 0x10000 head/build/narsil-head.bin
 ```
 
 #### Check the alignment
@@ -306,36 +321,53 @@ If the head dims 15 seconds after every boot, swap the two data wires. The belly
 
 ## Room light
 
-Anduril turns on and off the light of one room, changes its color and its brightness. The light is a Magic Home (Zengge) Wi-Fi controller, the kind the Magic Home app controls; the belly speaks to it directly on your home network, with the local protocol of the [flux_led](https://github.com/Danielhiversen/flux_led) library that Home Assistant uses. No cloud account, no Home Assistant and no new app are involved.
+Anduril turns the room's light on and off and changes its color and brightness. The light is five FastCon (BRMesh) Bluetooth bulbs, the kind the BRMesh app and a Magic Home "Gateway" control. The bulbs listen for short Bluetooth advertisements, so they need no pairing and no network: the belly sends each command to the head over the [head link](#4-join-belly-and-head), and the head's ESP32-S3, which has its own Bluetooth, sends it to all five bulbs at once. No cloud account, no gateway and no app are involved.
 
-It needs your own voice server from [step 1](#1-choose-her-voice-server), with its tools on (`Intent: function_call`, see [the server's README](../server/README.md#the-bellys-tools-such-as-the-room-light)). A server set up before this feature needs that change once.
+It needs your own voice server from [step 1](#1-choose-her-voice-server), with its tools on (`Intent: function_call`, see [the server's README](../server/README.md#the-bellys-tools-such-as-the-room-light)), and the head joined to the belly.
 
-### Set it up once
+### Give the head the light's key once
 
-The belly finds every Magic Home device on your network by itself, but it must not touch the lights of other rooms, so you tell it once which device is this room's light:
+The bulbs only obey commands sealed with the mesh key of your BRMesh network, four bytes the app chose when you set the bulbs up. The key is a secret: anyone near your home who has it can control the bulbs. **It never goes into this repository, a commit, an issue or a log.** Keep it in a file of your own, outside the repository:
 
-1. Say "Hi ESP" and then "configura la luz del cuarto".
-2. Anduril makes the devices she found blink one at a time and asks whether that is the one. Answer "sí" when your room's lights blink.
-3. She saves the choice in the belly; it survives restarts and changes of the light's IP address.
+1. Put the key, as 8 hexadecimal digits on one line, in `%USERPROFILE%\.anduril-secrets\fastcon-key.txt`.
+2. With the head running this firmware and connected to the PC, run:
 
-"Olvida la luz" clears the choice, for example after you replace the controller.
+   ```powershell
+   .\head\tools\provision-light-key.ps1 -Port COM6
+   ```
+
+   It prints `The head saved the light key.` The head keeps the key in its NVS and never prints it.
+
+The head keeps the key across restarts and [app-only updates](#flash-the-head). A full flash of `merged-binary.bin` at `0x0` or an erase clears it: run the script again after one. Until the head has a key, its log prints `no light key: ignoring …` for each command.
 
 ### Use it
 
 - "Enciende la luz" / "apaga la luz".
-- "Pon la luz en azul": rojo, verde, azul, amarillo, naranja, morado, lila, rosado, fucsia, cian, turquesa, celeste and blanco, plus blanco cálido and blanco frío on controllers with white channels. A color keeps the brightness the light had.
+- "Pon la luz roja": rojo, verde, azul, amarillo, naranja, morado, lila, rosado, fucsia, cian, turquesa, celeste and blanco, plus blanco cálido and blanco frío. A color keeps the brightness.
 - "Pon el brillo al 30 %", "baja el brillo", "sube el brillo".
-- "¿Está prendida la luz?": she reads its state.
+- "¿Cómo está la luz?": she says what she sent last.
 
 ### Limits
 
-- **Only while the belly is on and on the same network as the light.** The voice server is in the cloud; the light is controlled from the belly, at home.
-- **One room, one device.** Every bulb wired to that controller follows it together; other Magic Home devices are left alone.
-- **Supported controllers.** The usual RGB, RGBW and RGBCW controllers and bulbs, which the flux_led library calls the 8-byte and 9-byte LEDENET protocols. The newest RGBCW bulbs (model `0x35` with firmware 10 or later), addressable strips, switches and sockets are not supported yet: "¿cómo está la luz?" tells you the model and whether it is supported.
-- **She confirms the order, not the result.** The belly sends the command in the background so she keeps listening, and answers right away. If the light was unplugged, the next "¿cómo está la luz?" says that it did not answer.
-- **The home network must allow it.** The belly finds the light with a UDP broadcast to port 48899 and controls it over TCP port 5577. A guest network or "client isolation" on the router blocks both.
+- **Nothing confirms the result.** The bulbs do not answer the sender, so she says she sent the command, not that the light changed. If the head is unplugged or off, the command is lost and nothing tells the belly.
+- **The head must be on and joined to the belly.** The light is controlled from the head, at home; the voice server is in the cloud.
+- **All bulbs together.** Every command goes to the whole group, the way the app's "all" switch does. Single bulbs, scenes and effects are not offered.
+- **"¿Cómo está la luz?" is a memory, not a reading.** The bulbs do not report their state, so the belly remembers its last command since it started. Changes made with the app or a wall switch are not seen.
+- **The head forgets the brightness when it restarts.** Until the next brightness command, "enciende la luz" and colors go to full brightness, even if "¿cómo está la luz?" still says the old one.
 
-The belly's log (see [Logs](#logs)) prints `MagicHome: Room light …` at boot, `Tool self.light.…` each time Claude uses a light tool, and the model, firmware and power of the light after each command. After each search it prints `Discovery: N packet(s) sent to 255.255.255.255 and <your subnet broadcast> from port 48899, N reply(ies), N Magic Home device(s)`, plus any answer it did not understand. Replies but no device mean something else answered on port 48899; no replies at all mean the controller is not on this network (a Bluetooth-only Magic Home device, another Wi-Fi network, or a router that blocks broadcasts between devices).
+The belly's log (see [Logs](#logs)) prints `Room light through the head` at boot, `Tool self.light.…` each time Claude uses a light tool, and `Head: light N1,L,…` for each line it sends. The head's log prints `light key loaded` at boot and `sent <command> to all bulbs (seq NN): a bulb echoed it` after each command. The bulbs repeat each command they accept to each other; "no echo heard" means none of them was heard repeating it, which usually means the key is wrong or the bulbs are out of reach.
+
+### Head link light lines
+
+The belly sends the light as one more line type of the [head link](../head/README.md#uart-link), `$N1,L,<command>*XX`:
+
+| Line                          | Meaning                                                   |
+| ----------------------------- | --------------------------------------------------------- |
+| `$N1,L,on*XX`                 | On, at the last brightness                                |
+| `$N1,L,off*XX`                | Off                                                       |
+| `$N1,L,bri,<0-100>*XX`        | Brightness in percent; 0 turns the light off              |
+| `$N1,L,rgb,<rrggbb>*XX`       | A color, in hexadecimal, at the last brightness           |
+| `$N1,L,white,<0-255>,<0-255>*XX` | Warm and cool white channels, at the last brightness   |
 
 ## TV
 
@@ -481,7 +513,7 @@ Anduril is open source and contributions are welcome: open an issue or a pull re
 The host tests run on the PC, with no board:
 
 ```powershell
-# Build scripts, the wake word script, both sides of the head link, and the room light's protocol
+# Build scripts, the wake word script, both sides of the head link, and the room light's lines and FastCon encoder
 docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
   python3 -m unittest discover -s scripts/tests -v
 
@@ -491,9 +523,9 @@ python -m unittest discover -s server/tests -v
 
 The head's animation tests, its art pipeline, and a way to render the animation to a video without the hardware are in [`head/README.md`](../head/README.md).
 
-- `head/`: the head's firmware. `main/anduril.c` composes each frame from the layers in `main/anduril.bin`; `main/link_proto.c` parses the belly's lines and `main/head_link.c` reads them from UART1; `main/main.c` drives the panel.
+- `head/`: the head's firmware. `main/anduril.c` composes each frame from the layers in `main/anduril.bin`; `main/link_proto.c` parses the belly's lines and `main/head_link.c` reads them from UART1; `main/main.c` drives the panel; `main/fastcon.c` encodes the bulbs' frames and `main/light.c` sends them over Bluetooth.
 - `head/art/` and `head/tools/make-anduril.py`: Anduril's two drawings and the script that turns them into `anduril.bin`.
-- `main/narsil/`: the belly's side of the head link, and the room light (`magic_home_protocol.cc` builds and reads the Magic Home frames; `magic_home.cc` finds the light, talks to it and offers the MCP tools).
+- `main/narsil/`: the belly's side of the head link, and the room light (`light_protocol.cc` turns a request into head link lines; `head_light.cc` offers the MCP tools).
 - `main/boards/waveshare/esp32-p4-wifi6-touch-lcd/narsil.json`: the belly's build variants.
 - `scripts/narsil_wake_word.py`: the "Anduril" wake word images.
 - `server/`: the voice server's deploy, its Claude provider, and its tests.

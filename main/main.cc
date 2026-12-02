@@ -11,8 +11,8 @@
 #ifdef CONFIG_NARSIL_HEAD_LINK
 #include "narsil/head_link.h"
 #endif
-#ifdef CONFIG_NARSIL_MAGIC_HOME
-#include "narsil/magic_home.h"
+#ifdef CONFIG_NARSIL_HEAD_LIGHT
+#include "narsil/head_light.h"
 #endif
 #ifdef CONFIG_NARSIL_WEBOS_TV
 #include "narsil/webos_tv.h"
@@ -36,8 +36,8 @@ extern "C" void app_main(void)
 #ifdef CONFIG_NARSIL_HEAD_LINK
     StartHeadLink();
 #endif
-#ifdef CONFIG_NARSIL_MAGIC_HOME
-    StartMagicHome();
+#ifdef CONFIG_NARSIL_HEAD_LIGHT
+    StartHeadLight();
 #endif
 #ifdef CONFIG_NARSIL_WEBOS_TV
     StartWebOsTv();

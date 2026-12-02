@@ -1,9 +1,9 @@
 """Guard the Anduril belly's network tasks against touching lwIP before the network exists.
 
-The room-light and TV modules start from app_main, before Application::Initialize
+The TV module starts from app_main, before Application::Initialize
 brings the network stack up. A socket opened then asserts in lwIP ("Invalid mbox")
-and the belly boot-loops, so every task these modules create must first wait for
-the network, and their Start functions must not use the network themselves.
+and the belly boot-loops, so every task it creates must first wait for the
+network, and its Start function must not use the network itself.
 """
 
 import re
@@ -12,7 +12,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 MODULES = {
-    "main/narsil/magic_home.cc": "StartMagicHome",
     "main/narsil/webos_tv.cc": "StartWebOsTv",
 }
 NETWORK_CALLS = re.compile(
