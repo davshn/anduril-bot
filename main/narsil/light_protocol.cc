@@ -99,7 +99,49 @@ constexpr NamedColor kNamedColors[] = {
     {"cyan", Rgb(0, 255, 255)},
     {"turquesa", Rgb(0, 255, 180)},
     {"celeste", Rgb(80, 180, 255)},
+    {"verde menta", Rgb(60, 255, 150)},
+    {"menta", Rgb(60, 255, 150)},
+    {"verde agua", Rgb(0, 255, 170)},
+    {"aguamarina", Rgb(60, 255, 200)},
+    {"verde lima", Rgb(150, 255, 0)},
+    {"verde limon", Rgb(150, 255, 0)},
+    {"lima", Rgb(150, 255, 0)},
+    {"verde claro", Rgb(100, 255, 100)},
+    {"verde oscuro", Rgb(0, 120, 0)},
+    {"verde esmeralda", Rgb(0, 200, 80)},
+    {"esmeralda", Rgb(0, 200, 80)},
+    {"verde oliva", Rgb(110, 130, 0)},
+    {"oliva", Rgb(110, 130, 0)},
+    {"azul claro", Rgb(100, 170, 255)},
+    {"azul cielo", Rgb(80, 180, 255)},
+    {"azul rey", Rgb(30, 60, 255)},
+    {"azul oscuro", Rgb(0, 0, 140)},
+    {"azul marino", Rgb(0, 0, 120)},
+    {"indigo", Rgb(75, 0, 200)},
+    {"anil", Rgb(75, 0, 200)},
+    {"rojo oscuro", Rgb(150, 0, 0)},
+    {"granate", Rgb(130, 0, 30)},
+    {"vino", Rgb(120, 0, 40)},
+    {"carmesi", Rgb(220, 0, 50)},
+    {"coral", Rgb(255, 90, 70)},
+    {"salmon", Rgb(255, 120, 100)},
+    {"durazno", Rgb(255, 150, 90)},
+    {"melocoton", Rgb(255, 150, 90)},
+    {"naranja oscuro", Rgb(255, 70, 0)},
+    {"dorado", Rgb(255, 170, 0)},
+    {"oro", Rgb(255, 170, 0)},
+    {"ambar", Rgb(255, 140, 0)},
+    {"mostaza", Rgb(220, 170, 0)},
+    {"amarillo claro", Rgb(255, 240, 100)},
+    {"lavanda", Rgb(190, 140, 255)},
+    {"morado oscuro", Rgb(90, 0, 160)},
+    {"rosa claro", Rgb(255, 150, 200)},
+    {"rosa pastel", Rgb(255, 150, 200)},
+    {"rosa fuerte", Rgb(255, 20, 120)},
+    {"rosa chicle", Rgb(255, 80, 170)},
     {"blanco", White()},
+    {"blanco neutro", White()},
+    {"blanco natural", White()},
     {"white", White()},
     {"blanco calido", Warm()},
     {"calido", Warm()},
@@ -159,18 +201,20 @@ std::optional<Color> ParseColor(std::string_view text) {
 Plan PlanRequest(const Request& request) {
     Plan plan;
     if (request.power != "" && request.power != "on" && request.power != "off") {
-        plan.error = "power must be \"on\", \"off\" or \"\".";
+        plan.error = "No entendí si encender o apagar la luz.";
         return plan;
     }
     if (request.brightness < -1 || request.brightness > 100) {
-        plan.error = "brightness must be 0-100, or -1 to keep it.";
+        plan.error = "El brillo va de 0 a 100 por ciento.";
         return plan;
     }
     std::optional<Color> color;
-    if (!Trim(request.color).empty()) {
-        color = ParseColor(request.color);
+    std::string_view color_text = Trim(request.color);
+    if (!color_text.empty()) {
+        color = ParseColor(color_text);
         if (!color) {
-            plan.error = "Unknown color \"" + request.color + "\": use a color name or #RRGGBB.";
+            plan.error = "No conozco el color " + std::string(color_text) +
+                         ". Prueba con otro parecido de la lista o con su código #RRGGBB.";
             return plan;
         }
     }
@@ -188,7 +232,8 @@ Plan PlanRequest(const Request& request) {
         plan.lines.push_back("N1,L,on");
     }
     if (plan.lines.empty()) {
-        plan.error = "Nothing to change: give power, color or brightness.";
+        plan.error =
+            "No dijiste qué cambiar de la luz: encenderla, apagarla, el color o el brillo.";
     }
     return plan;
 }

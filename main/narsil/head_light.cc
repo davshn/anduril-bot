@@ -38,16 +38,16 @@ ToolResult SetLight(const PropertyList& properties) {
     }
     for (const std::string& line : plan.lines) {
         if (!HeadLinkSendLight(line)) {
-            return std::unexpected(std::string("The head link is busy; try again in a moment."));
+            return std::unexpected(
+                std::string("La cabeza está ocupada con otras órdenes de luz; inténtalo en un "
+                            "momento."));
         }
     }
     {
         std::lock_guard<std::mutex> lock(status_mutex);
         status = head_light::Apply(status, request);
     }
-    return std::string(
-        "Sent to the robot's head, which passes it to the room light over Bluetooth. The light "
-        "does not confirm it.");
+    return std::string("Enviado a la cabeza, que se lo pasa a la luz. La luz no lo confirma.");
 }
 
 ToolResult GetStatus(const PropertyList&) {
@@ -56,16 +56,16 @@ ToolResult GetStatus(const PropertyList&) {
     std::lock_guard<std::mutex> lock(status_mutex);
     if (!status.known) {
         cJSON_AddStringToObject(json, "note",
-                                "No light command sent since the belly started: the state is "
-                                "unknown. Assume brightness 100.");
+                                "No se mandó ninguna orden de luz desde que arrancó: no se sabe "
+                                "cómo está. Supón brillo 100.");
         return PrintAndFree(json);
     }
     cJSON_AddBoolToObject(json, "on", status.on);
     cJSON_AddNumberToObject(json, "brightness", status.brightness);
     cJSON_AddStringToObject(json, "color", status.color.c_str());
     cJSON_AddStringToObject(json, "note",
-                            "The last command sent, not a reading: the light does not report "
-                            "its state.");
+                            "Es la última orden enviada, no una lectura: la luz no informa su "
+                            "estado.");
     return PrintAndFree(json);
 }
 
@@ -79,8 +79,13 @@ void StartHeadLight() {
         "Use it for requests such as \"apaga la luz\", \"enciende la luz\", \"pon la luz roja\" "
         "or \"baja el brillo\"; never ask which light.\n"
         "power: \"on\", \"off\", or \"\" to leave it as it is.\n"
-        "color: \"\" to keep it, a color name (rojo, verde, azul, amarillo, naranja, morado, "
-        "lila, rosado, fucsia, cian, turquesa, celeste, blanco, blanco cálido, blanco frío) or "
+        "color: \"\" to keep it, a color name or #RRGGBB. Names: rojo, rojo oscuro, granate, "
+        "vino, carmesí, coral, salmón, durazno, naranja, naranja oscuro, ámbar, dorado, "
+        "mostaza, amarillo, amarillo claro, verde, verde claro, verde oscuro, verde lima, "
+        "verde menta, verde agua, verde esmeralda, verde oliva, aguamarina, turquesa, cian, "
+        "celeste, azul, azul claro, azul cielo, azul rey, azul oscuro, azul marino, índigo, "
+        "lavanda, lila, violeta, morado, morado oscuro, fucsia, rosado, rosa claro, rosa fuerte, "
+        "rosa chicle, blanco, blanco cálido, blanco frío. For any other color, pass its "
         "#RRGGBB. Setting a color turns the light on.\n"
         "brightness: 1-100 percent, 0 turns the light off, -1 keeps it. For \"sube el brillo\" "
         "or \"baja el brillo\", read the last brightness with self.light.get_status and move "
@@ -88,7 +93,7 @@ void StartHeadLight() {
         "The belly sends the command to the robot's head, which sends it to the bulbs over "
         "Bluetooth. Nothing confirms that the light changed (the head may be unplugged), so "
         "say that you sent it, for example \"Listo, se lo mandé a la luz\", never that the "
-        "light already changed.",
+        "light already changed. Errors come in Spanish, ready to say to the owner.",
         PropertyList({Property("power", kPropertyTypeString, std::string("")).SetMaxLength(8),
                       Property("color", kPropertyTypeString, std::string("")).SetMaxLength(32),
                       Property("brightness", kPropertyTypeInteger, -1, -1, 100)}),

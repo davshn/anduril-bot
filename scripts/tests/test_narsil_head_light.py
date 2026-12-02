@@ -187,6 +187,15 @@ static void ShowStatus(const char* name, const Status& status)
     std::printf("%s=%d,%d,%d,%s\n", name, status.known, status.on, status.brightness, status.color.c_str());
 }
 
+static void ShowError(const char* name, const char* power, const char* color, int brightness)
+{
+    Request request;
+    request.power = power;
+    request.color = color;
+    request.brightness = brightness;
+    std::printf("%s=%s\n", name, PlanRequest(request).error.c_str());
+}
+
 static Request Make(const char* power, const char* color, int brightness)
 {
     Request request;
@@ -219,6 +228,15 @@ int main()
     Show("brightness_101", "", "", 101);
     Show("brightness_minus_2", "", "", -2);
     Show("nothing", "", "", -1);
+    Show("mint", "", "verde menta", -1);
+    Show("navy_case", "", "Azul Marino", -1);
+    Show("gold", "", "dorado", -1);
+    Show("crimson_accent", "", "carmesí", -1);
+    Show("natural_white", "", "blanco natural", -1);
+    ShowError("error_unknown_color", "", "  plateado ", -1);
+    ShowError("error_bad_power", "dim", "", -1);
+    ShowError("error_brightness", "", "", 101);
+    ShowError("error_nothing", "", "", -1);
 
     Status status;
     ShowStatus("status_start", status);
@@ -295,6 +313,15 @@ BELLY_EXPECTED = {
     "brightness_101": "|error",
     "brightness_minus_2": "|error",
     "nothing": "|error",
+    "mint": "$N1,L,rgb,3cff96*37|",
+    "navy_case": "$N1,L,rgb,000078*67|",
+    "gold": "$N1,L,rgb,ffaa00*68|",
+    "crimson_accent": "$N1,L,rgb,dc0032*6E|",
+    "natural_white": "$N1,L,white,126,129*5B|",
+    "error_unknown_color": "No conozco el color plateado. Prueba con otro parecido de la lista o con su código #RRGGBB.",
+    "error_bad_power": "No entendí si encender o apagar la luz.",
+    "error_brightness": "El brillo va de 0 a 100 por ciento.",
+    "error_nothing": "No dijiste qué cambiar de la luz: encenderla, apagarla, el color o el brillo.",
     "status_start": "0,0,100,",
     "status_on": "1,1,100,",
     "status_red": "1,1,100,rojo",
@@ -311,14 +338,18 @@ def compile_and_run(compiler_env, default, source, suffix, flags, run_args=(), e
         raise unittest.SkipTest(f"requires a host compiler ({default})")
     with tempfile.TemporaryDirectory() as directory:
         driver = Path(directory) / f"driver{suffix}"
-        driver.write_text(source)
+        driver.write_text(source, encoding="utf-8")
         binary = Path(directory) / "driver"
         subprocess.run(
             [*compiler, "-Wall", "-Wextra", "-Werror", *flags, str(driver), "-o", str(binary)],
             check=True,
         )
         output = subprocess.run(
-            [str(binary), *run_args], check=True, capture_output=True, text=True, env=env
+            [str(binary), *run_args],
+            check=True,
+            capture_output=True,
+            encoding="utf-8",
+            env=env,
         ).stdout
     return dict(line.split("=", 1) for line in output.splitlines())
 

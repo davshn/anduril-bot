@@ -343,7 +343,8 @@ The head keeps the key across restarts and [app-only updates](#flash-the-head). 
 ### Use it
 
 - "Enciende la luz" / "apaga la luz".
-- "Pon la luz roja": rojo, verde, azul, amarillo, naranja, morado, lila, rosado, fucsia, cian, turquesa, celeste and blanco, plus blanco cálido and blanco frío. A color keeps the brightness.
+- "Pon la luz roja", "ponla verde menta": more than sixty Spanish color names, from rojo, verde and azul to granate, coral, dorado, verde menta, azul marino, lavanda and rosa chicle, plus blanco, blanco cálido and blanco frío. For a color without a name in the list, Claude sends its `#RRGGBB` code. A color keeps the brightness.
+- If something fails, such as an unknown color, the belly answers in Spanish, so she can say it as it is.
 - "Pon el brillo al 30 %", "baja el brillo", "sube el brillo".
 - "¿Cómo está la luz?": she says what she sent last.
 
