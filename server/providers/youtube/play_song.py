@@ -26,6 +26,7 @@ PLAY_TIMEOUT = 25
 LYRICS_TIMEOUT = 5
 MATCH_SECONDS = 2.0
 LOOSE_MATCH_SECONDS = 4.0
+FIRST_LINE_SPREAD_MS = 1500
 MAX_LINES = 400
 MAX_LINE_BYTES = 120
 MAX_PAYLOAD_BYTES = 16 * 1024
@@ -179,18 +180,36 @@ def compact_lyrics(lines):
     return "".join(out)
 
 
+def first_line_ms(entry):
+    """When the first sung line of an entry starts, or None without one."""
+    return next((stamp for stamp, text in parse_lrc(entry.get("lrc")) if text.strip()), None)
+
+
+def pick_version(entries):
+    """Among versions of the same length, the one whose first sung line starts when most of
+    them agree (within FIRST_LINE_SPREAD_MS); a tie keeps their order."""
+    starts = [first_line_ms(entry) for entry in entries]
+
+    def agreeing(i):
+        if starts[i] is None:
+            return 0
+        return sum(1 for start in starts if start is not None and abs(start - starts[i]) <= FIRST_LINE_SPREAD_MS)
+
+    return entries[max(range(len(entries)), key=lambda i: (agreeing(i), -i))]
+
+
 def choose(videos, entries):
     """The first video, in search order, with synced lyrics within MATCH_SECONDS of its length.
 
     Without one, the first video with lyrics within LOOSE_MATCH_SECONDS; without that, the
-    first video and no lyrics."""
+    first video and no lyrics. Several entries of that length pick one with pick_version."""
     for limit in (MATCH_SECONDS, LOOSE_MATCH_SECONDS):
         for video in videos:
             if video.get("duration") is None:
                 continue
-            best = min(entries, key=lambda e: abs(e["duration"] - video["duration"]), default=None)
-            if best and abs(best["duration"] - video["duration"]) <= limit:
-                return video, best
+            near = [e for e in entries if abs(e["duration"] - video["duration"]) <= limit]
+            if near:
+                return video, pick_version(near)
     return (videos[0] if videos else None), None
 
 

@@ -49,6 +49,17 @@ static uint16_t *frame;
 static lyrics_fonts_t fonts;
 static bool fonts_ok;
 
+_Static_assert(LYRICS_TEXT_MAX >= LINK_LYRIC_TEXT, "a lyric page must hold what the link carries");
+
+// The lyrics on screen, laid out once per view: pages[page_now] is current and, while sliding,
+// pages[page_now ^ 1] is the one that is leaving.
+static lyrics_page_t pages[2];
+static int page_now;
+static lyrics_view_t page_kind = LYRICS_OFF;
+static uint32_t page_views;
+static bool sliding;
+static int64_t slide_start;
+
 static bool on_sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *data, void *ctx)
 {
     BaseType_t woken = pdFALSE;
@@ -154,12 +165,43 @@ static void draw_dot(const char *voice)
     }
 }
 
-static void draw(const anduril_art_t *art, const head_state_t *state, uint32_t ms, bool test)
+// Lays out the lyrics when the view changes, and starts the slide when the line that was
+// waiting becomes the current one. A repeat of the view changes nothing; the next line arriving
+// after its view only joins the page.
+static void sync_lyrics(const head_state_t *state, int64_t now)
 {
-    if (fonts_ok && state->lyrics == LYRICS_LINE) {
-        lyrics_render(&fonts, state->lyrics_text, frame);
-    } else if (fonts_ok && state->lyrics == LYRICS_NOTE) {
-        lyrics_render_note(ms, frame);
+    if (!fonts_ok || state->lyrics == LYRICS_OFF) {
+        page_kind = LYRICS_OFF;
+        sliding = false;
+        return;
+    }
+    bool note = state->lyrics == LYRICS_NOTE;
+    if (page_kind == state->lyrics && page_views == state->lyrics_views) {
+        if (strcmp(state->lyrics_next, pages[page_now].next) != 0) {
+            lyrics_page_set(&fonts, note, state->lyrics_text, state->lyrics_next, &pages[page_now]);
+        }
+        return;
+    }
+    int old = page_now;
+    page_now ^= 1;
+    lyrics_page_set(&fonts, note, state->lyrics_text, state->lyrics_next, &pages[page_now]);
+    sliding = page_kind != LYRICS_OFF && page_views != state->lyrics_views &&
+              lyrics_page_follows(&pages[old], &pages[page_now]);
+    slide_start = now;
+    page_kind = state->lyrics;
+    page_views = state->lyrics_views;
+}
+
+static void draw(const anduril_art_t *art, const head_state_t *state, int64_t now, uint32_t ms, bool test)
+{
+    if (fonts_ok && state->lyrics != LYRICS_OFF) {
+        int64_t elapsed = (now - slide_start) / 1000;
+        sliding = sliding && elapsed < LYRICS_SLIDE_MS;
+        if (sliding) {
+            lyrics_render_slide(&fonts, &pages[page_now ^ 1], &pages[page_now], (uint32_t)elapsed, ms, frame);
+        } else {
+            lyrics_render_page(&fonts, &pages[page_now], ms, frame);
+        }
     } else {
         anduril_render(art, anduril_face_for_emotion(state->emotion), ms, frame);
     }
@@ -193,7 +235,7 @@ void app_main(void)
     head_state_t state = {.pose = "parada", .stage = 1, .voice = "idle", .emotion = "neutral", .light = {LIGHT_NONE}};
     face_init();
     boot_key_init();
-    draw(&art, &state, 0, true);
+    draw(&art, &state, 0, 0, true);
     backlight(100);
     ESP_LOGI(TAG, "alignment check: red square must appear top-left in the cube");
     ESP_LOGI(TAG, "animating Anduril");
@@ -264,6 +306,7 @@ void app_main(void)
                      state.lyrics != LYRICS_OFF ? ", Anduril instead of lyrics" : "");
             state.lyrics = LYRICS_OFF;
         }
-        draw(&art, &state, (uint32_t)((now - start) / 1000), now < square_until);
+        sync_lyrics(&state, now);
+        draw(&art, &state, now, (uint32_t)((now - start) / 1000), now < square_until);
     }
 }

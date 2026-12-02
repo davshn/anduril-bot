@@ -278,12 +278,55 @@ class ChooseTest(unittest.TestCase):
         video, entry = plugin.choose(self.videos, [{"duration": 228.5}, {"duration": 282.0}])
         self.assertEqual((video["id"], entry["duration"]), ("a", 282.0))
 
+    def test_same_length_versions_follow_the_largest_group_of_first_line_times(self):
+        def entry(entry_id, first_s, duration=282.0):
+            minutes, seconds = divmod(first_s, 60)
+            lrc = f"[00:00.50]\n[{int(minutes):02d}:{seconds:05.2f}]Primera línea inventada\n[59:00.00]Otra"
+            return {"id": entry_id, "duration": duration, "lrc": lrc}
+
+        entries = [entry(1, 73.4), entry(2, 139.5), entry(3, 228.8), entry(4, 139.6), entry(5, 140.4)]
+        video, chosen = plugin.choose(self.videos, entries)
+        self.assertEqual((video["id"], chosen["id"]), ("a", 2))
+        video, chosen = plugin.choose(self.videos, [entry(1, 73.4), entry(2, 139.5)])
+        self.assertEqual(chosen["id"], 1)
+        video, chosen = plugin.choose(self.videos, [entry(9, 10.0, 228.5), entry(1, 73.4), entry(2, 139.5), entry(4, 139.6)])
+        self.assertEqual((video["id"], chosen["id"]), ("a", 2))
+
     def test_loose_match_then_no_lyrics(self):
         video, entry = plugin.choose(self.videos, [{"duration": 232.5}])
         self.assertEqual((video["id"], entry["duration"]), ("b", 232.5))
         video, entry = plugin.choose(self.videos, [{"duration": 200.0}])
         self.assertEqual((video["id"], entry), ("a", None))
         self.assertEqual(plugin.choose([], []), (None, None))
+
+
+class SharedCasesTest(unittest.TestCase):
+    """The belly's track lookup (scripts/tests/test_narsil_track_lookup.py) runs the same file."""
+
+    cases = json.loads((Path(__file__).with_name("lyrics_cases.json")).read_text(encoding="utf-8"))
+
+    def test_title_cleanup(self):
+        for case in self.cases["clean_title"]:
+            with self.subTest(title=case["title"]):
+                self.assertEqual(
+                    plugin.clean_title(case["title"], case["channel"]), (case["artist"], case["track"])
+                )
+
+    def test_lrc_parsing(self):
+        for case in self.cases["parse_lrc"]:
+            with self.subTest(lrc=case["lrc"]):
+                self.assertEqual([list(line) for line in plugin.parse_lrc(case["lrc"])], case["lines"])
+
+    def test_compact_payload(self):
+        for case in self.cases["compact"]:
+            with self.subTest(lines=case["lines"]):
+                self.assertEqual(plugin.compact_lyrics([tuple(line) for line in case["lines"]]), case["payload"])
+
+    def test_entry_choice(self):
+        for case in self.cases["choose"]:
+            with self.subTest(entries=[e["id"] for e in case["entries"]], duration=case["duration"]):
+                _, entry = plugin.choose([{"id": "v", "duration": case["duration"]}], case["entries"])
+                self.assertEqual(entry["id"] if entry else None, case["chosen"])
 
 
 class PlaySongTest(unittest.TestCase):

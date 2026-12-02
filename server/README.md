@@ -234,10 +234,10 @@ It prints `YouTube search: 5 result(s)` for each search, or `YouTube search fail
 
 1. It searches YouTube's Music category for the song (artist and title when Claude knows them) and asks YouTube for the length of the top five videos.
 2. It turns the first title into artist and song ("Artist - Song (Official Video) [4K]" gives "Artist" and "Song"; a title without a dash takes the artist from the channel, without "VEVO" or "- Topic") and asks [LRCLIB](https://lrclib.net), a free lyrics database with no key, for time-synced lyrics: first the exact song and length, then a search.
-3. It plays the first video whose length is within 2 seconds of a synced version of the lyrics, or within 4 seconds if none is; otherwise the first video, without lyrics. A music video with a long intro has a different length from the song, so this keeps the lyrics in step.
+3. It plays the first video whose length is within 2 seconds of a synced version of the lyrics, or within 4 seconds if none is; otherwise the first video, without lyrics. A music video with a long intro has a different length from the song, so this keeps the lyrics in step. Among versions of that length it takes the one whose first sung line starts within 1.5 seconds of the most others, since a version that starts its lines late is usually the odd one out.
 4. It sends the lyrics to the belly, which keeps them in memory only, then asks the belly to cast the video.
 
-Claude gets back only what is playing and whether lyrics were found, never the lyrics themselves. Without synced lyrics, the head shows Anduril's face and she says there are none; plain lyrics are never shown, because nothing can keep them in step with the song. The plugin logs only counts and times, for example `Song: 5 video(s), 3 synced lyric(s), lyrics synced, 1450 ms`.
+Claude gets back only what is playing and whether lyrics were found, never the lyrics themselves. Without synced lyrics, the head shows Anduril's face and she says there are none; plain lyrics are never shown, because nothing can keep them in step with the song. The plugin logs only counts and times, for example `Song: 5 video(s), 3 synced lyric(s), lyrics synced, 1450 ms`. For the videos YouTube plays after the song, the belly asks LRCLIB itself with the same rules; the server is not involved (see [Music mode](../.github/README.md#music-mode)).
 
 A server set up before this needs `play_song` under `Intent.function_call.functions`, below `search_youtube`. A song costs 101 quota units (a search and a length lookup), so about 99 songs a day.
 

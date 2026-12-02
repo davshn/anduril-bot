@@ -60,6 +60,11 @@ static void show_lyrics(const char *name, int valid)
     printf("%s=%d,%d,%s\n", name, valid, (int)state.lyrics, state.lyrics_text);
 }
 
+static void show_next(const char *name, int valid)
+{
+    printf("%s=%d,%d,%s,%s\n", name, valid, (int)state.lyrics, state.lyrics_text, state.lyrics_next);
+}
+
 static void show_light(const char *name, int valid)
 {
     const light_cmd_t *l = &state.light;
@@ -165,6 +170,38 @@ int main(void)
     show_lyrics("lyrics_seq_view", feed(line("N1,Y,b,12,old")) + feed(line("N1,Y,b,22, line")));
     show_lyrics("lyrics_seq_reused_first_part", feed(line("N1,Y,b,12,new")));
     show_lyrics("lyrics_seq_reused_done", feed(line("N1,Y,b,22, view")));
+    show_next("next_off", feed(line("N1,Y,off")));
+    show_next("next_view_has_none", feed(line("N1,Y,c,11,Linea")));
+    show_next("next_complete", feed(line("N1,U,c,11,Siguiente")));
+    show_next("next_repeat_keeps_it", feed(line("N1,Y,c,11,Linea")));
+    show_next("next_new_view_has_none", feed(line("N1,Y,d,11,Otra")));
+    show_next("next_first_part", feed(line("N1,U,d,12,uno")));
+    show_next("next_second_part", feed(line("N1,U,d,22, dos")));
+    show_next("next_out_of_order", feed(line("N1,Y,e,11,E")) + feed(line("N1,U,e,22,b")) + feed(line("N1,U,e,12,a")));
+    show_next("next_commas", feed(line("N1,Y,f,11,F")) + feed(line("N1,U,f,11,Uno, dos, tres")));
+    show_next("next_longest_part", feed(line("N1,U,f,11,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")));
+    show_next("next_other_view_ignored", feed(line("N1,Y,g,11,G")) + feed(line("N1,U,h,11,x")));
+    show_next("next_reused_seq_forgets_parts", feed(line("N1,Y,h,11,H1")) + feed(line("N1,U,h,12,half")) +
+              feed(line("N1,Y,i,11,I")) + feed(line("N1,Y,h,11,H2")) + feed(line("N1,U,h,22, rest")));
+    show_next("next_empty_text", feed(line("N1,Y,j,11,J")) + feed(line("N1,U,j,11,")));
+    show_next("next_cleared_by_empty", feed(line("N1,Y,k,11,K")) + feed(line("N1,U,k,11,x")) + feed(line("N1,U,k,11,")));
+    show_next("next_with_note", feed(line("N1,Y,l,11,")) + feed(line("N1,U,l,11,Primera")));
+    show_next("next_off_clears_it", feed(line("N1,Y,off")));
+    show_next("next_after_off_ignored", feed(line("N1,U,l,11,x")));
+    show_next("next_bad_lines_setup", feed(line("N1,Y,m,11,M")) + feed(line("N1,U,m,11,keep")));
+    show_next("next_uppercase_seq", feed(line("N1,U,A,11,x")));
+    show_next("next_part_0", feed(line("N1,U,m,01,x")));
+    show_next("next_part_after_count", feed(line("N1,U,m,21,x")));
+    show_next("next_too_many_parts", feed(line("N1,U,m,15,x")));
+    show_next("next_no_comma", feed(line("N1,U,m,11x")));
+    show_next("next_no_text_field", feed(line("N1,U,m,11")));
+    show_next("next_tab", feed(line("N1,U,m,11,a\tb")));
+    show_next("next_off_is_not_a_view", feed(line("N1,U,off")));
+    show_next("next_empty_body", feed(line("N1,U,")));
+    show_next("next_seq_only", feed(line("N1,U,m")));
+    show_next("next_wrong_checksum", feed("$N1,U,m,11,x*00\n"));
+    show_next("next_part_too_long", feed(line("N1,U,m,11,aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")));
+    show("next_keeps_pose_and_voice", 0);
     printf("pose_index_parada=%d\n", link_pose_index("parada"));
     printf("pose_index_error=%d\n", link_pose_index("error"));
     printf("pose_index_unknown=%d\n", link_pose_index("dormida"));
@@ -192,6 +229,14 @@ static std::string Escape(const std::string& text) {
 static void Lyric(const char* name, char seq, const std::string& text) {
     std::string joined;
     for (const std::string& line : HeadLyricLines(seq, text)) {
+        joined += (joined.empty() ? "" : "|") + Escape(line);
+    }
+    std::printf("%s=%s\n", name, joined.c_str());
+}
+
+static void LyricNext(const char* name, char seq, const std::string& text) {
+    std::string joined;
+    for (const std::string& line : HeadLyricNextLines(seq, text)) {
         joined += (joined.empty() ? "" : "|") + Escape(line);
     }
     std::printf("%s=%s\n", name, joined.c_str());
@@ -258,6 +303,10 @@ int main() {
     Lyric("lyric_short", '3', "Primera l\xc3\xadnea inventada");
     Lyric("lyric_note", '4', "");
     Lyric("lyric_dollar_and_tab", '5', "Cuesta $5\tnada");
+    LyricNext("next_short", '3', "Segunda l\xc3\xadnea inventada");
+    LyricNext("next_empty", '3', "");
+    LyricNext("next_dollar_and_tab", '5', "Cuesta $5\tnada");
+    LyricNext("next_commas", '4', "Uno, dos, tres");
     std::printf("seq_after_0=%c\n", HeadNextLyricSeq('0'));
     std::printf("seq_after_9=%c\n", HeadNextLyricSeq('9'));
     std::printf("seq_after_a=%c\n", HeadNextLyricSeq('a'));
@@ -267,6 +316,10 @@ int main() {
     Lyric("split_no_space", '7', SPLIT_NO_SPACE);
     Lyric("split_too_long", '8', SPLIT_TOO_LONG);
     Lyric("split_spaced", '9', SPLIT_SPACED);
+    LyricNext("nsplit_words", '6', SPLIT_WORDS);
+    LyricNext("nsplit_no_space", '7', SPLIT_NO_SPACE);
+    LyricNext("nsplit_too_long", '8', SPLIT_TOO_LONG);
+    LyricNext("nsplit_spaced", '9', SPLIT_SPACED);
     return 0;
 }
 '''
@@ -363,6 +416,37 @@ HEAD_EXPECTED = {
     "lyrics_seq_view": "2,2,old line",
     "lyrics_seq_reused_first_part": "1,2,old line",
     "lyrics_seq_reused_done": "1,2,new view",
+    "next_off": "1,0,,",
+    "next_view_has_none": "1,2,Linea,",
+    "next_complete": "1,2,Linea,Siguiente",
+    "next_repeat_keeps_it": "1,2,Linea,Siguiente",
+    "next_new_view_has_none": "1,2,Otra,",
+    "next_first_part": "1,2,Otra,",
+    "next_second_part": "1,2,Otra,uno dos",
+    "next_out_of_order": "3,2,E,ab",
+    "next_commas": "2,2,F,Uno, dos, tres",
+    "next_longest_part": "1,2,F," + "a" * 50,
+    "next_other_view_ignored": "2,2,G,",
+    "next_reused_seq_forgets_parts": "5,2,H2,",
+    "next_empty_text": "2,2,J,",
+    "next_cleared_by_empty": "3,2,K,",
+    "next_with_note": "2,1,,Primera",
+    "next_off_clears_it": "1,0,,",
+    "next_after_off_ignored": "1,0,,",
+    "next_bad_lines_setup": "2,2,M,keep",
+    "next_uppercase_seq": "0,2,M,keep",
+    "next_part_0": "0,2,M,keep",
+    "next_part_after_count": "0,2,M,keep",
+    "next_too_many_parts": "0,2,M,keep",
+    "next_no_comma": "0,2,M,keep",
+    "next_no_text_field": "0,2,M,keep",
+    "next_tab": "0,2,M,keep",
+    "next_off_is_not_a_view": "0,2,M,keep",
+    "next_empty_body": "0,2,M,keep",
+    "next_seq_only": "0,2,M,keep",
+    "next_wrong_checksum": "0,2,M,keep",
+    "next_part_too_long": "0,2,M,keep",
+    "next_keeps_pose_and_voice": "0,error,3,idle",
     "pose_index_parada": "0",
     "pose_index_error": "4",
     "pose_index_unknown": "-1",
@@ -436,6 +520,10 @@ BELLY_EXPECTED.update(
         "lyric_short": framed("N1,Y,3,11,Primera línea inventada"),
         "lyric_note": framed("N1,Y,4,11,"),
         "lyric_dollar_and_tab": framed("N1,Y,5,11,Cuesta S5 nada"),
+        "next_short": framed("N1,U,3,11,Segunda línea inventada"),
+        "next_empty": "",
+        "next_dollar_and_tab": framed("N1,U,5,11,Cuesta S5 nada"),
+        "next_commas": framed("N1,U,4,11,Uno, dos, tres"),
         "seq_after_0": "1",
         "seq_after_9": "a",
         "seq_after_a": "b",
@@ -445,7 +533,7 @@ BELLY_EXPECTED.update(
 )
 
 
-def lyric_parts(value):
+def lyric_parts(value, kind="Y"):
     parts = []
     for line in value.split("|"):
         assert line.endswith("\\n"), line
@@ -453,8 +541,8 @@ def lyric_parts(value):
         assert len(frame.encode("utf-8")) <= 64, frame
         body = frame[1:-3]
         assert framed(body) == line, line
-        _, kind, seq, position, text = body.split(",", 4)
-        assert kind == "Y", body
+        _, body_kind, seq, position, text = body.split(",", 4)
+        assert body_kind == kind, body
         parts.append((seq, position, text))
     return parts
 
@@ -463,13 +551,17 @@ ROUND_TRIP_DRIVER = r'''
 #include <stdio.h>
 #include "link_proto.h"
 
-int main(void) {
+int main(int argc, char **argv) {
     static head_state_t state;
     static link_reader_t reader;
     link_reader_reset(&reader);
     int c, valid = 0;
     while ((c = getchar()) != EOF) {
         if (link_reader_feed(&reader, (uint8_t)c, &state)) valid++;
+    }
+    if (argc > 1 && argv[1][0] == 'n') {
+        printf("%s", state.lyrics_next);
+        return 0;
     }
     printf("%d,%d,%s", valid, (int)state.lyrics, state.lyrics_text);
     return 0;
@@ -520,7 +612,7 @@ class HeadLinkProtocolTest(unittest.TestCase):
 
     def test_belly_formats_lines_maps_states_and_detects_hello(self):
         results = self.belly_results()
-        self.assertEqual({k: v for k, v in results.items() if not k.startswith("split_")}, BELLY_EXPECTED)
+        self.assertEqual({k: v for k, v in results.items() if not k.startswith(("split_", "nsplit_"))}, BELLY_EXPECTED)
 
     def test_belly_splits_long_lyrics_into_lines_that_fit_the_link(self):
         results = self.belly_results()
@@ -547,6 +639,31 @@ class HeadLinkProtocolTest(unittest.TestCase):
         self.assertEqual([position for _, position, _ in too_long][-1], "44")
         self.assertTrue(SPLIT_TEXTS["SPLIT_TOO_LONG"].startswith("".join(part for _, _, part in too_long)))
 
+    def test_belly_splits_the_next_line_like_the_current_one(self):
+        results = self.belly_results()
+        for name, seq, text in (
+            ("nsplit_words", "6", SPLIT_TEXTS["SPLIT_WORDS"]),
+            ("nsplit_no_space", "7", SPLIT_TEXTS["SPLIT_NO_SPACE"]),
+            ("nsplit_spaced", "9", SPLIT_TEXTS["SPLIT_SPACED"]),
+        ):
+            with self.subTest(name=name):
+                parts = lyric_parts(results[name], "U")
+                self.assertGreater(len(parts), 1)
+                self.assertEqual({seq for seq, _, _ in parts}, {seq})
+                self.assertEqual(
+                    [position for _, position, _ in parts], [f"{k}{len(parts)}" for k in range(1, len(parts) + 1)]
+                )
+                self.assertEqual("".join(part for _, _, part in parts), text)
+                self.assertTrue(all(len(part.encode("utf-8")) >= 47 for _, _, part in parts[:-1]))
+                # The same text splits the same way as a current line.
+                self.assertEqual(
+                    [part for _, _, part in parts],
+                    [part for _, _, part in lyric_parts(results[name[1:]])],
+                )
+        too_long = lyric_parts(results["nsplit_too_long"], "U")
+        self.assertEqual([position for _, position, _ in too_long][-1], "44")
+        self.assertTrue(SPLIT_TEXTS["SPLIT_TOO_LONG"].startswith("".join(part for _, _, part in too_long)))
+
     def test_the_head_shows_what_the_belly_sends(self):
         results = self.belly_results()
         compiler = shlex.split(os.environ.get("CC", "cc"))
@@ -562,9 +679,10 @@ class HeadLinkProtocolTest(unittest.TestCase):
                 check=True,
             )
 
-            def head_after(*names):
+            def head_after(*names, field=None):
                 sent = b"".join(belly_lines_as_sent(results[name]) for name in names)
-                return subprocess.run([str(binary)], input=sent, check=True, capture_output=True).stdout.decode("utf-8")
+                args = [str(binary)] if field is None else [str(binary), field]
+                return subprocess.run(args, input=sent, check=True, capture_output=True).stdout.decode("utf-8")
 
             self.assertEqual(head_after("lyric_short"), "1,2,Primera línea inventada")
             self.assertEqual(head_after("lyric_note"), "1,1,")
@@ -573,6 +691,26 @@ class HeadLinkProtocolTest(unittest.TestCase):
                 with self.subTest(name=name):
                     parts = len(lyric_parts(results[name]))
                     self.assertEqual(head_after(name), f"{parts},2,{SPLIT_TEXTS[name.upper()]}")
+
+            # The next line the belly sends after a view shows under it on the head.
+            self.assertEqual(head_after("lyric_short", "next_short"), "2,2,Primera línea inventada")
+            self.assertEqual(head_after("lyric_short", "next_short", field="next"), "Segunda línea inventada")
+            self.assertEqual(head_after("lyric_note", "next_commas", field="next"), "Uno, dos, tres")
+            self.assertEqual(head_after("lyric_short", field="next"), "")
+            # The belly repeats the whole view every few seconds: the next line stays.
+            self.assertEqual(
+                head_after("lyric_short", "next_short", "lyric_short", "next_short", "lyric_short", field="next"),
+                "Segunda línea inventada",
+            )
+            # A new view has no next line until its own U lines arrive.
+            self.assertEqual(head_after("lyric_short", "next_short", "lyric_note", field="next"), "")
+            self.assertEqual(head_after("lyric_short", "next_short", "lyrics_off", field="next"), "")
+            for name in ("split_words", "split_no_space", "split_spaced"):
+                with self.subTest(next_of=name):
+                    parts = len(lyric_parts(results[name]))
+                    sent = len(lyric_parts(results["n" + name], "U"))
+                    self.assertEqual(head_after(name, "n" + name), f"{parts + sent},2,{SPLIT_TEXTS[name.upper()]}")
+                    self.assertEqual(head_after(name, "n" + name, field="next"), SPLIT_TEXTS[name.upper()])
 
 
 if __name__ == "__main__":

@@ -428,38 +428,43 @@ The belly's log prints `WebOsTv: TV …` at boot, `… LG webOS TV(s) on the net
 
 ## Music mode
 
-Ask Anduril for a song and she plays it on the TV through YouTube while the head shows its lyrics, line by line, in time with the song. She knows which song it is because she put it on herself: nothing listens to the music.
+Ask Anduril for a song and she plays it on the TV through YouTube while the head shows its lyrics in time with the song, the line being sung on top and the next one waiting below. When the song ends and YouTube plays another video, she looks up its lyrics too. She knows which song it is because she put it on herself, or because YouTube tells her which video plays next: nothing listens to the music.
 
 - "Pon Despacito", "pon La Bicicleta de Shakira": that song.
 - "Pon música de Carlos Vives": a song by that artist.
-- "Quita la letra": the song goes on and Anduril's face comes back.
+- "Quita la letra": the song goes on and Anduril's face comes back, also for the videos after it.
 - "Para la música": the video stops and Anduril's face comes back.
 
-It needs everything [YouTube videos](#youtube-videos) needs, plus the server's `play_song` plugin (see [Songs with lyrics](../server/README.md#songs-with-lyrics)) and both boards updated. The server finds the song on YouTube and its time-synced lyrics on [LRCLIB](https://lrclib.net), picks the video whose length matches the lyrics, gives the lyrics to the belly, and the belly casts the video. While it plays, the belly keeps the remote-control session it cast with: YouTube tells it when the video plays, pauses, jumps, buffers, shows an ad or changes, and the belly asks where the song is every five seconds. It sends the head the line being sung, 0.3 seconds early so you read it as it is sung.
+It needs everything [YouTube videos](#youtube-videos) needs, plus the server's `play_song` plugin (see [Songs with lyrics](../server/README.md#songs-with-lyrics)) and both boards updated. The server finds the song on YouTube and its time-synced lyrics on [LRCLIB](https://lrclib.net), picks the video whose length matches the lyrics, gives the lyrics to the belly, and the belly casts the video. While it plays, the belly keeps the remote-control session it cast with: YouTube tells it when the video plays, pauses, jumps, buffers, shows an ad or changes, and the belly asks where the song is every five seconds. It sends the head the line being sung, 0.4 seconds early so you read it as it is sung, and the line after it. A pause under 1.5 seconds between two lines keeps the last line on screen instead of flashing the note.
+
+When YouTube moves to another video (its autoplay, a video you pick with the remote or from the phone), the belly looks up its lyrics by itself, the way the server does: it asks YouTube's [oEmbed](https://oembed.com) page for the video's title and channel, turns them into artist and song, and asks LRCLIB for the version whose length matches the video's. It keeps following video after video until YouTube closes, "quita la letra", "para la música" or another song she puts on.
 
 What the head shows:
 
 | On the TV                                             | Head                                       |
 | ----------------------------------------------------- | ------------------------------------------ |
 | YouTube is still opening the song                     | Anduril                                    |
-| Before the first line, between lines, during an ad    | A floating music note                      |
-| A line is sung                                        | That line, without Anduril                 |
-| Paused                                                | The same line, still                       |
-| The song ends, another video starts, YouTube closes   | Anduril again                              |
+| Before the first line, between lines, during an ad    | A floating music note, the next line below |
+| A line is sung                                        | That line, without Anduril, the next one dimmed below |
+| The next line comes due                               | Both slide up; the new next line rises below |
+| Paused                                                | The same lines, still                      |
+| Another video starts                                  | The note while she looks up its lyrics, then its lines, or Anduril if it has none |
+| The last video ends, YouTube closes                   | Anduril again                              |
 
-The blue and green dots still show while she listens and speaks, and you can talk to her during the song; the lyrics stay. A line too long for four rows of large letters shows in smaller ones.
+The blue and green dots still show while she listens and speaks, and you can talk to her during the song; the lyrics stay. Lines too long for two rows of large letters show in smaller ones.
 
 ### Limits
 
-- **Only songs she puts on.** A video you pick with the remote, or the next one YouTube's autoplay starts when the song ends, plays without lyrics.
-- **Only songs with time-synced lyrics on LRCLIB.** Without them the song plays anyway, the head keeps Anduril's face, and she tells you there are none. Plain lyrics are never shown, because nothing keeps them in step.
-- **The video must be the song.** The server prefers the video whose length matches the lyrics, but a music video with a long intro or a different cut can still drift; the official audio usually matches.
+- **Only songs with time-synced lyrics on LRCLIB.** Without them the song plays anyway and the head keeps Anduril's face; for a song she put on, she also tells you there are none. Plain lyrics are never shown, because nothing keeps them in step.
+- **The video must be the song.** The server prefers the video whose length matches the lyrics, but a music video with a long intro or a different cut can still drift; the official audio usually matches. For the videos after it, the belly cannot choose the video: YouTube did. If no version of the lyrics is within 4 seconds of the video's length, the head keeps Anduril's face.
+- **The next video's title must name the song.** The belly reads "Artist - Song (Official Video)" or a channel named after the artist; a title such as "Live at Wembley 1986" finds nothing.
+- **YouTube must tell the video's length.** The belly waits up to 10 seconds for it after a new video starts; without it, that video plays without lyrics.
 - **Ads were not tested.** The owner's account has YouTube Premium. With an ad the head should show the note and pick the song up where it was; ads are not counted as part of the song.
 - **"Para la música" is not tested on the TV yet.** It asks YouTube to stop the video through the same remote-control session.
-- **The lyrics stay private and out of the repository.** The belly keeps them in memory for that song only, and neither the server nor the belly logs them or tells Claude what they say.
+- **The lyrics stay private and out of the repository.** The server and the belly keep them in memory for that song only, and neither logs them or tells Claude what they say. Following the next videos, the belly sends YouTube's oEmbed page the video's id and LRCLIB the artist, song and length, over HTTPS; it logs only HTTP codes and counts, never a title or an artist.
 - **Google's remote-control API is undocumented**, as for [YouTube videos](#youtube-videos): a change on Google's side can break the sync.
 
-The belly's log prints `Lyrics armed: N lines` when the server sends them, `Following the song for its lyrics` after the cast, `Head: lyrics line` or `note` as the view changes (never the text), and `Song over: the head shows Anduril again` at the end. The head's log prints `belly says lyrics on`, `between lines` or `off`.
+The belly's log prints `Lyrics armed: N lines` when the server sends them, `Following the song for its lyrics` after the cast, `Head: lyrics line` or `note` as the view changes (never the text), and `Song over: the head shows Anduril again` at the end. For the videos after it, it prints `YouTube moved to another video: looking for its lyrics`, the `Lyrics lookup:` steps with their HTTP codes and counts, and `Lyrics lookup done: N line(s)`. The head's log prints `belly says lyrics on`, `between lines` or `off`.
 
 ## GitHub tab
 

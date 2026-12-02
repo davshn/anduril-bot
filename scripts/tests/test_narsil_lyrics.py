@@ -25,6 +25,7 @@ LYRICS = (
 PAYLOADS = {
     "song": LYRICS,
     "empty": "",
+    "short_gap": "12000\tUna inventada\n15500\t\n16600\tDos inventada\n",
     "no_final_newline": "1000\tUna\n2000\tDos",
     "backwards": "2000\tUna\n1000\tDos\n",
     "same_time": "1000\tUna\n1000\tDos\n",
@@ -148,6 +149,10 @@ int main(int argc, char** argv)
             } else {
                 std::printf("line:%s\n", shown.text.c_str());
             }
+        } else if (command == "next") {
+            long long now;
+            std::cin >> now;
+            std::printf("next:%s\n", session.Show(now).next.c_str());
         } else if (command == "index") {
             long long position;
             std::cin >> position;
@@ -269,8 +274,20 @@ class LyricsTest(unittest.TestCase):
 
     def test_lines_follow_the_song_a_little_ahead(self):
         self.assertEqual(
-            self.started("show 1000\nshow 12699\nshow 12700\nshow 16200\nshow 20000\nshow 21700\n"),
+            self.started("show 1000\nshow 12599\nshow 12600\nshow 16200\nshow 20000\nshow 21700\n"),
             ["note", "note", LINE_1, LINE_2, "note", LINE_3],
+        )
+
+    def test_the_next_line_waits_below(self):
+        self.assertEqual(
+            self.started("next 1000\nnext 12600\nnext 20000\nnext 21700\nad 1 22000\nnext 22000\n"),
+            [
+                "next:Primera línea inventada",
+                "next:Segunda línea con ñandú",
+                "next:Tercera línea de prueba",
+                "next:",
+                "next:",
+            ],
         )
 
     def test_pause_freezes_the_line_and_resume_goes_on(self):
@@ -332,6 +349,31 @@ class LyricsTest(unittest.TestCase):
         self.assertEqual(
             self.started("state 2 13 14000\npolled AAAAAAAAAAA 1 20 10000 18200\nposition 18200\nshow 18200\n"),
             ["13000", LINE_1],
+        )
+
+    def test_a_small_step_back_from_an_answer_is_ignored(self):
+        self.assertEqual(
+            self.started(
+                "polled AAAAAAAAAAA 1 13.7 15000 15100\nposition 15100\n"
+                "polled AAAAAAAAAAA 1 14.0 16000 16100\nposition 16100\n"
+                "polled AAAAAAAAAAA 1 14.2 17000 17100\nposition 17100\n"
+            ),
+            ["14100", "14100", "14300"],
+        )
+
+    def test_a_big_step_back_from_an_answer_moves_the_time(self):
+        self.assertEqual(
+            self.started("polled AAAAAAAAAAA 1 13.0 15000 15100\nposition 15100\n"),
+            ["13100"],
+        )
+
+    def test_a_short_gap_keeps_the_line_instead_of_the_note(self):
+        self.assertEqual(
+            self.run_script(
+                f"load {SONG} short_gap 0\nplaylist {SONG}\nnow {SONG} 3 0 500\nstate 1 0 1000\n"
+                "show 16200\nshow 16900\nshow 17400\n"
+            ),
+            ["line:Una inventada", "line:Una inventada", "line:Dos inventada"],
         )
 
     def test_an_answer_in_another_state_is_ignored(self):

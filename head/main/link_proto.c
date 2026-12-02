@@ -134,17 +134,17 @@ static bool lyric_seq_char(char c)
     return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z');
 }
 
-// "off", or "<seq>,<k><n>,<text>": part k of the n parts of lyric view seq. The view changes
-// once every part of it arrived; the belly repeats it, so a lost part comes again. The parts
-// are forgotten once shown, since the belly reuses seq values.
-static bool apply_lyrics(const char *rest, link_reader_t *reader, head_state_t *state)
+typedef struct {
+    char seq;
+    int part;   // 0-based
+    int count;
+    const char *text;
+    size_t len;
+} lyric_part_t;
+
+// "<seq>,<k><n>,<text>": part k of the n parts of lyric view seq.
+static bool parse_lyric_part(const char *rest, lyric_part_t *out)
 {
-    if (strcmp(rest, "off") == 0) {
-        reader->lyric_seq = '\0';
-        state->lyrics = LYRICS_OFF;
-        state->lyrics_text[0] = '\0';
-        return true;
-    }
     if (!lyric_seq_char(rest[0]) || rest[1] != ',' || rest[2] < '1' || rest[3] < rest[2] ||
         rest[3] > '0' + LINK_LYRIC_PARTS || rest[4] != ',') {
         return false;
@@ -159,22 +159,78 @@ static bool apply_lyrics(const char *rest, link_reader_t *reader, head_state_t *
             return false;
         }
     }
-    int part = rest[2] - '1';
-    int count = rest[3] - '0';
-    if (reader->lyric_seq != rest[0] || reader->lyric_count != count) {
-        reader->lyric_seq = rest[0];
-        reader->lyric_count = (uint8_t)count;
-        reader->lyric_have = 0;
+    out->seq = rest[0];
+    out->part = rest[2] - '1';
+    out->count = rest[3] - '0';
+    out->text = text;
+    out->len = len;
+    return true;
+}
+
+// Adds a part; once every part of the line arrived, joins them into `text` and forgets them,
+// since the belly reuses seq values.
+static bool add_lyric_part(lyric_assembly_t *assembly, const lyric_part_t *part, char *text)
+{
+    if (assembly->seq != part->seq || assembly->count != part->count) {
+        assembly->seq = part->seq;
+        assembly->count = (uint8_t)part->count;
+        assembly->have = 0;
     }
-    memcpy(reader->lyric_parts[part], text, len + 1);
-    reader->lyric_have |= (uint8_t)(1u << part);
-    if (reader->lyric_have == (1u << count) - 1) {
+    memcpy(assembly->parts[part->part], part->text, part->len + 1);
+    assembly->have |= (uint8_t)(1u << part->part);
+    if (assembly->have != (1u << part->count) - 1) {
+        return false;
+    }
+    text[0] = '\0';
+    for (int i = 0; i < part->count; i++) {
+        strcat(text, assembly->parts[i]);
+    }
+    assembly->have = 0;
+    return true;
+}
+
+// "off", or "<seq>,<k><n>,<text>": a part of lyric view seq. The view changes once every part
+// of it arrived; the belly repeats it, so a lost part comes again.
+static bool apply_lyrics(const char *rest, link_reader_t *reader, head_state_t *state)
+{
+    if (strcmp(rest, "off") == 0) {
+        reader->lyric.seq = '\0';
+        reader->lyric_view = '\0';
+        reader->next.have = 0;
+        state->lyrics = LYRICS_OFF;
         state->lyrics_text[0] = '\0';
-        for (int i = 0; i < count; i++) {
-            strcat(state->lyrics_text, reader->lyric_parts[i]);
-        }
+        state->lyrics_next[0] = '\0';
+        return true;
+    }
+    lyric_part_t part;
+    if (!parse_lyric_part(rest, &part)) {
+        return false;
+    }
+    if (add_lyric_part(&reader->lyric, &part, state->lyrics_text)) {
         state->lyrics = state->lyrics_text[0] == '\0' ? LYRICS_NOTE : LYRICS_LINE;
-        reader->lyric_have = 0;
+        if (reader->lyric_view != part.seq) {
+            // A new view has no next line until its own U lines arrive. The belly's repeat of
+            // the same view keeps it.
+            reader->lyric_view = part.seq;
+            reader->next.have = 0;
+            state->lyrics_next[0] = '\0';
+            state->lyrics_views++;
+        }
+    }
+    return true;
+}
+
+// "<seq>,<k><n>,<text>": a part of the line after the one of lyric view seq. It shows once all
+// its parts arrived for the view on screen; a line for another view is dropped.
+static bool apply_next(const char *rest, link_reader_t *reader, head_state_t *state)
+{
+    lyric_part_t part;
+    if (!parse_lyric_part(rest, &part)) {
+        return false;
+    }
+    char text[LINK_LYRIC_TEXT + 1];
+    if (add_lyric_part(&reader->next, &part, text) && part.seq == reader->lyric_view) {
+        memcpy(state->lyrics_next, text, sizeof(text));
     }
     return true;
 }
@@ -201,6 +257,9 @@ static bool apply(char *body, link_reader_t *reader, head_state_t *state)
 {
     if (strncmp(body, "N1,Y,", 5) == 0) {
         return apply_lyrics(body + 5, reader, state);
+    }
+    if (strncmp(body, "N1,U,", 5) == 0) {
+        return apply_next(body + 5, reader, state);
     }
     char *fields[MAX_FIELDS];
     int count = split(body, fields);

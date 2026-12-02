@@ -34,11 +34,15 @@
 #include "web_search_format.h"
 
 #ifdef CONFIG_NARSIL_HEAD_LINK
+#include <esp_heap_caps.h>
+
 #include <cstdint>
 #include <cstdlib>
+#include <new>
 
 #include "narsil/head_link.h"
 #include "narsil/lyrics.h"
+#include "narsil/track_lookup.h"
 #endif
 
 #define TAG "WebOsTv"
@@ -1006,6 +1010,34 @@ constexpr int kMaxPollFailures = 5;
 constexpr int64_t kAskEveryMs = 5000;
 constexpr int64_t kAskTimeoutMs = 10000;
 constexpr TickType_t kLyricsTick = pdMS_TO_TICKS(100);
+// After a new video starts, how long to wait for its length before giving up on its lyrics.
+constexpr int64_t kDurationWaitMs = 10000;
+// After a video's lyrics ended or were not found, how long the TV is still asked what plays, so
+// an autoplay that sent no event is noticed.
+constexpr int64_t kIdleAskMs = 20000;
+constexpr int kLookupTimeoutMs = 10000;
+constexpr uint32_t kLookupStack = 10240;
+
+// Following: while YouTube stays open after a play_song, each new video gets its lyrics found
+// by the belly alone, with no server or websocket, so it works after the owner said goodbye.
+enum class FollowPhase {
+    kShowing,       // lyrics armed for the video (or the song that was cast)
+    kWaitDuration,  // a new video: waiting for the TV to tell its length
+    kLooking,       // the lookup task runs
+    kIdle,          // no lyrics for the video; waiting for the next one
+};
+
+struct Follow {
+    bool on = false;
+    FollowPhase phase = FollowPhase::kShowing;
+    std::string video_id;
+    double duration_s = -1;
+    int64_t since_ms = 0;
+    // Counts the new videos: a lookup for an older one arms nothing.
+    uint32_t lookup = 0;
+    // The armed lyrics came from a lookup, so the head keeps the note until the song syncs.
+    bool from_lookup = false;
+};
 
 struct Music {
     std::mutex mutex;
@@ -1019,6 +1051,7 @@ struct Music {
     int64_t asked_ms = 0;
     uint32_t generation = 0;
     Http* poll = nullptr;
+    Follow follow;
 };
 
 Music music;
@@ -1041,13 +1074,74 @@ int StateField(const std::string& data) {
 }
 
 // With music.mutex held: stops this song's tasks, which notice the new generation, and wakes
-// the poll from its read.
+// the poll from its read. It also ends the following and any lookup in flight.
 void StopTasksLocked() {
     music.generation++;
     music.ask_queued = false;
     music.asking = false;
+    music.follow = Follow();
     if (music.poll != nullptr) {
         music.poll->Close();
+    }
+}
+
+// With music.mutex held: the TV told the length of the video being looked up (0 means unknown).
+void NoteDurationLocked(double seconds) {
+    if (music.follow.on && music.follow.phase == FollowPhase::kWaitDuration && seconds > 0) {
+        music.follow.duration_s = seconds;
+    }
+}
+
+// With music.mutex held: YouTube moved to another video. The old song ends, the head shows the
+// note and the lyrics of the new video are looked up once its length is known.
+void NewVideoLocked(const std::string& video_id, double duration_s, int64_t now) {
+    music.session.Off();
+    Follow& follow = music.follow;
+    follow.phase = FollowPhase::kWaitDuration;
+    follow.video_id = video_id;
+    follow.duration_s = -1;
+    follow.since_ms = now;
+    follow.lookup++;
+    follow.from_lookup = false;
+    NoteDurationLocked(duration_s);
+    ESP_LOGI(TAG, "YouTube moved to another video: looking for its lyrics");
+    HeadLinkShowLyrics(HeadLyricsView::kNote, "");
+}
+
+// With music.mutex held: whether the event ended the following or started a new video, in which
+// case the session must not see it.
+bool KnownVideoState(int state) {
+    return state == lyrics::kUnstarted || state == lyrics::kEnded || state == lyrics::kPlaying ||
+           state == lyrics::kPaused || state == lyrics::kBuffering || state == lyrics::kCued;
+}
+
+bool FollowEventLocked(track::Source source, const std::string& video_id, bool polled,
+                       double current_s, double duration_s, int state, int64_t now) {
+    if (!music.follow.on) {
+        return false;
+    }
+    bool pending = music.session.armed() && !music.session.started();
+    switch (
+        track::ClassifyMove(source, video_id, music.follow.video_id, polled, current_s, pending)) {
+        case track::Move::kClosed:
+            ESP_LOGI(TAG, "YouTube closed: lyrics off");
+            music.session.Off();
+            StopTasksLocked();
+            HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+            return true;
+        case track::Move::kNewVideo:
+            // An unknown state is an ad, whose id is not a video to look up.
+            if (!webos::IsYouTubeVideoId(video_id) ||
+                (source == track::Source::kNowPlaying && !KnownVideoState(state))) {
+                return false;
+            }
+            NewVideoLocked(video_id, duration_s, now);
+            return true;
+        default:
+            if (video_id == music.follow.video_id) {
+                NoteDurationLocked(duration_s);
+            }
+            return false;
     }
 }
 
@@ -1058,16 +1152,30 @@ void ApplyEventLocked(const lounge::Event& event, int64_t now) {
         std::string id = lounge::EventField(data, "videoId");
         int state = StateField(data);
         double current = TimeField(data, "currentTime");
-        if (music.asking) {
-            music.asking = false;
+        bool polled = music.asking;
+        music.asking = false;
+        if (FollowEventLocked(track::Source::kNowPlaying, id, polled, current,
+                              TimeField(data, "duration"), state, now)) {
+            return;
+        }
+        if (polled) {
             music.session.OnPolledNowPlaying(id, state, current, music.asked_ms, now);
         } else {
             music.session.OnNowPlaying(id, state, current, now);
         }
     } else if (event.name == "onStateChange") {
-        music.session.OnState(StateField(data), TimeField(data, "currentTime"), now);
+        int state = StateField(data);
+        if (state == lyrics::kPlaying) {
+            NoteDurationLocked(TimeField(data, "duration"));
+        }
+        music.session.OnState(state, TimeField(data, "currentTime"), now);
     } else if (event.name == "playlistModified") {
-        music.session.OnPlaylist(lounge::EventField(data, "videoId"));
+        std::string id = lounge::EventField(data, "videoId");
+        if (FollowEventLocked(track::Source::kPlaylist, id, false, -1, -1, lyrics::kUnstarted,
+                              now)) {
+            return;
+        }
+        music.session.OnPlaylist(id);
     } else if (event.name == "adPlaying") {
         music.session.OnAd(true, now);
     }
@@ -1137,6 +1245,7 @@ void MusicPollTask(void* arg) {
             int64_t now = NowMs();
             for (size_t i = 0; !stopped && i < events.size(); i++) {
                 ApplyEventLocked(events[i], now);
+                stopped = music.generation != generation;
             }
         }
         {
@@ -1165,40 +1274,106 @@ HeadLyricsView ViewFor(const lyrics::Shown& shown) {
     }
 }
 
+// What one lookup is for: the video, its length and the generation and count it started in.
+struct LookupJob {
+    uint32_t generation;
+    uint32_t lookup;
+    std::string video_id;
+    double duration_s;
+};
+
+void MusicLookupTask(void* arg);
+
+// Starts the lookup task for a video whose length is known; false when it could not start.
+bool StartLookup(const LookupJob& job) {
+    auto* copy = new (std::nothrow) LookupJob(job);
+    if (copy != nullptr &&
+        xTaskCreate(MusicLookupTask, "yt_lookup", kLookupStack, copy, 2, nullptr) == pdPASS) {
+        return true;
+    }
+    delete copy;
+    return false;
+}
+
 void MusicLyricsTask(void* arg) {
     const uint32_t generation = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
     while (true) {
         int64_t now = NowMs();
         lyrics::Shown shown;
         bool ask = false;
+        std::optional<LookupJob> lookup;
         {
             std::lock_guard<std::mutex> lock(music.mutex);
             if (music.generation != generation) {
                 break;
             }
+            Follow& follow = music.follow;
             bool expired = music.session.ExpireIfNotStarted(now);
             if (expired) {
                 ESP_LOGW(TAG, "The song did not start on the TV: lyrics dropped");
             }
             if (!music.session.armed()) {
-                if (!expired) {
-                    ESP_LOGI(TAG, "Song over: the head shows Anduril again");
+                // A song that never started ends everything; lyrics found later for the next
+                // video end only themselves.
+                if (!follow.on || (expired && !follow.from_lookup)) {
+                    if (!expired) {
+                        ESP_LOGI(TAG, "Song over: the head shows Anduril again");
+                    }
+                    StopTasksLocked();
+                    HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+                    break;
                 }
-                StopTasksLocked();
-                HeadLinkShowLyrics(HeadLyricsView::kOff, "");
-                break;
+                if (follow.phase == FollowPhase::kShowing) {
+                    ESP_LOGI(TAG, "Song over: waiting for the next video");
+                    follow.phase = FollowPhase::kIdle;
+                    follow.since_ms = now;
+                    follow.from_lookup = false;
+                }
             }
-            shown = music.session.Show(now);
+            if (follow.on && follow.phase == FollowPhase::kWaitDuration) {
+                if (follow.duration_s > 0) {
+                    follow.phase = FollowPhase::kLooking;
+                    lookup =
+                        LookupJob{generation, follow.lookup, follow.video_id, follow.duration_s};
+                } else if (now - follow.since_ms > kDurationWaitMs) {
+                    ESP_LOGI(TAG, "The TV never told the video's length: no lyrics lookup");
+                    follow.phase = FollowPhase::kIdle;
+                    follow.since_ms = now;
+                }
+            }
+            bool waiting = follow.on && (follow.phase == FollowPhase::kWaitDuration ||
+                                         follow.phase == FollowPhase::kLooking);
+            if (music.session.armed()) {
+                shown = music.session.Show(now);
+                if (follow.from_lookup && shown.view == lyrics::View::kFace) {
+                    shown.view = lyrics::View::kNote;
+                }
+            } else if (waiting) {
+                shown.view = lyrics::View::kNote;
+            }
             if (music.asking && now - music.asked_ms > kAskTimeoutMs) {
                 music.asking = false;
             }
-            if (!music.ask_queued && !music.asking &&
-                (!music.session.started() || music.session.state() == lyrics::kPlaying) &&
+            bool wants_position =
+                music.session.armed()
+                    ? (!music.session.started() || music.session.state() == lyrics::kPlaying)
+                    : (follow.on && (follow.phase == FollowPhase::kWaitDuration ||
+                                     (follow.phase == FollowPhase::kIdle &&
+                                      now - follow.since_ms < kIdleAskMs)));
+            if (!music.ask_queued && !music.asking && wants_position &&
                 now - music.asked_ms >= kAskEveryMs) {
                 music.ask_queued = true;
                 ask = true;
             }
-            HeadLinkShowLyrics(ViewFor(shown), shown.text);
+            HeadLinkShowLyrics(ViewFor(shown), shown.text, shown.next);
+        }
+        if (lookup && !StartLookup(*lookup)) {
+            ESP_LOGW(TAG, "Could not start the lyrics lookup");
+            std::lock_guard<std::mutex> lock(music.mutex);
+            if (music.generation == generation && music.follow.lookup == lookup->lookup) {
+                music.follow.phase = FollowPhase::kIdle;
+                music.follow.since_ms = NowMs();
+            }
         }
         if (ask && !Enqueue(Job{JobKind::kMusicAsk, {}, {}})) {
             std::lock_guard<std::mutex> lock(music.mutex);
@@ -1206,6 +1381,165 @@ void MusicLyricsTask(void* arg) {
         }
         vTaskDelay(kLyricsTick);
     }
+    vTaskDelete(nullptr);
+}
+
+// A reply body in PSRAM when the board has it: lyrics answers are larger than the internal RAM
+// can spare. It is allocated once, at its cap, and freed with the object.
+class Body {
+public:
+    explicit Body(size_t cap) {
+        data_ = static_cast<char*>(heap_caps_malloc(cap, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
+        if (data_ == nullptr) {
+            data_ = static_cast<char*>(heap_caps_malloc(cap, MALLOC_CAP_8BIT));
+        }
+        cap_ = data_ != nullptr ? cap : 0;
+    }
+    ~Body() { heap_caps_free(data_); }
+    Body(const Body&) = delete;
+    Body& operator=(const Body&) = delete;
+
+    bool ok() const { return data_ != nullptr; }
+    std::string_view view() const { return std::string_view(data_, size_); }
+
+    // Reads the rest of the reply; false when it fails or does not fit.
+    template <typename HttpT>
+    bool Fill(HttpT& http) {
+        while (true) {
+            if (size_ == cap_) {
+                char extra;
+                auto more = http.Read(&extra, 1);
+                return more && *more == 0;
+            }
+            auto read = http.Read(data_ + size_, cap_ - size_);
+            if (!read) {
+                return false;
+            }
+            if (*read <= 0) {
+                return true;
+            }
+            size_ += static_cast<size_t>(*read);
+        }
+    }
+
+private:
+    char* data_ = nullptr;
+    size_t size_ = 0;
+    size_t cap_ = 0;
+};
+
+// One GET into `body`: the HTTP status, or -1 when the request failed or the body did not fit.
+// A reply that is not 200 is not read.
+int Fetch(const std::string& url, Body* body) {
+    auto network = Board::GetInstance().GetNetwork();
+    auto http = network ? network->CreateHttp(kHttpId) : nullptr;
+    if (!http || !body->ok()) {
+        return -1;
+    }
+    http->SetTimeout(kLookupTimeoutMs);
+    http->SetHeader("User-Agent", track::kUserAgent);
+    http->SetHeader("Accept", "application/json");
+    if (!http->Open("GET", url)) {
+        return -1;
+    }
+    auto status = http->GetStatusCode();
+    int code = status ? *status : -1;
+    bool fits = code != 200 || body->Fill(*http);
+    http->Close();
+    return fits ? code : -1;
+}
+
+// Whether the video is still the one being looked up; takes the lock itself.
+bool LookupCurrent(const LookupJob& job) {
+    std::lock_guard<std::mutex> lock(music.mutex);
+    return music.generation == job.generation && music.follow.on &&
+           music.follow.lookup == job.lookup && music.follow.phase == FollowPhase::kLooking;
+}
+
+// The lyric lines of a video: its title from oEmbed, then LRCLIB by artist and track, as the
+// server's play_song does. Logs say how far it got, never a title, an artist or a lyric.
+std::vector<lyrics::Line> FindLyrics(const LookupJob& job) {
+    if (!LookupCurrent(job)) {
+        return {};
+    }
+    std::optional<track::Title> title;
+    {
+        Body body(track::kMaxOembedBytes);
+        int status = Fetch(track::OembedUrl(job.video_id), &body);
+        ESP_LOGI(TAG, "Lyrics lookup: oEmbed HTTP %d", status);
+        if (status == 200) {
+            title = track::ParseOembed(body.view());
+        }
+    }
+    if (!title || !LookupCurrent(job)) {
+        return {};
+    }
+    track::Query query = track::CleanTitle(title->title, title->channel);
+    title.reset();
+    if (query.track.empty()) {
+        ESP_LOGI(TAG, "Lyrics lookup: the title has no track name");
+        return {};
+    }
+    std::vector<track::Entry> entries;
+    if (!query.artist.empty()) {
+        Body body(track::kMaxGetBytes);
+        int status = Fetch(track::LrclibGetUrl(query.artist, query.track, job.duration_s), &body);
+        if (status == 200) {
+            entries = track::ParseEntries(body.view(), job.duration_s);
+        }
+        ESP_LOGI(TAG, "Lyrics lookup: LRCLIB get HTTP %d, %u version(s)", status,
+                 static_cast<unsigned>(entries.size()));
+    }
+    if (!LookupCurrent(job)) {
+        return {};
+    }
+    if (!track::HasMatch(entries, job.duration_s)) {
+        Body body(track::kMaxSearchBytes);
+        int status = Fetch(track::LrclibSearchUrl(query.artist, query.track), &body);
+        if (status == 200) {
+            track::MergeEntries(entries, track::ParseEntries(body.view(), job.duration_s));
+        }
+        ESP_LOGI(TAG, "Lyrics lookup: LRCLIB search HTTP %d, %u version(s) in all", status,
+                 static_cast<unsigned>(entries.size()));
+        if (!LookupCurrent(job)) {
+            return {};
+        }
+    }
+    auto chosen = track::ChooseEntry(entries, job.duration_s);
+    return chosen ? track::LinesFromLrc(entries[*chosen].lrc) : std::vector<lyrics::Line>();
+}
+
+// Runs the lookup and, if the video is still the one followed, arms what it found.
+void LookupWork(LookupJob* owned) {
+    std::unique_ptr<LookupJob> job(owned);
+    std::vector<lyrics::Line> lines = FindLyrics(*job);
+    size_t count = lines.size();
+    {
+        std::lock_guard<std::mutex> lock(music.mutex);
+        if (music.generation == job->generation && music.follow.on &&
+            music.follow.lookup == job->lookup && music.follow.phase == FollowPhase::kLooking) {
+            int64_t now = NowMs();
+            if (!lines.empty()) {
+                music.session.Load(job->video_id, std::move(lines), now);
+                music.follow.phase = FollowPhase::kShowing;
+                music.follow.from_lookup = true;
+                // The video is already playing: ask the TV where it is right away.
+                music.asked_ms = 0;
+            } else {
+                music.follow.phase = FollowPhase::kIdle;
+                music.follow.since_ms = now;
+            }
+        } else {
+            count = 0;
+            ESP_LOGI(TAG, "Lyrics lookup: the video changed, result dropped");
+        }
+    }
+    ESP_LOGI(TAG, "Lyrics lookup done: %u line(s)", static_cast<unsigned>(count));
+}
+
+void MusicLookupTask(void* arg) {
+    NarsilWaitForNetwork();
+    LookupWork(static_cast<LookupJob*>(arg));
     vTaskDelete(nullptr);
 }
 
@@ -1234,7 +1568,8 @@ void RunMusicAsk() {
     }
 }
 
-// After a cast: follows the video if its lyrics are armed; any other video ends the lyrics.
+// After a cast: follows the video if its lyrics are armed, and the videos YouTube plays after
+// it; casting any other video ends the lyrics.
 void StartMusic(const std::string& video_id, const std::string& token,
                 const lounge::BindSession& session) {
     uint32_t generation;
@@ -1251,6 +1586,9 @@ void StartMusic(const std::string& video_id, const std::string& token,
         music.rid = 1;
         music.ofs = 1;
         music.asked_ms = 0;
+        music.follow.on = true;
+        music.follow.phase = FollowPhase::kShowing;
+        music.follow.video_id = video_id;
         generation = music.generation;
     }
     void* arg = reinterpret_cast<void*>(static_cast<uintptr_t>(generation));

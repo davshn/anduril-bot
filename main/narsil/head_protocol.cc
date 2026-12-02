@@ -30,7 +30,10 @@ std::string HeadEmotionLine(const char* emotion) {
 
 std::string HeadLyricsOffLine() { return HeadLine("N1,Y,off"); }
 
-std::vector<std::string> HeadLyricLines(char seq, const std::string& text) {
+namespace {
+
+// The "N1,<type>,<seq>,<k><n>,<part>" lines that carry `text`; type is 'Y' or 'U'.
+std::vector<std::string> LyricPartLines(char type, char seq, const std::string& text) {
     std::string clean = text;
     for (char& c : clean) {
         if (c == '$') {
@@ -53,10 +56,23 @@ std::vector<std::string> HeadLyricLines(char seq, const std::string& text) {
     std::vector<std::string> lines;
     char count = static_cast<char>('0' + parts.size());
     for (size_t i = 0; i < parts.size(); i++) {
-        lines.push_back(HeadLine(std::string("N1,Y,") + seq + "," + static_cast<char>('1' + i) +
-                                 count + "," + parts[i]));
+        lines.push_back(HeadLine(std::string("N1,") + type + "," + seq + "," +
+                                 static_cast<char>('1' + i) + count + "," + parts[i]));
     }
     return lines;
+}
+
+}  // namespace
+
+std::vector<std::string> HeadLyricLines(char seq, const std::string& text) {
+    return LyricPartLines('Y', seq, text);
+}
+
+std::vector<std::string> HeadLyricNextLines(char seq, const std::string& text) {
+    if (text.empty()) {
+        return {};
+    }
+    return LyricPartLines('U', seq, text);
 }
 
 char HeadNextLyricSeq(char seq) {

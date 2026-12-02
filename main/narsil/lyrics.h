@@ -17,7 +17,12 @@ inline constexpr size_t kMaxPayload = 16 * 1024;
 inline constexpr uint32_t kMaxMs = 3 * 60 * 60 * 1000;
 // Lines show this much before their time: events reach the belly a little late, and reading
 // a line just before it is sung feels right.
-inline constexpr int64_t kLeadMs = 300;
+inline constexpr int64_t kLeadMs = 400;
+// A position answer this little behind the clock is jitter, not a seek: it is ignored, so a
+// line does not flicker back across its start.
+inline constexpr int64_t kIgnoredStepBackMs = 500;
+// An empty line shorter than this keeps the line before it instead of showing the note.
+inline constexpr uint32_t kShortGapMs = 1500;
 // Without the song starting on the TV this long after the lyrics were armed, they are dropped.
 inline constexpr int64_t kStartTimeoutMs = 45 * 1000;
 
@@ -46,7 +51,11 @@ enum class View { kFace, kNote, kLine };
 struct Shown {
     View view = View::kFace;
     std::string text;
-    bool operator==(const Shown& other) const { return view == other.view && text == other.text; }
+    // The next line with words, which waits below the one shown; "" at the end and in an ad.
+    std::string next;
+    bool operator==(const Shown& other) const {
+        return view == other.view && text == other.text && next == other.next;
+    }
     bool operator!=(const Shown& other) const { return !(*this == other); }
 };
 

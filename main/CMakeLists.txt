@@ -1028,7 +1028,8 @@ if (CONFIG_NARSIL_HEAD_LIGHT)
 endif ()
 if (CONFIG_NARSIL_WEBOS_TV)
     list(APPEND SOURCES "narsil/webos_tv.cc" "narsil/webos_protocol.cc"
-                        "narsil/youtube_lounge.cc" "narsil/lyrics.cc")
+                        "narsil/youtube_lounge.cc" "narsil/lyrics.cc"
+                        "narsil/track_lookup.cc")
 endif ()
 if (CONFIG_NARSIL_GITHUB)
     list(APPEND SOURCES "narsil/github_protocol.cc" "narsil/github_client.cc"
