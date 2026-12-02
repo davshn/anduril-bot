@@ -12,7 +12,8 @@
 #define FASTCON_LEVEL_MAX 127
 
 /* Light data for a group command: on bit + 7-bit level, blue, red, green, warm, cool.
- * Brightness and on update *level (1-127), which colors and whites reuse. */
+ * Brightness is the bare level without the on bit, as the BRMesh app sends it; it sets
+ * *level (1-127), which on, colors and whites carry after the on bit. */
 size_t fastcon_light_data(const light_cmd_t *cmd, uint8_t *level, uint8_t out[6]);
 
 /* Inner payload of a group command (all bulbs: group 0). */

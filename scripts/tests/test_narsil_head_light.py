@@ -73,7 +73,8 @@ static void command(const char *name, const uint8_t key[4], uint8_t seq, light_c
 int main(int argc, char **argv)
 {
     if (argc > 2) {
-        /* seq inner, key in FASTCON_TEST_KEY: encode one raw inner payload */
+        /* Key in FASTCON_TEST_KEY. "seq inner" encodes one raw inner payload;
+         * "seq kind percent red green blue warm cool level" encodes one command. */
         const char *key_hex = getenv("FASTCON_TEST_KEY");
         if (key_hex == NULL || strlen(key_hex) != 8) {
             return 2;
@@ -81,7 +82,24 @@ int main(int argc, char **argv)
         uint8_t key[4], inner[FASTCON_INNER_LEN], frame[FASTCON_FRAME_LEN];
         unhex(key_hex, key, sizeof(key));
         int seq = (int)strtol(argv[1], NULL, 16);
-        int inner_len = unhex(argv[2], inner, sizeof(inner));
+        int inner_len;
+        if (argc == 10) {
+            light_cmd_t cmd = {
+                .kind = (light_kind_t)atoi(argv[2]),
+                .percent = (uint8_t)atoi(argv[3]),
+                .red = (uint8_t)atoi(argv[4]),
+                .green = (uint8_t)atoi(argv[5]),
+                .blue = (uint8_t)atoi(argv[6]),
+                .warm = (uint8_t)atoi(argv[7]),
+                .cool = (uint8_t)atoi(argv[8]),
+            };
+            uint8_t level = (uint8_t)atoi(argv[9]);
+            uint8_t light[6];
+            size_t light_len = fastcon_light_data(&cmd, &level, light);
+            inner_len = (int)fastcon_group_inner(0, light, light_len, inner);
+        } else {
+            inner_len = unhex(argv[2], inner, sizeof(inner));
+        }
         fastcon_frame(key, (uint8_t)seq, inner, (size_t)inner_len, frame);
         print_hex("frame", frame, sizeof(frame));
         return 0;
@@ -95,6 +113,7 @@ int main(int argc, char **argv)
     command("white", test_key, 0x80, (light_cmd_t){.kind = LIGHT_WHITE, .warm = 126, .cool = 129}, 127);
     command("second_mesh_on", other_key, 0x42, (light_cmd_t){.kind = LIGHT_ON}, 127);
     command("bri_1", test_key, 0x00, (light_cmd_t){.kind = LIGHT_BRIGHTNESS, .percent = 1}, 127);
+    command("bri_23", test_key, 0x00, (light_cmd_t){.kind = LIGHT_BRIGHTNESS, .percent = 23}, 127);
     command("bri_100", test_key, 0x00, (light_cmd_t){.kind = LIGHT_BRIGHTNESS, .percent = 100}, 20);
     command("bri_0", test_key, 0x00, (light_cmd_t){.kind = LIGHT_BRIGHTNESS, .percent = 0}, 64);
     command("on_dimmed", test_key, 0x00, (light_cmd_t){.kind = LIGHT_ON}, 64);
@@ -226,8 +245,8 @@ FASTCON_EXPECTED = {
     "on_inner": "432aa800ff",
     "on": "6db64368931ddd049066db33aef8c4ed5390f4444afc154a",
     "on_level": "127",
-    "bri_50_inner": "432aa800c0",
-    "bri_50": "6db64368931ddd7a9029db33aef8fbed5390f4444afc45dd",
+    "bri_50_inner": "432aa80040",
+    "bri_50": "6db64368931ddd7a90a9db33aef87bed5390f4444afc05d0",
     "bri_50_level": "64",
     "red_inner": "932aa800ff00ff000000",
     "red": "6db64368931dddfb901a0b33aef8c4edac90f4444afcf506",
@@ -238,9 +257,11 @@ FASTCON_EXPECTED = {
     "second_mesh_on_inner": "432aa800ff",
     "second_mesh_on": "6db64368931ddd4777847a904f1f654eb27755e7ab1bb4d2",
     "second_mesh_on_level": "127",
-    "bri_1_inner": "432aa80081",
+    "bri_1_inner": "432aa80001",
     "bri_1_level": "1",
-    "bri_100_inner": "432aa800ff",
+    "bri_23_inner": "432aa8001d",
+    "bri_23_level": "29",
+    "bri_100_inner": "432aa8007f",
     "bri_100_level": "127",
     "bri_0_inner": "432aa80000",
     "bri_0_level": "64",
@@ -306,6 +327,31 @@ def fastcon_flags():
     return ["-std=c11", f"-I{HEAD}", str(HEAD / "fastcon.c")]
 
 
+LIGHT_OFF, LIGHT_ON, LIGHT_BRIGHTNESS, LIGHT_RGB, LIGHT_WHITE = range(1, 6)
+
+
+def command_for_group_inner(inner):
+    """The head command (kind, percent, red, green, blue, warm, cool, level) that a
+    captured all-bulbs app command means, or None when it is something else."""
+    if len(inner) < 5 or inner[1:4] != bytes([0x2A, 0xA8, 0x00]):
+        return None
+    first = inner[4]
+    if inner[0] == 0x43:
+        if first == 0:
+            return (LIGHT_OFF, 0, 0, 0, 0, 0, 0, 127)
+        if first & 0x80:
+            return (LIGHT_ON, 0, 0, 0, 0, 0, 0, first & 0x7F)
+        for percent in range(1, 101):
+            if (percent * 127 + 50) // 100 == first:
+                return (LIGHT_BRIGHTNESS, percent, 0, 0, 0, 0, 0, 127)
+        return None
+    if inner[0] == 0x93 and first & 0x80 and len(inner) >= 10:
+        blue, red, green, warm, cool = inner[5:10]
+        kind = LIGHT_WHITE if warm or cool else LIGHT_RGB
+        return (kind, 0, red, green, blue, warm, cool, first & 0x7F)
+    return None
+
+
 def checksum_ok(line):
     match = re.fullmatch(r"\$([^*]*)\*([0-9A-F]{2})", line)
     if not match:
@@ -320,11 +366,11 @@ class FastconEncoderTest(unittest.TestCase):
     def test_encoder_matches_reference_frames_and_maps_commands(self):
         results = compile_and_run("CC", "cc", FASTCON_DRIVER, ".c", fastcon_flags())
         expected = dict(FASTCON_EXPECTED)
-        for name in ("bri_1", "bri_100", "bri_0", "on_dimmed", "blue_dimmed"):
+        for name in ("bri_1", "bri_23", "bri_100", "bri_0", "on_dimmed", "blue_dimmed"):
             results.pop(name)
         self.assertEqual(results, expected)
 
-    def test_owner_key_reproduces_captured_frames(self):
+    def owner_captures(self):
         key_file = Path(os.environ.get("FASTCON_KEY_FILE", SECRETS / "fastcon-key.txt"))
         captures_file = Path(os.environ.get("FASTCON_CAPTURES_FILE", SECRETS / "fastcon-captures.txt"))
         if not key_file.is_file() or not captures_file.is_file():
@@ -332,7 +378,25 @@ class FastconEncoderTest(unittest.TestCase):
         key = key_file.read_text().strip()
         captures = [line.split() for line in captures_file.read_text().splitlines() if line.strip()]
         self.assertTrue(captures, "the captures file is empty")
-        env = dict(os.environ, FASTCON_TEST_KEY=key)
+        return dict(os.environ, FASTCON_TEST_KEY=key), captures
+
+    def test_owner_key_commands_reproduce_captured_app_commands(self):
+        env, captures = self.owner_captures()
+        kinds = set()
+        for seq, inner, frame in captures:
+            command = command_for_group_inner(bytes.fromhex(inner))
+            if command is None:
+                continue
+            kinds.add(command[0])
+            with self.subTest(seq=seq):
+                args = (seq, *(str(value) for value in command))
+                result = compile_and_run("CC", "cc", FASTCON_DRIVER, ".c", fastcon_flags(), args, env)
+                # Never print the frames: anyone who has them can recover the key.
+                self.assertTrue(result["frame"] == frame.lower(), f"frame mismatch at seq {seq}")
+        self.assertIn(LIGHT_BRIGHTNESS, kinds, "no captured brightness command")
+
+    def test_owner_key_reproduces_captured_frames(self):
+        env, captures = self.owner_captures()
         for seq, inner, frame in captures:
             with self.subTest(seq=seq):
                 result = compile_and_run(

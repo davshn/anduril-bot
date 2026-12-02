@@ -86,8 +86,10 @@ size_t fastcon_light_data(const light_cmd_t *cmd, uint8_t *level, uint8_t out[6]
         if (cmd->percent == 0) {
             return 1;
         }
+        /* The BRMesh app sends brightness as the bare level; with the on bit set the
+         * bulbs take it as a plain "on" and keep their brightness. */
         *level = level_for_percent(cmd->percent);
-        out[0] = 0x80 | *level;
+        out[0] = *level;
         return 1;
     case LIGHT_ON:
         out[0] = 0x80 | *level;
