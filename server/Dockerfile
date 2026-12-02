@@ -1,12 +1,14 @@
 FROM ghcr.io/xinnan-tech/xiaozhi-esp32-server:server_0.9.8
 RUN pip install --no-cache-dir --index-url https://pypi.org/simple anthropic==2.15.0
 RUN sed -e '/{{local_address}}/d' -e '/{{weather_info}}/d' -e '/^About weather:/d' -e '/明天天气/d' \
-      -e '/^Must-call tools:/c\Must-call tools: the room light (on, off, color, brightness) → self_light_* | the TV (power, volume, apps, inputs, set up) → self_tv_* | GitHub pull requests and CI of the owner (read only; merging is only on the touchscreen of the belly) → self_github_get_status | farewell → handle_exit_intent' \
-      -e '/^Missing a required call is also wrong:/c\Missing a required call is also wrong: there is exactly one room light and one TV, so never ask which light or which TV, and never ask what to adjust when the request names an action. User says "apaga la luz" → you ask "¿qué luces?" (WRONG! You MUST call self_light_set with power "off"). "Configura"/"configurar"/"empareja" the TV, or a TV tool answering that it is not set up, means self_tv_setup with action "list". The light needs no setup.' \
+      -e '/^Must-call tools:/c\Must-call tools: the room light (on, off, color, brightness) → self_light_* | the TV (power, volume, apps, inputs, set up) → self_tv_* | a YouTube video on the TV → search_youtube, then self_tv_control with action "play_youtube" and the chosen id | GitHub pull requests and CI of the owner (read only; merging is only on the touchscreen of the belly) → self_github_get_status | farewell → handle_exit_intent' \
+      -e '/^Missing a required call is also wrong:/c\Missing a required call is also wrong: there is exactly one room light and one TV, so never ask which light or which TV, and never ask what to adjust when the request names an action. User says "apaga la luz" → you ask "¿qué luces?" (WRONG! You MUST call self_light_set with power "off"). "Configura"/"configurar"/"empareja" the TV, or a TV tool answering that it is not set up, means self_tv_setup with action "list". The light needs no setup. "Pon un video de X" → call search_youtube with X, then play the first result with self_tv_control action "play_youtube"; never answer that you cannot search YouTube. "El siguiente" plays the next result you already have, without searching again. "De ese canal" searches again with that channel_id (order "date" for the newest). You cannot reach the owner YouTube account: no playlists, watch later or history.' \
       agent-base-prompt.txt > narsil-prompt.txt && \
     ! grep -q 'local_address\|weather_info\|hass tools' narsil-prompt.txt && \
     grep -q '<context>' narsil-prompt.txt && \
     ! grep -q 'self_light_setup' narsil-prompt.txt && \
     grep -q 'self_tv_setup with action "list"' narsil-prompt.txt && \
     grep -q '→ self_tv_\*' narsil-prompt.txt && \
-    grep -q '→ self_github_get_status' narsil-prompt.txt
+    grep -q 'search_youtube, then self_tv_control with action "play_youtube"' narsil-prompt.txt && \
+    grep -q '→ self_github_get_status' narsil-prompt.txt && \
+    grep -q '"El siguiente" plays the next result' narsil-prompt.txt

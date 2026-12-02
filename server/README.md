@@ -31,6 +31,7 @@ If the path secret leaks, change it in `server.env` and in `server.websocket`, r
 | Your voice, as audio                | Groq (`api.groq.com`)         |
 | What you said, as text, and history | Anthropic (`api.anthropic.com`) |
 | Anduril's answers, as text          | Microsoft, through EdgeTTS    |
+| The words of a YouTube search       | Google (`www.googleapis.com`), only with a YouTube key |
 
 The audio between the belly and the VM now crosses the internet, inside TLS.
 
@@ -153,7 +154,7 @@ With tools on (next section), the server also gives Claude its built-in `handle_
 The belly offers tools to the model over MCP: its volume and screen brightness and, on Anduril's build, the room light (see [Room light](../.github/README.md#room-light)). The server passes them to Claude only with `selected_module.Intent: function_call`. With `nointent` Claude never sees them.
 
 - `providers/claude/claude.py` turns the server's OpenAI-style tool list into Claude's `tools`, sends tool calls and their results back as `tool_use` and `tool_result` blocks, and streams the tool arguments as Claude writes them. The server's own `direct_answer` tool, which it adds to every turn, then reaches the voice as it is written.
-- `Intent.function_call.functions: []` loads no extra server plugins. The server always adds `handle_exit_intent` and `get_lunar`. Its default list would add the weather, news and web search, which send your location and questions to third-party services.
+- `Intent.function_call.functions` loads one extra server plugin, this folder's `search_youtube` (see [YouTube search](#youtube-search)). The server always adds `handle_exit_intent` and `get_lunar`. Its default list would add the weather, news and web search, which send your location and questions to third-party services.
 - `tool_call_timeout` (top level, 30 s by default) is how long the server waits for a tool's answer.
 
 The server also adds a few example turns in Chinese to show Claude how to use `direct_answer`; Anduril's prompt keeps her answers in Spanish.
@@ -169,7 +170,8 @@ selected_module:
 Intent:
   function_call:
     type: function_call
-    functions: []
+    functions:
+      - search_youtube
 ```
 
 and `thinking: disabled` under `LLM.ClaudeLLM`. `selected_module` already exists in that file: change its `Intent` line instead of adding a second block. Then pull and restart, as in [Updating](#updating).
@@ -189,6 +191,41 @@ docker compose logs xiaozhi-esp32-server 2>&1 | grep -E "intent成功|客户端�
 | `Claude calls self_light_set` | Claude chose a tool. |
 | `发送客户端mcp工具调用请求: self.light.set，参数: {…}` | The server passed the call to the belly ("sending the client's MCP tool call"). |
 | `LLM 处理出错` / `工具调用超时或异常` | The request to Claude failed, or the belly did not answer a tool call in time. |
+
+### YouTube search
+
+"Pon en la tele un video de …" needs two tools: the server's `search_youtube`, in `providers/youtube/search_youtube.py` and mounted into the image as a server plugin, searches the official [YouTube Data API v3](https://developers.google.com/youtube/v3/docs/search/list) and gives Claude the top five videos (id, title, channel); then the belly's `self.tv.control` with action `play_youtube` opens the chosen id in the TV's YouTube app. Without a key the search answers that none is set, and everything else works as before.
+
+The key needs a Google account and no card:
+
+1. Open the [Google Cloud console](https://console.cloud.google.com/) and create a project, for example `anduril-youtube`.
+2. In **APIs & Services → Library**, find **YouTube Data API v3** and select **Enable**.
+3. In **APIs & Services → Credentials**, select **Create credentials → API key**.
+4. Edit the new key. Under **API restrictions**, choose **Restrict key** and tick only **YouTube Data API v3**. Under **Application restrictions**, choose **IP addresses** and add the VM's public IP. Save.
+
+Put the key on the VM, in `~/anduril-bot/server/data/.config.yaml`, never in the repository:
+
+```yaml
+plugins:
+  search_youtube:
+    api_key: <your key>
+```
+
+If the file already has a `plugins:` block, add `search_youtube` under it instead of a second block. A server set up before this also needs `search_youtube` in its function list, as in the block above. Then pull and rebuild, as in [Updating](#updating): the new plugin comes with the pull, and `docker compose up -d --build` mounts it.
+
+The plugin sends the key in the `X-Goog-Api-Key` header, so it never appears in a URL or a log line, and logs only how many videos it found. `max_results` (5, at most 10) and `timeout` (10 seconds) under `plugins.search_youtube` change its defaults.
+
+- **Quota.** A project gets 10,000 units a day and each search costs 100, so about 100 searches a day; "el siguiente" uses the results Claude already has and costs nothing. When it runs out, Anduril says so until the quota resets at midnight Pacific time.
+- **No account.** The key reads public YouTube data only: Anduril cannot see your playlists, Watch later, history or subscriptions.
+- **The TV decides the rest.** The video opens like a link sent from LG's phone app; if the TV asks who is watching or whether to play it, answer with the remote.
+
+To see whether searches work, without the lines that carry tokens:
+
+```sh
+docker compose logs xiaozhi-esp32-server 2>&1 | grep -F "YouTube search"
+```
+
+It prints `YouTube search: 5 result(s)` for each search, or `YouTube search failed: HTTP 403` and the reason Anduril gives aloud.
 
 ### Updating
 
@@ -219,7 +256,7 @@ The server starts without real keys; only a conversation needs them. `docker com
 
 ## Host tests
 
-The Claude and Groq providers' request logic, including Claude's tool calls, and the exit phrases, silence timeout and tool settings in `config.example.yaml`, have unit tests that need no SDK, no server image and no key:
+The Claude and Groq providers' request logic, including Claude's tool calls, the YouTube search (its request, recorded-format answers and errors), and the exit phrases, silence timeout and tool settings in `config.example.yaml`, have unit tests that need no SDK, no server image and no key:
 
 ```sh
 python -m unittest discover -s server/tests -v

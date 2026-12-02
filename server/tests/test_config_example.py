@@ -50,11 +50,15 @@ class ToolCallingTest(unittest.TestCase):
     def test_device_tools_reach_the_model_through_function_calling(self):
         self.assertRegex(read_config(), r"(?m)^  Intent: function_call$")
 
-    def test_no_server_plugins_beyond_the_built_in_ones(self):
+    def test_youtube_search_is_the_only_extra_server_plugin(self):
         block = re.search(r"(?m)^Intent:\n  function_call:\n((?:    .*\n)+)", read_config())
         self.assertIsNotNone(block)
         self.assertIn("    type: function_call\n", block.group(1))
-        self.assertIn("    functions: []\n", block.group(1))
+        self.assertIn("    functions:\n      - search_youtube\n", block.group(1))
+        self.assertEqual(re.findall(r"(?m)^      - (\S+)$", block.group(1)), ["search_youtube"])
+
+    def test_youtube_key_is_empty_in_the_repository(self):
+        self.assertRegex(read_config(), r'(?m)^plugins:\n  search_youtube:\n    api_key: ""$')
 
     def test_claude_runs_without_thinking_so_the_history_can_change(self):
         self.assertRegex(read_config(), r"(?m)^    thinking: disabled$")
