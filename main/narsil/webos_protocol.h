@@ -89,6 +89,13 @@ struct Command {
 // "" when the command is well formed, else what is wrong with it.
 std::string ValidateCommand(const Command& command);
 
+inline constexpr const char* kYouTubeAppId = "youtube.leanback.v4";
+
+// True for an 11-character YouTube video id: letters, digits, '-' and '_'.
+bool IsYouTubeVideoId(std::string_view id);
+// The system.launcher/launch payload that opens `video_id` in the YouTube app `app_id`.
+std::string YouTubeLaunchPayload(std::string_view app_id, std::string_view video_id);
+
 }  // namespace webos
 
 #endif  // NARSIL_WEBOS_PROTOCOL_H_

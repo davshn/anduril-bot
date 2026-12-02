@@ -34,7 +34,12 @@ LLM:
 Intent:
   function_call:
     type: function_call
-    functions: []
+    functions:
+      - search_youtube
+
+plugins:
+  search_youtube:
+    api_key: ""
 
 TTS:
   EdgeTTS:

@@ -394,6 +394,16 @@ To let Anduril turn the TV **on**, enable **Turn on via Wi-Fi** once in the TV's
 - "Pon el HDMI 2", or the name you gave the input on the TV ("pon la PlayStation").
 - "¿Qué está viendo la tele?": power, volume and the open app.
 
+### YouTube videos
+
+With a YouTube API key on your voice server (see [YouTube search](../server/README.md#youtube-search)), Anduril plays specific videos on the TV:
+
+- "Pon en la tele un video de recetas de arepas": she searches YouTube and plays the first result.
+- "El siguiente": the next result of that search, without searching again.
+- "Pon el último de ese canal" / "pon otro de ese canal": a new search in the channel of the video that is playing.
+
+The server searches with the official YouTube Data API and tells Claude the top five results (title, channel); the belly then opens the chosen video in the TV's YouTube app by its id, as Home Assistant's webOS integration does. She has no access to your YouTube account: no playlists, no Watch later, no history, no subscriptions. If the TV asks "Who's watching?" or whether to play the video, answer with the remote.
+
 ### Limits
 
 - **Only while the belly is on and on the same network as the TV.**
