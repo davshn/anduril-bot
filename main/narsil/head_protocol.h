@@ -20,7 +20,7 @@ inline constexpr int kHeadLyricMaxParts = 4;
 // "N1,Y,off": the head shows Anduril's face again.
 std::string HeadLyricsOffLine();
 // The lines that show `text` on the head as view `seq` (0-9, a-z): "N1,Y,<seq>,<k><n>,<part>"
-// for part k of n, split before a space when it can and never inside a UTF-8 character; the
+// for part k of n, as full as the link allows and never cut inside a UTF-8 character; the
 // head joins the parts as they are. An empty `text` is one empty part: a music note. '$'
 // becomes 'S', since it starts a line.
 std::vector<std::string> HeadLyricLines(char seq, const std::string& text);

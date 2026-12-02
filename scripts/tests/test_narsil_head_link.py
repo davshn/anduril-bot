@@ -162,6 +162,9 @@ int main(void)
     show_lyrics("lyrics_empty", feed(line("N1,Y,")));
     show_lyrics("lyrics_seq_only", feed(line("N1,Y,9")));
     show_lyrics("lyrics_wrong_checksum", feed("$N1,Y,9,11,x*00\n"));
+    show_lyrics("lyrics_seq_view", feed(line("N1,Y,b,12,old")) + feed(line("N1,Y,b,22, line")));
+    show_lyrics("lyrics_seq_reused_first_part", feed(line("N1,Y,b,12,new")));
+    show_lyrics("lyrics_seq_reused_done", feed(line("N1,Y,b,22, view")));
     printf("pose_index_parada=%d\n", link_pose_index("parada"));
     printf("pose_index_error=%d\n", link_pose_index("error"));
     printf("pose_index_unknown=%d\n", link_pose_index("dormida"));
@@ -263,6 +266,7 @@ int main() {
     Lyric("split_words", '6', SPLIT_WORDS);
     Lyric("split_no_space", '7', SPLIT_NO_SPACE);
     Lyric("split_too_long", '8', SPLIT_TOO_LONG);
+    Lyric("split_spaced", '9', SPLIT_SPACED);
     return 0;
 }
 '''
@@ -356,6 +360,9 @@ HEAD_EXPECTED = {
     "lyrics_empty": "0,0,",
     "lyrics_seq_only": "0,0,",
     "lyrics_wrong_checksum": "0,0,",
+    "lyrics_seq_view": "2,2,old line",
+    "lyrics_seq_reused_first_part": "1,2,old line",
+    "lyrics_seq_reused_done": "1,2,new view",
     "pose_index_parada": "0",
     "pose_index_error": "4",
     "pose_index_unknown": "-1",
@@ -403,6 +410,7 @@ SPLIT_TEXTS = {
     "SPLIT_WORDS": "Una línea larga inventada para probar que el corte cae justo antes de un espacio",
     "SPLIT_NO_SPACE": "a" + "ñ" * 59,
     "SPLIT_TOO_LONG": "palabra " * 80,
+    "SPLIT_SPACED": "a " + "x" * 50 + " " + "y" * 67,
 }
 
 
@@ -519,6 +527,7 @@ class HeadLinkProtocolTest(unittest.TestCase):
         for name, seq, text in (
             ("split_words", "6", SPLIT_TEXTS["SPLIT_WORDS"]),
             ("split_no_space", "7", SPLIT_TEXTS["SPLIT_NO_SPACE"]),
+            ("split_spaced", "9", SPLIT_TEXTS["SPLIT_SPACED"]),
         ):
             with self.subTest(name=name):
                 parts = lyric_parts(results[name])
@@ -528,8 +537,11 @@ class HeadLinkProtocolTest(unittest.TestCase):
                     [position for _, position, _ in parts], [f"{k}{len(parts)}" for k in range(1, len(parts) + 1)]
                 )
                 self.assertEqual("".join(part for _, _, part in parts), text)
-        words = lyric_parts(results["split_words"])
-        self.assertTrue(all(part.startswith(" ") for _, _, part in words[1:]))
+        for name in ("split_words", "split_no_space", "split_spaced"):
+            with self.subTest(full_parts=name):
+                parts = lyric_parts(results[name])
+                self.assertTrue(all(len(part.encode("utf-8")) >= 47 for _, _, part in parts[:-1]))
+        self.assertEqual(len(lyric_parts(results["split_spaced"])), 3)
         self.assertTrue(all(len(lyric_parts(results[name])) <= 4 for name in results if name.startswith("split_")))
         too_long = lyric_parts(results["split_too_long"])
         self.assertEqual([position for _, position, _ in too_long][-1], "44")
@@ -557,7 +569,7 @@ class HeadLinkProtocolTest(unittest.TestCase):
             self.assertEqual(head_after("lyric_short"), "1,2,Primera línea inventada")
             self.assertEqual(head_after("lyric_note"), "1,1,")
             self.assertEqual(head_after("lyric_short", "lyrics_off"), "2,0,")
-            for name in ("split_words", "split_no_space"):
+            for name in ("split_words", "split_no_space", "split_spaced"):
                 with self.subTest(name=name):
                     parts = len(lyric_parts(results[name]))
                     self.assertEqual(head_after(name), f"{parts},2,{SPLIT_TEXTS[name.upper()]}")

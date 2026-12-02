@@ -135,7 +135,8 @@ static bool lyric_seq_char(char c)
 }
 
 // "off", or "<seq>,<k><n>,<text>": part k of the n parts of lyric view seq. The view changes
-// once every part of it arrived; the belly repeats it, so a lost part comes again.
+// once every part of it arrived; the belly repeats it, so a lost part comes again. The parts
+// are forgotten once shown, since the belly reuses seq values.
 static bool apply_lyrics(const char *rest, link_reader_t *reader, head_state_t *state)
 {
     if (strcmp(rest, "off") == 0) {
@@ -173,6 +174,7 @@ static bool apply_lyrics(const char *rest, link_reader_t *reader, head_state_t *
             strcat(state->lyrics_text, reader->lyric_parts[i]);
         }
         state->lyrics = state->lyrics_text[0] == '\0' ? LYRICS_NOTE : LYRICS_LINE;
+        reader->lyric_have = 0;
     }
     return true;
 }

@@ -1195,8 +1195,8 @@ void MusicLyricsTask(void* arg) {
                 music.ask_queued = true;
                 ask = true;
             }
+            HeadLinkShowLyrics(ViewFor(shown), shown.text);
         }
-        HeadLinkShowLyrics(ViewFor(shown), shown.text);
         if (ask && !Enqueue(Job{JobKind::kMusicAsk, {}, {}})) {
             std::lock_guard<std::mutex> lock(music.mutex);
             music.ask_queued = false;
@@ -1624,8 +1624,8 @@ ToolResult LyricsTool(const PropertyList& properties) {
         std::lock_guard<std::mutex> lock(music.mutex);
         StopTasksLocked();
         music.session.Load(video_id, std::move(*parsed), NowMs());
+        HeadLinkShowLyrics(HeadLyricsView::kOff, "");
     }
-    HeadLinkShowLyrics(HeadLyricsView::kOff, "");
     ESP_LOGI(TAG, "Lyrics armed: %u lines", static_cast<unsigned>(count));
     return std::string("Lyrics ready: they show on the head while that video plays.");
 }

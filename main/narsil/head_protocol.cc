@@ -43,15 +43,9 @@ std::vector<std::string> HeadLyricLines(char seq, const std::string& text) {
     size_t start = 0;
     do {
         size_t end = std::min(clean.size(), start + kHeadLyricPart);
-        if (end < clean.size()) {
-            size_t space = clean.rfind(' ', end);
-            if (space != std::string::npos && space > start) {
-                end = space;
-            } else {
-                while (end > start && (static_cast<unsigned char>(clean[end]) & 0xC0) == 0x80) {
-                    end--;
-                }
-            }
+        while (end < clean.size() && end > start &&
+               (static_cast<unsigned char>(clean[end]) & 0xC0) == 0x80) {
+            end--;
         }
         parts.push_back(clean.substr(start, end - start));
         start = end;
