@@ -3,6 +3,7 @@
 #include <esp_crt_bundle.h>
 #include <esp_log.h>
 #include <esp_random.h>
+#include <esp_timer.h>
 #include <esp_tls.h>
 #include <cJSON.h>
 #include <freertos/FreeRTOS.h>
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdio>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -23,10 +25,13 @@
 #include <string>
 #include <vector>
 
+#include "board.h"
 #include "mcp_server.h"
 #include "narsil/narsil_network.h"
 #include "narsil/webos_protocol.h"
+#include "narsil/youtube_lounge.h"
 #include "settings.h"
+#include "web_search_format.h"
 
 #define TAG "WebOsTv"
 
@@ -46,6 +51,14 @@ constexpr int kReadTimeoutMs = 8000;
 constexpr int kPairTimeoutMs = 60000;
 constexpr int kSsdpListenMs = 3000;
 constexpr int kDefaultVolumeStep = 5;
+constexpr int kHttpId = 6;
+constexpr int kDialTimeoutMs = 3000;
+constexpr int kLoungeTimeoutMs = 10000;
+constexpr size_t kMaxHttpReply = 64 * 1024;
+constexpr int kScreenWaitMs = 10000;
+constexpr int kOnlineWaitMs = 5000;
+constexpr int kPollMs = 500;
+constexpr const char* kLoungeName = "Andúril";
 constexpr TickType_t kFirstRefresh = pdMS_TO_TICKS(20 * 1000);
 constexpr TickType_t kRefreshPeriod = pdMS_TO_TICKS(10 * 60 * 1000);
 constexpr TickType_t kStatusRefreshGap = pdMS_TO_TICKS(30 * 1000);
@@ -85,6 +98,8 @@ TaskHandle_t task = nullptr;
 // Read and written only by the TV task, around one TLS handshake at a time.
 std::string expected_pin;
 std::string seen_pin;
+// Read and written only by the TV task: the TV refused the signed manifest once since boot.
+bool prefer_unsigned = false;
 
 std::string Hex(const uint8_t* data, size_t length) {
     static constexpr char kDigits[] = "0123456789abcdef";
@@ -350,11 +365,12 @@ public:
 
     bool Register(const std::string& key, int timeout_ms, std::string* new_key,
                   std::string* error) {
-        if (!link_.SendText(webos::RegisterMessage(key))) {
+        bool signed_manifest = !prefer_unsigned;
+        bool retried = false;
+        if (!link_.SendText(webos::RegisterMessage(key, signed_manifest))) {
             *error = "sending the registration failed";
             return false;
         }
-        bool signed_manifest = true;
         TickType_t deadline = xTaskGetTickCount() + pdMS_TO_TICKS(timeout_ms);
         while (xTaskGetTickCount() < deadline) {
             int left = pdTICKS_TO_MS(deadline - xTaskGetTickCount());
@@ -372,11 +388,15 @@ public:
                 *new_key = StringField(payload, "client-key");
                 return !new_key->empty() || !key.empty();
             }
-            if (type == "error" && signed_manifest) {
-                ESP_LOGI(TAG, "The TV refused the signed manifest (%s); retrying unsigned",
-                         StringField(message.get(), "error").c_str());
-                signed_manifest = false;
-                if (!link_.SendText(webos::RegisterMessage(key, false))) {
+            if (type == "error" && !retried) {
+                ESP_LOGI(TAG, "The TV refused the %s manifest (%s); retrying %s",
+                         signed_manifest ? "signed" : "unsigned",
+                         StringField(message.get(), "error").c_str(),
+                         signed_manifest ? "unsigned" : "signed");
+                retried = true;
+                signed_manifest = !signed_manifest;
+                prefer_unsigned = !signed_manifest;
+                if (!link_.SendText(webos::RegisterMessage(key, signed_manifest))) {
                     *error = "sending the registration failed";
                     return false;
                 }
@@ -736,9 +756,195 @@ std::string ChoiceId(const std::vector<Choice>& choices, const std::string& want
     return id ? *id : "";
 }
 
+struct HttpReply {
+    int status;
+    std::string body;
+};
+
+// One HTTP call for the YouTube path. `step` names it in errors, which never carry the URL or
+// the body, since both can hold the screen id or the lounge token.
+std::optional<HttpReply> Send(const char* step, const char* method, const std::string& url,
+                              std::optional<std::string> body, bool dial, std::string* error) {
+    auto network = Board::GetInstance().GetNetwork();
+    auto http = network ? network->CreateHttp(kHttpId) : nullptr;
+    if (!http) {
+        *error = "no network for the YouTube " + std::string(step);
+        return std::nullopt;
+    }
+    http->SetTimeout(dial ? kDialTimeoutMs : kLoungeTimeoutMs);
+    if (dial) {
+        http->SetHeader("Origin", lounge::kDialOrigin);
+    }
+    if (body) {
+        http->SetHeader("Content-Type", dial ? "text/plain" : "application/x-www-form-urlencoded");
+        http->SetContent(std::move(*body));
+    }
+    if (!http->Open(method, url)) {
+        *error = "the YouTube " + std::string(step) + " request could not connect";
+        return std::nullopt;
+    }
+    auto status = http->GetStatusCode();
+    if (!status) {
+        http->Close();
+        *error = "the YouTube " + std::string(step) + " request got no answer";
+        return std::nullopt;
+    }
+    auto reply = ReadBounded(*http, kMaxHttpReply);
+    http->Close();
+    if (!reply) {
+        *error = "the YouTube " + std::string(step) + " answer was too large";
+        return std::nullopt;
+    }
+    return HttpReply{*status, std::move(*reply)};
+}
+
+// The screen id of the TV's YouTube app; "" while the app is not running.
+std::string DialScreenId(const std::string& dial_url, std::string* state, std::string* error) {
+    auto reply = Send("DIAL", "GET", dial_url, std::nullopt, true, error);
+    if (!reply) {
+        return "";
+    }
+    auto app = reply->status == 200 ? lounge::ParseDialApp(reply->body) : std::nullopt;
+    if (!app) {
+        *error = "the TV's DIAL server answered HTTP " + std::to_string(reply->status);
+        return "";
+    }
+    *state = app->state;
+    return app->screen_id;
+}
+
+// Starts the TV's YouTube app through DIAL, or through SSAP when DIAL refuses.
+bool LaunchYouTube(const std::string& dial_url, std::string* error) {
+    auto reply = Send("DIAL launch", "POST", dial_url, std::string(), true, error);
+    if (reply && (reply->status == 200 || reply->status == 201)) {
+        return true;
+    }
+    std::string reason = reply ? "HTTP " + std::to_string(reply->status) : *error;
+    ESP_LOGW(TAG, "DIAL launch failed (%s); launching YouTube over SSAP", reason.c_str());
+    error->clear();
+    std::string app;
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        app = ChoiceId(shared.apps, "YouTube");
+    }
+    Session session;
+    if (!OpenPaired(session, error)) {
+        *error = error->empty() ? "the TV is not paired" : *error;
+        return false;
+    }
+    session.Request("system.launcher/launch",
+                    "{\"id\":" + webos::JsonString(app.empty() ? webos::kYouTubeAppId : app) + "}",
+                    error);
+    return error->empty();
+}
+
+// A random remote-control id, new on every boot.
+const std::string& DeviceId() {
+    static std::string id;
+    if (id.empty()) {
+        char text[37];
+        uint32_t parts[4] = {esp_random(), esp_random(), esp_random(), esp_random()};
+        std::snprintf(
+            text, sizeof(text), "%08lx-%04lx-4%03lx-a%03lx-%04lx%08lx",
+            static_cast<unsigned long>(parts[0]), static_cast<unsigned long>(parts[1] >> 16),
+            static_cast<unsigned long>(parts[1] & 0x0FFF),
+            static_cast<unsigned long>(parts[2] >> 20),
+            static_cast<unsigned long>(parts[2] & 0xFFFF), static_cast<unsigned long>(parts[3]));
+        id = text;
+    }
+    return id;
+}
+
+// Plays the video the way the phone's cast button does: the TV's DIAL server names the YouTube
+// app's screen, and YouTube's Lounge API tells that screen what to play.
+void PlayYouTube(const Command& command, std::string* error) {
+    int64_t start = esp_timer_get_time();
+    auto elapsed = [start] { return static_cast<int>((esp_timer_get_time() - start) / 1000); };
+    std::string ip;
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        ip = shared.ip;
+    }
+    std::string dial_url = lounge::DialAppUrl(ip);
+    std::string state;
+    std::string screen = DialScreenId(dial_url, &state, error);
+    ESP_LOGI(TAG, "YouTube DIAL: %s, screen %s (%d ms)", state.empty() ? "?" : state.c_str(),
+             screen.empty() ? "missing" : "found", elapsed());
+    if (screen.empty()) {
+        error->clear();
+        if (!LaunchYouTube(dial_url, error)) {
+            return;
+        }
+        ESP_LOGI(TAG, "YouTube launched (%d ms)", elapsed());
+        for (int waited = 0; screen.empty() && waited < kScreenWaitMs; waited += kPollMs) {
+            vTaskDelay(pdMS_TO_TICKS(kPollMs));
+            error->clear();
+            screen = DialScreenId(dial_url, &state, error);
+        }
+        if (screen.empty()) {
+            *error = "the TV's YouTube app named no screen after the launch";
+            return;
+        }
+        ESP_LOGI(TAG, "YouTube screen found (%d ms)", elapsed());
+    }
+    error->clear();
+    auto token_reply =
+        Send("token", "POST", lounge::kTokenUrl, lounge::TokenBody(screen), false, error);
+    std::string token = token_reply && token_reply->status == 200
+                            ? lounge::ParseLoungeToken(token_reply->body)
+                            : "";
+    if (token.empty()) {
+        if (token_reply) {
+            *error =
+                "YouTube gave no lounge token (HTTP " + std::to_string(token_reply->status) + ")";
+        }
+        return;
+    }
+    ESP_LOGI(TAG, "YouTube lounge token (%d ms)", elapsed());
+    bool online = false;
+    for (int waited = 0;; waited += kPollMs) {
+        auto reply = Send("availability", "POST", lounge::kAvailabilityUrl,
+                          lounge::AvailabilityBody(token), false, error);
+        online = reply && reply->status == 200 && lounge::IsScreenOnline(reply->body);
+        if (online || waited >= kOnlineWaitMs) {
+            break;
+        }
+        vTaskDelay(pdMS_TO_TICKS(kPollMs));
+    }
+    ESP_LOGI(TAG, "YouTube screen %s (%d ms)", online ? "online" : "not online", elapsed());
+    error->clear();
+    auto connect = Send("connect", "POST", lounge::kConnectUrl,
+                        lounge::ConnectBody(token, DeviceId(), kLoungeName), false, error);
+    auto session =
+        connect && connect->status == 200 ? lounge::ParseBindSession(connect->body) : std::nullopt;
+    if (!session) {
+        if (connect) {
+            *error = "YouTube refused the remote-control session (HTTP " +
+                     std::to_string(connect->status) + ")";
+        }
+        return;
+    }
+    ESP_LOGI(TAG, "YouTube connected (%d ms)", elapsed());
+    auto play = Send("setPlaylist", "POST", lounge::CommandUrl(token, *session, kLoungeName),
+                     lounge::SetPlaylistBody(command.value), false, error);
+    if (!play) {
+        return;
+    }
+    ESP_LOGI(TAG, "YouTube setPlaylist HTTP %d (%d ms)", play->status, elapsed());
+    if (play->status != 200) {
+        *error = "YouTube refused the video (HTTP " + std::to_string(play->status) + ")";
+    }
+}
+
 void RunCommand(const Command& command) {
     if (command.action == "on") {
         SendWake();
+        return;
+    }
+    if (command.action == "play_youtube") {
+        std::string error;
+        PlayYouTube(command, &error);
+        SetError(error);
         return;
     }
     Session session;
@@ -780,16 +986,6 @@ void RunCommand(const Command& command) {
             session.Request("system.launcher/launch", "{\"id\":" + webos::JsonString(id) + "}",
                             &error);
         }
-    } else if (action == "play_youtube") {
-        Json points = session.Request("com.webos.applicationManager/listLaunchPoints", "", &error);
-        auto apps = ParseChoices(
-            points ? cJSON_GetObjectItem(points.get(), "launchPoints") : nullptr, "title");
-        std::string id = ChoiceId(apps, "YouTube");
-        error.clear();
-        session.Request(
-            "system.launcher/launch",
-            webos::YouTubeLaunchPayload(id.empty() ? webos::kYouTubeAppId : id, command.value),
-            &error);
     } else if (action == "input") {
         Json devices = session.Request("tv/getExternalInputList", "", &error);
         auto inputs = ParseChoices(
@@ -1064,10 +1260,11 @@ void RegisterTools() {
         "action: on, off, volume_up, volume_down, set_volume, mute, unmute, open_app, input, "
         "play_youtube.\n"
         "level: for set_volume the volume 0-100; for volume_up and volume_down the step "
-        "(-1 means 5).\n"
+        "(-1 means 5); otherwise -1.\n"
         "value: for open_app the app name (YouTube, Netflix...); for input the input name or "
         "number (HDMI 1, HDMI 2...); for play_youtube the 11-character video id that "
-        "search_youtube returned, which plays that video in the TV's YouTube app.\n"
+        "search_youtube returned. play_youtube opens the TV's YouTube app if needed and casts "
+        "that video to it, like a phone's cast button; it can take up to 20 seconds.\n"
         "\"on\" uses Wake-on-LAN and works only if \"Turn on via Wi-Fi\" is enabled on the TV. "
         "The command runs in the background; confirm it briefly.",
         PropertyList({Property("action", kPropertyTypeString).SetMaxLength(16),
@@ -1105,7 +1302,7 @@ void StartWebOsTv() {
         shared.pin = settings.GetString("pin");
         shared.macs = settings.GetString("macs");
     }
-    xTaskCreate(WebOsTvTask, "webos_tv", 10240, nullptr, 2, &task);
+    xTaskCreate(WebOsTvTask, "webos_tv", 12288, nullptr, 2, &task);
     RegisterTools();
     ESP_LOGI(TAG, "TV %s", shared.key.empty() ? "not paired" : shared.name.c_str());
 }

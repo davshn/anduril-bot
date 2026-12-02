@@ -162,8 +162,6 @@ int main(void)
     Validate("invalid_play_youtube_short", "play_youtube", "a-B_9cDeFg", -1);
     Validate("invalid_play_youtube_quote", "play_youtube", "a-B_9cDeF\"H", -1);
     std::printf("youtube_app=%s\n", kYouTubeAppId);
-    std::printf("youtube_launch=%s\n", YouTubeLaunchPayload("youtube.leanback.v4", "a-B_9cDeFgH").c_str());
-    std::printf("youtube_launch_escaped=%s\n", YouTubeLaunchPayload("you\"tube", "a-B_9cDeFgH").c_str());
     return 0;
 }
 '''
@@ -263,8 +261,6 @@ JSON_KEYS = (
     "register_unsigned",
     "request",
     "request_empty",
-    "youtube_launch",
-    "youtube_launch_escaped",
 )
 
 
@@ -345,16 +341,6 @@ class WebOsProtocolTest(unittest.TestCase):
         self.assertEqual(
             json.loads(self.results["request_empty"]),
             {"id": "req_2", "type": "request", "uri": "ssap://system/turnOff", "payload": {}},
-        )
-
-    def test_youtube_launch_opens_the_video_by_content_id(self):
-        self.assertEqual(
-            json.loads(self.results["youtube_launch"]),
-            {"id": "youtube.leanback.v4", "contentId": "a-B_9cDeFgH"},
-        )
-        self.assertEqual(
-            json.loads(self.results["youtube_launch_escaped"]),
-            {"id": 'you"tube', "contentId": "a-B_9cDeFgH"},
         )
 
 

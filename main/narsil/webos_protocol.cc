@@ -442,8 +442,4 @@ bool IsYouTubeVideoId(std::string_view id) {
            });
 }
 
-std::string YouTubeLaunchPayload(std::string_view app_id, std::string_view video_id) {
-    return "{\"id\":" + JsonString(app_id) + ",\"contentId\":" + JsonString(video_id) + "}";
-}
-
 }  // namespace webos
