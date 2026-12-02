@@ -33,6 +33,8 @@ constexpr TickType_t kMinRefreshGap = pdMS_TO_TICKS(15 * 1000);
 constexpr size_t kMaxJobs = 8;
 constexpr uart_port_t kConsoleUart = UART_NUM_0;
 constexpr size_t kConsoleLine = 300;
+constexpr TickType_t kNoticeLife = pdMS_TO_TICKS(60 * 1000);
+constexpr uint32_t kClientStack = 12 * 1024;
 
 enum class JobKind { kRefresh, kDetail, kMerge, kReview };
 
@@ -45,6 +47,7 @@ struct Job {
     // confirmed for a merge or review.
     uint32_t request = 0;
     std::string pr_id;
+    std::string head_oid;
 };
 
 std::mutex mutex;
@@ -54,6 +57,9 @@ DetailSnapshot detail;
 // Bumped each time a detail is opened or closed, so a late reply for another pull
 // request never lands in the one on screen.
 uint32_t detail_request = 0;
+// Bumped when the token changes, so replies made with the old one are dropped.
+uint32_t token_generation = 0;
+TickType_t notice_tick = 0;
 std::deque<Job> jobs;
 bool screen_visible = false;
 TickType_t last_refresh = 0;
@@ -62,17 +68,35 @@ TaskHandle_t task = nullptr;
 void Touch(Snapshot& s) { s.version++; }
 void Touch(DetailSnapshot& d) { d.version++; }
 
-void Enqueue(Job job) {
+bool Enqueue(Job job) {
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (jobs.size() >= kMaxJobs) {
-            return;
+            return false;
         }
         jobs.push_back(std::move(job));
     }
     if (task != nullptr) {
         xTaskNotifyGive(task);
     }
+    return true;
+}
+
+// A detail or action that will not run must not leave the view waiting forever.
+void SettleDetail(const std::string& message) {
+    std::lock_guard<std::mutex> lock(mutex);
+    if (detail.open && (detail.loading || detail.busy)) {
+        detail.loading = false;
+        detail.busy = false;
+        detail.message = message;
+        Touch(detail);
+    }
+}
+
+void SetNotice(const std::string& notice) {
+    snapshot.notice = notice;
+    notice_tick = xTaskGetTickCount();
+    Touch(snapshot);
 }
 
 std::deque<Job> TakeJobs() {
@@ -119,7 +143,7 @@ std::expected<std::pair<int, std::string>, std::string> Post(const std::string& 
     return std::make_pair(*status, std::move(*reply));
 }
 
-bool EnsureLogin() {
+bool EnsureLogin(uint32_t generation) {
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (!snapshot.login.empty()) {
@@ -130,6 +154,9 @@ bool EnsureLogin() {
     auto login = reply ? github::ParseViewer(reply->first, reply->second)
                        : std::expected<std::string, std::string>(std::unexpected(reply.error()));
     std::lock_guard<std::mutex> lock(mutex);
+    if (generation != token_generation) {
+        return false;
+    }
     if (!login) {
         snapshot.phase = Phase::kError;
         snapshot.message = login.error();
@@ -142,11 +169,13 @@ bool EnsureLogin() {
 }
 
 void RunRefresh() {
+    uint32_t generation;
     {
         std::lock_guard<std::mutex> lock(mutex);
         last_refresh = xTaskGetTickCount();
+        generation = token_generation;
     }
-    if (!EnsureLogin()) {
+    if (!EnsureLogin(generation)) {
         return;
     }
     std::string login;
@@ -163,17 +192,30 @@ void RunRefresh() {
                      : std::expected<std::vector<github::PullRequest>, std::string>(
                            std::unexpected(reply.error()));
     std::lock_guard<std::mutex> lock(mutex);
+    if (generation != token_generation) {
+        return;
+    }
+    bool changed = false;
+    if (!snapshot.notice.empty() && xTaskGetTickCount() - notice_tick > kNoticeLife) {
+        snapshot.notice.clear();
+        changed = true;
+    }
     if (!prs) {
+        changed = changed || snapshot.phase != Phase::kError || snapshot.message != prs.error();
         snapshot.phase = Phase::kError;
         snapshot.message = prs.error();
         ESP_LOGW(TAG, "Refresh failed: %s", prs.error().c_str());
     } else {
+        changed = changed || snapshot.phase != Phase::kReady || snapshot.prs != *prs;
         snapshot.phase = Phase::kReady;
         snapshot.message.clear();
         snapshot.prs = std::move(*prs);
         ESP_LOGI(TAG, "%u open pull request(s)", static_cast<unsigned>(snapshot.prs.size()));
     }
-    Touch(snapshot);
+    // Redraw only on a change, so the list keeps its scroll and any touch in progress.
+    if (changed) {
+        Touch(snapshot);
+    }
 }
 
 void RunDetail(const Job& job) {
@@ -201,7 +243,7 @@ void RunAction(const Job& job) {
     const std::string& repo = job.repo;
     const int number = job.number;
     std::string label = "#" + std::to_string(number) + " en " + repo;
-    std::string body = job.kind == JobKind::kMerge ? github::MergeRequest(job.pr_id)
+    std::string body = job.kind == JobKind::kMerge ? github::MergeRequest(job.pr_id, job.head_oid)
                                                    : github::ReviewRequest(job.pr_id, job.event);
     auto reply = Post(body);
     auto done = reply ? github::ParseMutation(reply->first, reply->second)
@@ -218,8 +260,7 @@ void RunAction(const Job& job) {
             detail.message = done.error();
             Touch(detail);
         } else {
-            snapshot.notice = "No se pudo con " + label + ": " + done.error();
-            Touch(snapshot);
+            SetNotice("No se pudo con " + label + ": " + done.error());
         }
         return;
     }
@@ -231,8 +272,7 @@ void RunAction(const Job& job) {
                 detail_request++;
                 detail = DetailSnapshot{false, false, false, "", std::nullopt, detail.version + 1};
             }
-            snapshot.notice = "Merge hecho: " + label + ".";
-            Touch(snapshot);
+            SetNotice("Merge hecho: " + label + ".");
         }
         RunRefresh();
         return;
@@ -264,8 +304,11 @@ void ClientTask(void*) {
             wait = screen_visible ? kVisiblePoll : kHiddenPoll;
         }
         bool notified = ulTaskNotifyTake(pdTRUE, wait) > 0;
-        if (CurrentToken().empty() || !NarsilNetworkReady()) {
-            TakeJobs();
+        bool no_token = CurrentToken().empty();
+        if (no_token || !NarsilNetworkReady()) {
+            if (!TakeJobs().empty()) {
+                SettleDetail(no_token ? "Falta el token de GitHub." : "Sin conexión a internet.");
+            }
             continue;
         }
         std::deque<Job> pending = TakeJobs();
@@ -305,6 +348,7 @@ void StoreToken(const std::string& value) {
     {
         std::lock_guard<std::mutex> lock(mutex);
         token = value;
+        token_generation++;
         uint32_t version = snapshot.version;
         snapshot = Snapshot{};
         snapshot.phase = value.empty() ? Phase::kNoToken : Phase::kLoading;
@@ -422,7 +466,9 @@ void OpenDetail(const std::string& repo, int number) {
         job.request = ++detail_request;
         detail = DetailSnapshot{true, true, false, "", std::nullopt, detail.version + 1};
     }
-    Enqueue(std::move(job));
+    if (!Enqueue(std::move(job))) {
+        SettleDetail("Hay muchas peticiones en curso; inténtalo en un momento.");
+    }
 }
 
 void CloseDetail() {
@@ -438,6 +484,7 @@ void RequestAction(JobKind kind, const github::PullRequest& pr, github::ReviewEv
                    const char* message) {
     Job job{kind, pr.repo, pr.number, event};
     job.pr_id = pr.id;
+    job.head_oid = pr.head_oid;
     {
         std::lock_guard<std::mutex> lock(mutex);
         if (pr.id.empty() || !detail.open || !detail.detail || detail.busy ||
@@ -448,7 +495,9 @@ void RequestAction(JobKind kind, const github::PullRequest& pr, github::ReviewEv
         detail.message = message;
         Touch(detail);
     }
-    Enqueue(std::move(job));
+    if (!Enqueue(std::move(job))) {
+        SettleDetail("Hay muchas peticiones en curso; inténtalo en un momento.");
+    }
 }
 
 }  // namespace
@@ -477,7 +526,7 @@ void StartGitHub() {
     } else {
         ESP_LOGW(TAG, "USB console input unavailable: the token cannot be set");
     }
-    xTaskCreate(ClientTask, "github", 8192, nullptr, 2, &task);
+    xTaskCreate(ClientTask, "github", kClientStack, nullptr, 2, &task);
 
     McpServer::GetInstance().AddTool(
         "self.github.get_status",

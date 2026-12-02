@@ -44,7 +44,7 @@ static std::string Pr(const PullRequest& pr)
 {
     return pr.repo + "#" + std::to_string(pr.number) + "|" + pr.id + "|" + pr.title + "|" +
            pr.author + "|" + (pr.draft ? "draft" : "ready") + "|" + CiName(pr.ci) + "|" +
-           pr.mergeable + "|" + pr.review_decision;
+           pr.mergeable + "|" + pr.review_decision + "|" + pr.head_oid;
 }
 
 static void ShowList(const char* name, int status, const char* body)
@@ -60,7 +60,7 @@ static void ShowList(const char* name, int status, const char* body)
 }
 
 static const char* kList = R"({"data":{"search":{"nodes":[
- {"id":"PR_1","number":19,"title":"feat: GitHub tab\non the belly","isDraft":false,
+ {"id":"PR_1","number":19,"title":"feat: GitHub tab\non the belly","isDraft":false,"headRefOid":"abc19",
   "author":{"login":"davshn"},"repository":{"nameWithOwner":"davshn/anduril-bot"},
   "mergeable":"MERGEABLE","reviewDecision":null,
   "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"SUCCESS"}}}]}},
@@ -78,7 +78,7 @@ static const char* kList = R"({"data":{"search":{"nodes":[
 ]}}})";
 
 static const char* kDetail = R"({"data":{"repository":{"pullRequest":{
- "id":"PR_1","number":19,"title":"feat: tab","isDraft":false,"author":{"login":"dependabot"},
+ "id":"PR_1","number":19,"title":"feat: tab","isDraft":false,"headRefOid":"abc19","author":{"login":"dependabot"},
  "repository":{"nameWithOwner":"davshn/anduril-bot"},"mergeable":"MERGEABLE",
  "reviewDecision":"APPROVED","mergeStateStatus":"BLOCKED",
  "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"PENDING","contexts":{"nodes":[
@@ -99,7 +99,7 @@ int main()
     Print("viewer_request", ViewerRequest());
     Print("list_request", ListRequest("davshn"));
     Print("detail_request", DetailRequest("davshn/anduril-bot", 19));
-    Print("merge_request", MergeRequest("PR_1"));
+    Print("merge_request", MergeRequest("PR_1", "abc19"));
     Print("approve_request", ReviewRequest("PR_1", ReviewEvent::kApprove));
     Print("changes_request", ReviewRequest("PR_1", ReviewEvent::kRequestChanges));
 
@@ -147,10 +147,18 @@ int main()
     auto blocked = ParseMutation(200,
         R"({"data":{"mergePullRequest":null},"errors":[{"message":"Pull request is not mergeable"}]})");
     Print("mutation_error", blocked ? "ok" : "error:" + blocked.error());
+    auto nothing = ParseMutation(200, R"({"data":{"mergePullRequest":null}})");
+    Print("mutation_null_payload", nothing ? "ok" : "error:" + nothing.error());
 
     PullRequest pr;
     pr.mergeable = "MERGEABLE";
+    Print("can_merge_no_head", CanMerge(pr) ? "1" : "0");
+    pr.head_oid = "abc19";
     Print("can_merge", CanMerge(pr) ? "1" : "0");
+    PullRequest same = pr;
+    Print("same_pr", same == pr ? "1" : "0");
+    same.ci = Ci::kFailure;
+    Print("changed_ci", same == pr ? "1" : "0");
     pr.draft = true;
     Print("can_merge_draft", CanMerge(pr) ? "1" : "0");
     pr.draft = false;
@@ -203,10 +211,10 @@ int main() { std::expected<int, int> value = 1; cJSON_Delete(cJSON_CreateObject(
 EXPECTED = {
     "viewer": "davshn",
     "viewer_missing": "error:No entendí la respuesta de GitHub.",
-    "list": "4 ; davshn/anduril-bot#19|PR_1|feat: GitHub tab on the belly|davshn|ready|success|MERGEABLE|"
-    " ; davshn/narsil-boss#7|PR_2|chore: bump|dependabot|draft|failure|CONFLICTING|REVIEW_REQUIRED"
-    " ; davshn/notes#3|PR_3|docs||ready|none|UNKNOWN|"
-    " ; davshn/x#4|PR_4|running|davshn|ready|pending|MERGEABLE|",
+    "list": "4 ; davshn/anduril-bot#19|PR_1|feat: GitHub tab on the belly|davshn|ready|success|MERGEABLE||abc19"
+    " ; davshn/narsil-boss#7|PR_2|chore: bump|dependabot|draft|failure|CONFLICTING|REVIEW_REQUIRED|"
+    " ; davshn/notes#3|PR_3|docs||ready|none|UNKNOWN||"
+    " ; davshn/x#4|PR_4|running|davshn|ready|pending|MERGEABLE||",
     "list_401": "error:GitHub no aceptó el token: revisa que sea válido.",
     "list_403": "error:GitHub rechazó la petición: faltan permisos o se pasó el límite de uso.",
     "list_500": "error:GitHub respondió con el error 500.",
@@ -214,7 +222,7 @@ EXPECTED = {
     "list_not_json": "error:No entendí la respuesta de GitHub.",
     "list_no_nodes": "error:No entendí la respuesta de GitHub.",
     "list_empty": "0",
-    "detail_pr": "davshn/anduril-bot#19|PR_1|feat: tab|dependabot|ready|pending|MERGEABLE|APPROVED",
+    "detail_pr": "davshn/anduril-bot#19|PR_1|feat: tab|dependabot|ready|pending|MERGEABLE|APPROVED|abc19",
     "detail_merge_state": "BLOCKED",
     "detail_checks": "Build belly:success;Build head:pending;Tests:failure;Lint:success;ci/legacy:pending;",
     "detail_comments": "luis:pidió cambios: Falta un test;a:uno;b:dos;c:tres;d:cuatro;",
@@ -222,7 +230,11 @@ EXPECTED = {
     "long_comment_bytes": str(280 + 3),
     "mutation_ok": "ok",
     "mutation_error": "error:GitHub dijo: Pull request is not mergeable",
+    "mutation_null_payload": "error:GitHub no hizo el cambio.",
+    "can_merge_no_head": "0",
     "can_merge": "1",
+    "same_pr": "1",
+    "changed_ci": "0",
     "can_merge_draft": "0",
     "can_merge_conflict": "0",
     "can_merge_unknown": "0",
@@ -270,7 +282,11 @@ class GitHubProtocolTest(unittest.TestCase):
                             "-o", str(tmp_path / "probe")],
                 capture_output=True, text=True)
             if probe.returncode != 0:
-                raise unittest.SkipTest("requires C++23 and cJSON development headers: " + probe.stderr)
+                reason = "requires C++23 and cJSON development headers: " + probe.stderr
+                # CI sets this so the tests fail instead of silently skipping.
+                if os.environ.get("NARSIL_REQUIRE_HOST_CJSON") == "1":
+                    raise AssertionError(reason)
+                raise unittest.SkipTest(reason)
             (tmp_path / "driver.cc").write_text(DRIVER, encoding="utf-8")
             subprocess.run(
                 compiler + ["-std=c++23", "-Wall", "-Wextra", "-Werror", *cjson_flags,
@@ -298,8 +314,10 @@ class GitHubProtocolTest(unittest.TestCase):
         self.assertEqual(bodies["detail_request"]["variables"],
                          {"owner": "davshn", "name": "anduril-bot", "number": 19})
         self.assertIn("mergeStateStatus", bodies["detail_request"]["query"])
-        self.assertEqual(bodies["merge_request"]["variables"], {"id": "PR_1"})
+        self.assertEqual(bodies["merge_request"]["variables"], {"id": "PR_1", "head": "abc19"})
+        self.assertIn("expectedHeadOid:$head", bodies["merge_request"]["query"])
         self.assertIn("mergeMethod:MERGE", bodies["merge_request"]["query"])
+        self.assertIn("headRefOid", bodies["list_request"]["query"])
         self.assertEqual(bodies["approve_request"]["variables"]["event"], "APPROVE")
         self.assertEqual(bodies["changes_request"]["variables"]["event"], "REQUEST_CHANGES")
         self.assertTrue(bodies["changes_request"]["variables"]["body"])

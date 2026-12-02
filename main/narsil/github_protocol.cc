@@ -20,7 +20,8 @@ struct JsonDeleter {
 using Json = std::unique_ptr<cJSON, JsonDeleter>;
 
 constexpr const char* kPullRequestFields =
-    "id number title isDraft author{login} repository{nameWithOwner} mergeable reviewDecision "
+    "id number title isDraft headRefOid author{login} repository{nameWithOwner} mergeable "
+    "reviewDecision "
     "commits(last:1){nodes{commit{statusCheckRollup{state}}}}";
 
 std::string Request(const std::string& query, cJSON* variables) {
@@ -117,6 +118,7 @@ PullRequest ParsePullRequest(const cJSON* node) {
     pr.draft = cJSON_IsTrue(Path(node, {"isDraft"}));
     pr.repo = String(node, {"repository", "nameWithOwner"});
     pr.mergeable = String(node, {"mergeable"});
+    pr.head_oid = String(node, {"headRefOid"});
     pr.review_decision = String(node, {"reviewDecision"});
     pr.ci = CiFromRollup(String(LastCommit(node), {"commit", "statusCheckRollup", "state"}));
     return pr;
@@ -209,12 +211,13 @@ std::string DetailRequest(std::string_view repo, int number) {
         variables);
 }
 
-std::string MergeRequest(std::string_view pull_request_id) {
+std::string MergeRequest(std::string_view pull_request_id, std::string_view head_oid) {
     cJSON* variables = cJSON_CreateObject();
     cJSON_AddStringToObject(variables, "id", std::string(pull_request_id).c_str());
+    cJSON_AddStringToObject(variables, "head", std::string(head_oid).c_str());
     return Request(
-        "mutation($id:ID!){mergePullRequest(input:{pullRequestId:$id,mergeMethod:MERGE}){"
-        "pullRequest{merged}}}",
+        "mutation($id:ID!,$head:GitObjectID!){mergePullRequest(input:{pullRequestId:$id,"
+        "expectedHeadOid:$head,mergeMethod:MERGE}){pullRequest{merged}}}",
         variables);
 }
 
@@ -323,10 +326,24 @@ std::expected<void, std::string> ParseMutation(int status, std::string_view body
     if (!root) {
         return std::unexpected(root.error());
     }
+    // {"data":{"mergePullRequest":{...}}}: a null payload means nothing was done.
+    const cJSON* payload = cJSON_GetObjectItemCaseSensitive(root->get(), "data")->child;
+    if (!cJSON_IsObject(payload)) {
+        return std::unexpected(std::string("GitHub no hizo el cambio."));
+    }
     return {};
 }
 
-bool CanMerge(const PullRequest& pr) { return !pr.draft && pr.mergeable == "MERGEABLE"; }
+bool CanMerge(const PullRequest& pr) {
+    return !pr.draft && pr.mergeable == "MERGEABLE" && !pr.head_oid.empty();
+}
+
+bool operator==(const PullRequest& a, const PullRequest& b) {
+    return a.id == b.id && a.repo == b.repo && a.number == b.number && a.title == b.title &&
+           a.author == b.author && a.draft == b.draft && a.ci == b.ci &&
+           a.mergeable == b.mergeable && a.head_oid == b.head_oid &&
+           a.review_decision == b.review_decision;
+}
 
 bool CanReview(const PullRequest& pr, std::string_view viewer_login) {
     return !pr.author.empty() && !SameLogin(pr.author, viewer_login);

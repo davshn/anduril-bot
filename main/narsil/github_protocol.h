@@ -25,6 +25,7 @@ struct PullRequest {
     bool draft = false;
     Ci ci = Ci::kNone;
     std::string mergeable;
+    std::string head_oid;
     std::string review_decision;
 };
 
@@ -51,7 +52,8 @@ enum class ReviewEvent { kApprove, kRequestChanges };
 std::string ViewerRequest();
 std::string ListRequest(std::string_view login);
 std::string DetailRequest(std::string_view repo, int number);
-std::string MergeRequest(std::string_view pull_request_id);
+// Merges only if the branch still ends at `head_oid`, the commit the owner saw.
+std::string MergeRequest(std::string_view pull_request_id, std::string_view head_oid);
 std::string ReviewRequest(std::string_view pull_request_id, ReviewEvent event);
 
 // Each parser takes the HTTP status and body of a GraphQL reply. Errors are short
@@ -63,6 +65,8 @@ std::expected<void, std::string> ParseMutation(int status, std::string_view body
 
 // Whether the screen may offer to merge: open, not a draft, no conflicts.
 bool CanMerge(const PullRequest& pr);
+
+bool operator==(const PullRequest& a, const PullRequest& b);
 // GitHub refuses reviews from a pull request's own author.
 bool CanReview(const PullRequest& pr, std::string_view viewer_login);
 

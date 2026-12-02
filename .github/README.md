@@ -406,10 +406,10 @@ The belly's log prints `WebOsTv: TV …` at boot, `… LG webOS TV(s) on the net
 
 ## GitHub tab
 
-The belly's screen has a tab bar at the bottom. The first tab, **Anduril**, is her face, the chat and the status bars, as before. The second, **GitHub**, lists your open pull requests in all your repositories, newest first, each with a dot for its CI: green when it passed, red when it failed, yellow while it runs, grey without CI.
+The belly's screen has a tab bar at the bottom. The first tab, **Anduril**, is her face, the chat and the status bars, as before. The second, **GitHub**, lists the open pull requests in all the repositories you own, yours and other people's (such as Dependabot's), newest first, each with a dot for its CI: green when it passed, red when it failed, yellow while it runs, grey without CI.
 
 - Tap a pull request to see its checks, its last comments and reviews, and whether it can be merged. **Merge** appears when GitHub says it has no conflicts; **Aprobar** and **Pedir cambios** appear only on pull requests that someone else opened, because GitHub does not let an author review their own.
-- Every action asks first ("¿Hacer merge de #19 en anduril-bot?"). Nothing is merged or reviewed by voice. Branch protection still applies: when it blocks a merge, the screen shows GitHub's reason.
+- Every action asks first ("¿Hacer merge de #19 en anduril-bot? CI en verde."). Nothing is merged or reviewed by voice. A merge only goes through if the branch still ends at the commit you were looking at, and branch protection still applies: when either blocks a merge, the screen shows GitHub's reason.
 - "¿Cómo van mis PRs?" or "¿pasó el CI?" gets a spoken summary from the `self.github.get_status` tool, which only reads.
 - When you say "Andúril", the screen goes back to her face, so she is visible while she listens and speaks.
 

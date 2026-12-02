@@ -232,7 +232,8 @@ void AskConfirm(Pending action, const std::string& question) {
 }
 
 void OnMerge(lv_event_t*) {
-    AskConfirm(Pending::kMerge, "¿Hacer merge de " + pending_label_ + "?");
+    AskConfirm(Pending::kMerge,
+               "¿Hacer merge de " + pending_label_ + "? " + CiText(shown_pr_.ci) + ".");
 }
 void OnApprove(lv_event_t*) { AskConfirm(Pending::kApprove, "¿Aprobar " + pending_label_ + "?"); }
 void OnChanges(lv_event_t*) {
