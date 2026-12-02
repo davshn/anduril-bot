@@ -149,6 +149,10 @@ int main(int argc, char** argv)
             } else {
                 std::printf("line:%s\n", shown.text.c_str());
             }
+        } else if (command == "next") {
+            long long now;
+            std::cin >> now;
+            std::printf("next:%s\n", session.Show(now).next.c_str());
         } else if (command == "index") {
             long long position;
             std::cin >> position;
@@ -270,8 +274,20 @@ class LyricsTest(unittest.TestCase):
 
     def test_lines_follow_the_song_a_little_ahead(self):
         self.assertEqual(
-            self.started("show 1000\nshow 12699\nshow 12700\nshow 16200\nshow 20000\nshow 21700\n"),
+            self.started("show 1000\nshow 12599\nshow 12600\nshow 16200\nshow 20000\nshow 21700\n"),
             ["note", "note", LINE_1, LINE_2, "note", LINE_3],
+        )
+
+    def test_the_next_line_waits_below(self):
+        self.assertEqual(
+            self.started("next 1000\nnext 12600\nnext 20000\nnext 21700\nad 1 22000\nnext 22000\n"),
+            [
+                "next:Primera línea inventada",
+                "next:Segunda línea con ñandú",
+                "next:Tercera línea de prueba",
+                "next:",
+                "next:",
+            ],
         )
 
     def test_pause_freezes_the_line_and_resume_goes_on(self):

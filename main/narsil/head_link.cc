@@ -36,7 +36,10 @@ std::deque<std::string> light_lines;
 struct Lyrics {
     HeadLyricsView view = HeadLyricsView::kOff;
     std::string text;
-    bool operator!=(const Lyrics& other) const { return view != other.view || text != other.text; }
+    std::string next;
+    bool operator!=(const Lyrics& other) const {
+        return view != other.view || text != other.text || next != other.next;
+    }
 };
 
 std::mutex lyrics_mutex;
@@ -149,10 +152,11 @@ bool HeadLinkSendLight(const std::string& body) {
     return true;
 }
 
-void HeadLinkShowLyrics(HeadLyricsView view, const std::string& text) {
+void HeadLinkShowLyrics(HeadLyricsView view, const std::string& text, const std::string& next) {
     std::lock_guard<std::mutex> lock(lyrics_mutex);
     lyrics.view = view;
     lyrics.text = view == HeadLyricsView::kLine ? text : "";
+    lyrics.next = view == HeadLyricsView::kOff ? "" : next;
 }
 
 void StartHeadLink() {

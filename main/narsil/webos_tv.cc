@@ -1198,7 +1198,7 @@ void MusicLyricsTask(void* arg) {
                 music.ask_queued = true;
                 ask = true;
             }
-            HeadLinkShowLyrics(ViewFor(shown), shown.text);
+            HeadLinkShowLyrics(ViewFor(shown), shown.text, shown.next);
         }
         if (ask && !Enqueue(Job{JobKind::kMusicAsk, {}, {}})) {
             std::lock_guard<std::mutex> lock(music.mutex);

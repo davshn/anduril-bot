@@ -17,6 +17,6 @@ enum class HeadLyricsView { kOff, kNote, kLine };
 
 // What the head shows of the song on the TV: Anduril's face (kOff), a music note, or a lyric
 // line in place of the face. Safe to call from any task.
-void HeadLinkShowLyrics(HeadLyricsView view, const std::string& text);
+void HeadLinkShowLyrics(HeadLyricsView view, const std::string& text, const std::string& next = "");
 
 #endif  // NARSIL_HEAD_LINK_H_

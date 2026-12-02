@@ -189,7 +189,7 @@ Shown Session::Show(int64_t now_ms) const {
         return Shown{};
     }
     if (ad_) {
-        return Shown{View::kNote, ""};
+        return Shown{View::kNote, "", ""};
     }
     int index = IndexAt(lines_, *Position(now_ms) + kLeadMs);
     if (index > 0 && lines_[index].text.empty() && !lines_[index - 1].text.empty() &&
@@ -197,10 +197,17 @@ Shown Session::Show(int64_t now_ms) const {
         lines_[index + 1].ms - lines_[index].ms < kShortGapMs) {
         index--;
     }
-    if (index < 0 || lines_[index].text.empty()) {
-        return Shown{View::kNote, ""};
+    std::string next;
+    for (size_t i = static_cast<size_t>(index + 1); i < lines_.size(); i++) {
+        if (!lines_[i].text.empty()) {
+            next = lines_[i].text;
+            break;
+        }
     }
-    return Shown{View::kLine, lines_[index].text};
+    if (index < 0 || lines_[index].text.empty()) {
+        return Shown{View::kNote, "", next};
+    }
+    return Shown{View::kLine, lines_[index].text, next};
 }
 
 void Session::Anchor(double current_s, int64_t at_ms) {
