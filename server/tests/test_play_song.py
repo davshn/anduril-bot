@@ -125,10 +125,13 @@ class FakeMcpClient:
 
 DEVICE_CALLS = []
 DEVICE_ERRORS = {}
+DEVICE_DELAY = [0.0]
 
 
 async def fake_call_mcp_tool(conn, client, tool, args, timeout=30):
     DEVICE_CALLS.append((tool, json.loads(args), timeout))
+    if DEVICE_DELAY[0]:
+        await asyncio.sleep(DEVICE_DELAY[0])
     if tool in DEVICE_ERRORS:
         raise DEVICE_ERRORS[tool]
     return "true"
@@ -445,6 +448,174 @@ class PlaySongTest(unittest.TestCase):
         for secret in (API_KEY, "Banda", "Canción", "Primera", "vidAudio001"):
             self.assertNotIn(secret, text)
         self.assertIn("lyrics synced", text)
+
+
+def casts():
+    return [c for c in DEVICE_CALLS if c[0] == "self_tv_control"]
+
+
+def videos_route(*items):
+    search = {
+        "items": [
+            {
+                "id": {"kind": "youtube#video", "videoId": video_id},
+                "snippet": {"title": title, "channelTitle": channel, "channelId": "UCx"},
+            }
+            for video_id, title, channel, _ in items
+        ]
+    }
+    details = {"items": [{"id": video_id, "contentDetails": {"duration": f"PT{seconds}S"}} for video_id, _, _, seconds in items]}
+    FakeClient.routes[YOUTUBE_SEARCH] = FakeResponse(200, search)
+    FakeClient.routes[YOUTUBE_VIDEOS] = FakeResponse(200, details)
+
+
+class RoutedTest(unittest.TestCase):
+    def setUp(self):
+        LOGGER.records.clear()
+        DEVICE_CALLS.clear()
+        DEVICE_ERRORS.clear()
+        DEVICE_DELAY[0] = 0.0
+        FakeClient.calls = []
+        FakeClient.routes = {
+            YOUTUBE_SEARCH: FakeResponse(200, SEARCH),
+            YOUTUBE_VIDEOS: FakeResponse(200, DETAILS),
+            LRCLIB_GET: FakeResponse(404, {"code": 404}),
+            LRCLIB_SEARCH: FakeResponse(200, [lrclib_entry(7, 229.0)]),
+        }
+
+
+class DuplicateGuardTest(RoutedTest):
+    def test_two_calls_at_once_cast_once_and_share_the_answer(self):
+        DEVICE_DELAY[0] = 0.05
+        connection = conn()
+
+        async def both():
+            return await asyncio.gather(
+                plugin.play_song(connection, query="pon canción de prueba"),
+                plugin.play_song(connection, query="Pon Cancion de Prueba"),
+            )
+
+        first, second = asyncio.run(both())
+        self.assertEqual(len(casts()), 1)
+        self.assertEqual(first.result, second.result)
+        self.assertEqual(len(calls_to(YOUTUBE_SEARCH)), 1)
+
+    def test_a_call_arriving_while_one_runs_is_not_cast_again_even_with_other_words(self):
+        DEVICE_DELAY[0] = 0.05
+        connection = conn()
+
+        async def both():
+            return await asyncio.gather(
+                plugin.play_song(connection, query="pon canción de prueba"),
+                plugin.play_song(connection, query="canción de prueba", artist="Banda", track="Prueba"),
+            )
+
+        first, second = asyncio.run(both())
+        self.assertEqual(len(casts()), 1)
+        self.assertEqual(first.result, second.result)
+
+    def test_the_same_request_within_fifteen_seconds_is_not_cast_again(self):
+        connection = conn()
+        first = run(connection)
+        second = run(connection, query="PON CANCION DE PRUEBA")
+        self.assertEqual(len(casts()), 1)
+        self.assertEqual(first.result, second.result)
+
+    def test_the_same_request_after_fifteen_seconds_plays_again(self):
+        clock = [1000.0]
+        real_time = plugin.time
+        plugin.time = types.SimpleNamespace(monotonic=lambda: clock[0])
+        try:
+            connection = conn()
+            run(connection)
+            clock[0] += 14.0
+            run(connection)
+            self.assertEqual(len(casts()), 1)
+            clock[0] += 2.0
+            run(connection)
+        finally:
+            plugin.time = real_time
+        self.assertEqual(len(casts()), 2)
+
+    def test_a_different_request_after_the_first_plays_normally(self):
+        connection = conn()
+        run(connection)
+        run(connection, query="banda inventada")
+        self.assertEqual(len(casts()), 2)
+
+    def test_another_connection_is_not_blocked(self):
+        run(conn())
+        run(conn())
+        self.assertEqual(len(casts()), 2)
+
+
+class RelevanceTest(RoutedTest):
+    def test_a_misheard_name_plays_nothing_and_offers_two_titles(self):
+        answer = json.loads(run(query="Pandorid").result)
+        self.assertEqual(answer["found"], False)
+        self.assertEqual(answer["asked"], "Pandorid")
+        self.assertEqual(
+            answer["suggestions"],
+            ["Banda Inventada - Canción de Prueba (Official Video) [4K]", "Canción de Prueba"],
+        )
+        self.assertEqual(DEVICE_CALLS, [])
+
+    def test_the_exact_song_plays(self):
+        answer = json.loads(run(artist="Banda Inventada", track="Canción de Prueba").result)
+        self.assertEqual(answer["video_id"], "vidAudio001")
+        self.assertNotIn("found", answer)
+
+    def test_accents_case_punctuation_and_stop_words_are_ignored(self):
+        videos_route(("vidKraken01", "Kraken - América (Official Video)", "Canal Inventado", 200))
+        for query in ("america", "AMÉRICA!", "la américa"):
+            DEVICE_CALLS.clear()
+            answer = json.loads(run(conn(), query=query).result)
+            self.assertEqual(answer["video_id"], "vidKraken01", query)
+
+    def test_every_remaining_word_of_the_track_must_appear(self):
+        videos_route(("vidKraken01", "Kraken - América", "Canal Inventado", 200))
+        answer = json.loads(run(query="x", track="América Latina").result)
+        self.assertEqual(answer["found"], False)
+        self.assertEqual(casts(), [])
+
+    def test_an_artist_only_request_plays_a_video_by_that_artist(self):
+        answer = json.loads(run(query="pon música de Banda Inventada", artist="Banda Inventada").result)
+        self.assertEqual(answer["video_id"], "vidAudio001")
+
+    def test_an_artist_only_request_refuses_a_video_by_another_artist(self):
+        answer = json.loads(run(query="pon música de Otro Grupo", artist="Otro Grupo").result)
+        self.assertEqual(answer["found"], False)
+        self.assertEqual(answer["asked"], "pon música de Otro Grupo")
+        self.assertEqual(DEVICE_CALLS, [])
+
+    def test_a_video_is_also_relevant_when_lrclib_matched_it_by_length_with_the_same_track_name(self):
+        videos_route(("vidOther001", "Un título distinto", "Canal Inventado", 229))
+        FakeClient.routes[LRCLIB_SEARCH] = FakeResponse(200, [dict(lrclib_entry(7, 229.0), trackName="Nombre Inventado")])
+        answer = json.loads(run(query="nombre inventado").result)
+        self.assertEqual((answer["video_id"], answer["lyrics"]), ("vidOther001", "synced"))
+
+    def test_a_length_match_with_another_track_name_does_not_make_a_video_relevant(self):
+        videos_route(("vidOther001", "Un título distinto", "Canal Inventado", 229))
+        answer = json.loads(run(query="nombre inventado").result)
+        self.assertEqual(answer["found"], False)
+        self.assertEqual(casts(), [])
+
+    def test_among_relevant_videos_the_length_match_still_wins(self):
+        FakeClient.routes[LRCLIB_SEARCH] = FakeResponse(200, [dict(lrclib_entry(7, 229.0), trackName="Otro Nombre")])
+        videos_route(
+            ("vidIrrelevant", "Otra cosa", "Canal Inventado", 229),
+            ("vidLong00001", "Banda Inventada - Prueba (Video)", "Canal Inventado", 281),
+            ("vidShort0001", "Prueba (Audio)", "Canal Inventado", 229),
+        )
+        answer = json.loads(run(query="prueba").result)
+        self.assertEqual(answer["video_id"], "vidShort0001")
+
+    def test_not_found_logs_only_counts(self):
+        run(query="Pandorid")
+        text = " ".join(message for _, message in LOGGER.records)
+        for secret in ("Pandorid", "Banda", "Prueba"):
+            self.assertNotIn(secret, text)
+        self.assertIn("not found", text)
 
 
 if __name__ == "__main__":

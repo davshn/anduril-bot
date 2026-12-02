@@ -1,3 +1,4 @@
+import asyncio
 import json
 import re
 import time
@@ -30,6 +31,9 @@ FIRST_LINE_SPREAD_MS = 1500
 MAX_LINES = 400
 MAX_LINE_BYTES = 120
 MAX_PAYLOAD_BYTES = 16 * 1024
+REPEAT_SECONDS = 15.0
+SUGGESTIONS = 2
+GUARD_ATTRIBUTE = "_play_song_guard"
 
 PLAY_SONG_FUNCTION_DESC = {
     "type": "function",
@@ -93,6 +97,10 @@ CHANNEL_NOISE = re.compile(r"(?:\s*-\s*topic|vevo|\s+official|\s+oficial|\s+musi
 LRC_TAG = re.compile(r"\[(\d{1,3}):(\d{1,2})(?:[.:](\d{1,3}))?\]")
 LRC_OFFSET = re.compile(r"^\[offset:\s*([+-]?\d+)\s*\]\s*$", re.IGNORECASE)
 ISO_DURATION = re.compile(r"^P(?:(\d+)D)?T?(?:(\d+)H)?(?:(\d+)M)?(?:(\d+(?:\.\d+)?)S)?$")
+STOP_WORDS = frozenset(
+    "a al and de del el en la las lo los of para the un una unos unas y pon ponme play musica music cancion song "
+    "official oficial video videos videoclip audio lyric lyrics letra".split()
+)
 TYPOGRAPHY = str.maketrans({"’": "'", "‘": "'", "´": "'", "“": '"', "”": '"', "–": "-", "—": "-", "…": "..."})
 
 
@@ -198,6 +206,34 @@ def pick_version(entries):
     return entries[max(range(len(entries)), key=lambda i: (agreeing(i), -i))]
 
 
+def words(text):
+    folded = unicodedata.normalize("NFKD", text or "").casefold()
+    return re.findall(r"\w+", "".join(c for c in folded if not unicodedata.combining(c)))
+
+
+def significant(text):
+    found = words(text)
+    return [w for w in found if w not in STOP_WORDS] or found
+
+
+def eligible(videos, entries, query, artist, track):
+    """Videos worth playing: those whose title and channel hold every significant word of the
+    asked song (of the artist, when only an artist was asked for), or whose length matches a
+    lyrics entry with the asked track name."""
+    by_artist = bool(artist) and not track
+    needed = significant(artist if by_artist else track or query)
+    out = []
+    for video in videos:
+        if set(needed) <= set(words(f"{video['title']} {video['channel']}")):
+            out.append(video)
+        elif not by_artist and video.get("duration") is not None and any(
+            significant(e.get("track")) == needed and abs(e["duration"] - video["duration"]) <= LOOSE_MATCH_SECONDS
+            for e in entries
+        ):
+            out.append(video)
+    return out
+
+
 def choose(videos, entries):
     """The first video, in search order, with synced lyrics within MATCH_SECONDS of its length.
 
@@ -217,7 +253,7 @@ def _synced(items):
     entries = []
     for item in items if isinstance(items, list) else [items]:
         if isinstance(item, dict) and item.get("syncedLyrics") and isinstance(item.get("duration"), (int, float)):
-            entries.append({"id": item.get("id"), "duration": float(item["duration"]), "lrc": item["syncedLyrics"]})
+            entries.append({"id": item.get("id"), "track": item.get("trackName"), "duration": float(item["duration"]), "lrc": item["syncedLyrics"]})
     return entries
 
 
@@ -326,7 +362,17 @@ async def play(conn, config, query, artist="", track="", lyrics=True, client_fac
                 )
         except (httpx.HTTPError, ValueError) as error:
             logger.bind(tag=TAG).error(f"LRCLIB failed: {type(error).__name__}")
-    video, entry = choose(videos, entries)
+    playable = eligible(videos, entries, query, artist, track)
+    if not playable:
+        logger.bind(tag=TAG).info(
+            f"Song: {len(videos)} video(s), {len(entries)} synced lyric(s), not found, "
+            f"{round((time.monotonic() - started) * 1000)} ms"
+        )
+        suggestions = [video["title"] for video in videos[:SUGGESTIONS]]
+        return _answer(
+            json.dumps({"found": False, "asked": query or track, "suggestions": suggestions}, ensure_ascii=False)
+        )
+    video, entry = choose(playable, entries)
     payload = compact_lyrics(parse_lrc(entry["lrc"])) if entry else ""
     lyrics_state = "synced" if payload else ("none" if lyrics else "off")
     logger.bind(tag=TAG).info(
@@ -374,4 +420,19 @@ async def play_song(conn, query=None, artist="", track="", lyrics=True):
     config = conn.config.get("plugins", {}).get("search_youtube", {}) or {}
     if isinstance(lyrics, str):
         lyrics = lyrics.strip().lower() not in ("false", "0", "no")
-    return await play(conn, config, query, artist, track, bool(lyrics))
+    guard = getattr(conn, GUARD_ATTRIBUTE, None)
+    if guard is None:
+        guard = {"lock": asyncio.Lock(), "key": None, "at": 0.0, "answer": None}
+        setattr(conn, GUARD_ATTRIBUTE, guard)
+    key = (tuple(words(query)), tuple(words(artist)), tuple(words(track)), bool(lyrics))
+    waited = guard["lock"].locked()
+    async with guard["lock"]:
+        recent = guard["answer"] is not None and time.monotonic() - guard["at"] <= REPEAT_SECONDS
+        if recent and (waited or guard["key"] == key):
+            return guard["answer"]
+        response = await play(conn, config, query, artist, track, bool(lyrics))
+        if str(response.result).startswith("{"):
+            guard.update(key=key, at=time.monotonic(), answer=response)
+        else:
+            guard.update(key=None, answer=None)
+        return response
