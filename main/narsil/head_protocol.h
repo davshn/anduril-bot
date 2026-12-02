@@ -24,6 +24,10 @@ std::string HeadLyricsOffLine();
 // head joins the parts as they are. An empty `text` is one empty part: a music note. '$'
 // becomes 'S', since it starts a line.
 std::vector<std::string> HeadLyricLines(char seq, const std::string& text);
+// The lines that tell the head the line after the one of view `seq`: "N1,U,<seq>,<k><n>,<part>",
+// split exactly like HeadLyricLines. Sent after the view's Y lines; the head shows the line
+// once all its parts arrived. An empty `text` gives no lines: the view has no next line.
+std::vector<std::string> HeadLyricNextLines(char seq, const std::string& text);
 // The view number after `seq`: 0-9, then a-z, then 0 again.
 char HeadNextLyricSeq(char seq);
 

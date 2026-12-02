@@ -66,6 +66,9 @@ void SendLyrics(const Lyrics& shown, char seq) {
          HeadLyricLines(seq, shown.view == HeadLyricsView::kLine ? shown.text : "")) {
         Send(line);
     }
+    for (const std::string& line : HeadLyricNextLines(seq, shown.next)) {
+        Send(line);
+    }
 }
 
 void SendLightLines() {

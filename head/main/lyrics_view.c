@@ -8,6 +8,8 @@
 #define GLYPH_BYTES 12
 #define ELLIPSIS    "..."
 #define PI          3.14159265f
+// The sung line fades out over the first rows of the band as it leaves.
+#define LYRICS_FADE_PX 30
 
 static uint16_t rd16(const uint8_t *p)
 {
@@ -174,18 +176,25 @@ static void set_row(const lyrics_font_t *font, const char *text, size_t start, s
     row->width = (measure16(font, text, start, end) + 8) / 16;
 }
 
-static void wrap(const lyrics_fonts_t *fonts, int f, const char *text, lyrics_layout_t *layout)
+// Wraps `text` in font `f` into at most `rows_limit` rows (0: as many as the band holds), with
+// `row_gap` pixels between the rows.
+static void wrap(const lyrics_fonts_t *fonts, int f, const char *text, int rows_limit, int row_gap,
+                 lyrics_layout_t *layout)
 {
     const lyrics_font_t *font = &fonts->fonts[f];
     const int max16 = (SCREEN - 2 * LYRICS_MARGIN) * 16;
-    const int pitch = font->ascent + font->descent + LYRICS_ROW_GAP;
-    int max_rows = (LYRICS_BOTTOM - LYRICS_TOP + LYRICS_ROW_GAP) / pitch;
+    const int pitch = font->ascent + font->descent + row_gap;
+    int max_rows = (LYRICS_BOTTOM - LYRICS_TOP + row_gap) / pitch;
     if (max_rows > LYRICS_MAX_ROWS) {
         max_rows = LYRICS_MAX_ROWS;
+    }
+    if (rows_limit > 0 && rows_limit < max_rows) {
+        max_rows = rows_limit;
     }
     size_t len = strlen(text);
     memset(layout, 0, sizeof(*layout));
     layout->font = f;
+    layout->pitch = pitch;
     size_t pos = skip_spaces(text, 0, len);
     while (pos < len && layout->rows < max_rows) {
         size_t i = pos, space = 0;
@@ -232,7 +241,7 @@ void lyrics_layout(const lyrics_fonts_t *fonts, const char *text, lyrics_layout_
 {
     memset(layout, 0, sizeof(*layout));
     for (int f = 0; f < fonts->count; f++) {
-        wrap(fonts, f, text, layout);
+        wrap(fonts, f, text, 0, LYRICS_ROW_GAP, layout);
         if (!layout->cut) {
             return;
         }
@@ -247,7 +256,7 @@ static void draw_glyph(const lyrics_font_t *font, const uint8_t *g, int x, int b
     int top = baseline - oy - h;
     for (int yy = 0; yy < h; yy++) {
         int py = top + yy;
-        if (py < 0 || py >= SCREEN) {
+        if (py < LYRICS_TOP || py >= LYRICS_BOTTOM) {
             continue;
         }
         for (int xx = 0; xx < w; xx++) {
@@ -275,6 +284,52 @@ static int draw_run(const lyrics_font_t *font, const char *text, size_t start, s
     return x16;
 }
 
+// The text color at `alpha` of 256, indexed by a glyph pixel's 4-bit coverage.
+static void build_palette(uint16_t *palette, int alpha)
+{
+    for (int level = 0; level < 16; level++) {
+        palette[level] = panel_color(scale_rgb(LYRICS_TEXT_RGB, (uint32_t)level * (uint32_t)alpha, 15 * 256));
+    }
+}
+
+// Draws the rows of `layout` from row-top `y`. With `leaving`, each row fades towards the top
+// of the band.
+static void draw_block(const lyrics_fonts_t *fonts, const lyrics_layout_t *layout, const char *text, int y,
+                       int alpha, bool leaving, uint16_t *frame)
+{
+    if (layout->rows == 0) {
+        return;
+    }
+    const lyrics_font_t *font = &fonts->fonts[layout->font];
+    int pitch = layout->pitch;
+    uint16_t palette[16];
+    int built = -1;
+    for (int r = 0; r < layout->rows; r++, y += pitch) {
+        if (y + pitch <= LYRICS_TOP || y >= LYRICS_BOTTOM) {
+            continue;
+        }
+        int a = alpha;
+        if (leaving) {
+            int ramp = (y + (font->ascent + font->descent) / 2 - LYRICS_TOP) * 256 / LYRICS_FADE_PX;
+            a = a * (ramp < 0 ? 0 : ramp > 256 ? 256 : ramp) / 256;
+        }
+        if (a <= 0) {
+            continue;
+        }
+        if (a != built) {
+            build_palette(palette, a);
+            built = a;
+        }
+        const lyrics_row_t *row = &layout->row[r];
+        int x16 = (SCREEN - row->width) / 2 * 16;
+        int baseline = y + font->ascent;
+        x16 = draw_run(font, text, row->start, row->end, x16, baseline, palette, frame);
+        if (layout->cut && r == layout->rows - 1) {
+            draw_run(font, ELLIPSIS, 0, strlen(ELLIPSIS), x16, baseline, palette, frame);
+        }
+    }
+}
+
 void lyrics_render(const lyrics_fonts_t *fonts, const char *text, uint16_t *frame)
 {
     memset(frame, 0, SCREEN * SCREEN * 2);
@@ -283,24 +338,8 @@ void lyrics_render(const lyrics_fonts_t *fonts, const char *text, uint16_t *fram
     if (fonts->count == 0 || layout.rows == 0) {
         return;
     }
-    const lyrics_font_t *font = &fonts->fonts[layout.font];
-    uint16_t palette[16];
-    for (int level = 0; level < 16; level++) {
-        palette[level] = panel_color(scale_rgb(LYRICS_TEXT_RGB, level, 15));
-    }
-    int pitch = font->ascent + font->descent + LYRICS_ROW_GAP;
-    int total = layout.rows * pitch - LYRICS_ROW_GAP;
-    int y = LYRICS_TOP + (LYRICS_BOTTOM - LYRICS_TOP - total) / 2;
-    for (int r = 0; r < layout.rows; r++) {
-        const lyrics_row_t *row = &layout.row[r];
-        int x16 = (SCREEN - row->width) / 2 * 16;
-        int baseline = y + font->ascent;
-        x16 = draw_run(font, text, row->start, row->end, x16, baseline, palette, frame);
-        if (layout.cut && r == layout.rows - 1) {
-            draw_run(font, ELLIPSIS, 0, strlen(ELLIPSIS), x16, baseline, palette, frame);
-        }
-        y += pitch;
-    }
+    int total = layout.rows * layout.pitch - LYRICS_ROW_GAP;
+    draw_block(fonts, &layout, text, LYRICS_TOP + (LYRICS_BOTTOM - LYRICS_TOP - total) / 2, 256, false, frame);
 }
 
 static void fill_capsule(uint16_t *frame, float x0, float y0, float x1, float y1, float r, uint16_t c)
@@ -311,7 +350,7 @@ static void fill_capsule(uint16_t *frame, float x0, float y0, float x1, float y1
     int top = (int)floorf(fminf(y0, y1) - r), bottom = (int)ceilf(fmaxf(y0, y1) + r);
     for (int y = top; y <= bottom; y++) {
         for (int x = left; x <= right; x++) {
-            if (x < 0 || x >= SCREEN || y < 0 || y >= SCREEN) {
+            if (x < 0 || x >= SCREEN || y < LYRICS_TOP || y >= LYRICS_BOTTOM) {
                 continue;
             }
             float t = length2 > 0 ? ((x - x0) * dx + (y - y0) * dy) / length2 : 0;
@@ -330,7 +369,7 @@ static void fill_ellipse(uint16_t *frame, float cx, float cy, float rx, float ry
     int reach = (int)ceilf(fmaxf(rx, ry));
     for (int y = (int)cy - reach; y <= (int)cy + reach; y++) {
         for (int x = (int)cx - reach; x <= (int)cx + reach; x++) {
-            if (x < 0 || x >= SCREEN || y < 0 || y >= SCREEN) {
+            if (x < 0 || x >= SCREEN || y < LYRICS_TOP || y >= LYRICS_BOTTOM) {
                 continue;
             }
             float u = ((x - cx) * cs + (y - cy) * sn) / rx;
@@ -342,14 +381,140 @@ static void fill_ellipse(uint16_t *frame, float cx, float cy, float rx, float ry
     }
 }
 
-void lyrics_render_note(uint32_t ms, uint16_t *frame)
+// The note centered on row `center`, floating with Anduril's timing, at `alpha` of 256.
+static void draw_note(uint32_t ms, float center, int alpha, uint16_t *frame)
 {
-    memset(frame, 0, SCREEN * SCREEN * 2);
-    uint16_t c = panel_color(LYRICS_NOTE_RGB);
+    if (alpha <= 0) {
+        return;
+    }
+    uint16_t c = panel_color(scale_rgb(LYRICS_NOTE_RGB, (uint32_t)alpha, 256));
     float cx = SCREEN / 2.0f;
-    float cy = (LYRICS_TOP + LYRICS_BOTTOM) / 2.0f + (float)anduril_float_offset(ms);
+    float cy = center + (float)anduril_float_offset(ms);
     fill_ellipse(frame, cx - 9, cy + 30, 15, 11, -25 * PI / 180, c);
     fill_capsule(frame, cx + 4, cy + 28, cx + 4, cy - 36, 2.5f, c);
     fill_capsule(frame, cx + 4, cy - 36, cx + 22, cy - 20, 3, c);
     fill_capsule(frame, cx + 22, cy - 20, cx + 19, cy, 3, c);
+}
+
+void lyrics_render_note(uint32_t ms, uint16_t *frame)
+{
+    memset(frame, 0, SCREEN * SCREEN * 2);
+    draw_note(ms, (LYRICS_TOP + LYRICS_BOTTOM) / 2.0f, 256, frame);
+}
+
+static void copy_text(char *to, const char *from)
+{
+    size_t len = strlen(from);
+    if (len > LYRICS_TEXT_MAX) {
+        len = LYRICS_TEXT_MAX;
+        while (len > 0 && ((uint8_t)from[len] & 0xC0) == 0x80) {
+            len--;
+        }
+    }
+    memcpy(to, from, len);
+    to[len] = '\0';
+}
+
+// Rows of font `f` that fit in `height` pixels. The band split in two gives the large font 2
+// rows and the small one 3.
+static int rows_for(const lyrics_fonts_t *fonts, int f, int height)
+{
+    const lyrics_font_t *font = &fonts->fonts[f];
+    return height / (font->ascent + font->descent);
+}
+
+static int block_height(const lyrics_fonts_t *fonts, const lyrics_layout_t *layout)
+{
+    const lyrics_font_t *font = &fonts->fonts[layout->font];
+    return layout->rows == 0 ? 0 : (layout->rows - 1) * layout->pitch + font->ascent + font->descent;
+}
+
+void lyrics_page_set(const lyrics_fonts_t *fonts, bool note, const char *cur, const char *next, lyrics_page_t *page)
+{
+    memset(page, 0, sizeof(*page));
+    page->note = note;
+    copy_text(page->cur, note ? "" : cur);
+    copy_text(page->next, next);
+    if (fonts->count == 0) {
+        return;
+    }
+    const int band = LYRICS_BOTTOM - LYRICS_TOP;
+    for (int f = 0; f < fonts->count; f++) {
+        int cur_rows = rows_for(fonts, f, (band - LYRICS_BLOCK_GAP) / 2);
+        int next_rows = note ? rows_for(fonts, f, band - LYRICS_NOTE_H - LYRICS_BLOCK_GAP) : cur_rows;
+        wrap(fonts, f, page->cur, cur_rows, 0, &page->cur_layout);
+        wrap(fonts, f, page->next, next_rows, 0, &page->next_layout);
+        if (!page->cur_layout.cut && !page->next_layout.cut) {
+            break;
+        }
+    }
+    page->cur_h = note ? LYRICS_NOTE_H : block_height(fonts, &page->cur_layout);
+    page->next_h = block_height(fonts, &page->next_layout);
+    int gap = page->cur_h > 0 && page->next_h > 0 ? LYRICS_BLOCK_GAP : 0;
+    int top = LYRICS_TOP + (band - (page->cur_h + gap + page->next_h)) / 2;
+    page->cur_y = top > LYRICS_TOP ? top : LYRICS_TOP;
+    page->next_y = page->cur_y + page->cur_h + gap;
+}
+
+bool lyrics_page_follows(const lyrics_page_t *old, const lyrics_page_t *page)
+{
+    return !page->note && old->next[0] != '\0' && strcmp(old->next, page->cur) == 0;
+}
+
+int lyrics_ease_out(uint32_t elapsed_ms)
+{
+    if (elapsed_ms >= LYRICS_SLIDE_MS) {
+        return 1000;
+    }
+    int left = 1000 - (int)(elapsed_ms * 1000 / LYRICS_SLIDE_MS);
+    return 1000 - left * left * left / 1000000;
+}
+
+int lyrics_scroll_offset(uint32_t elapsed_ms, int distance)
+{
+    return distance <= 0 ? 0 : (distance * lyrics_ease_out(elapsed_ms) + 500) / 1000;
+}
+
+#define DIM_ALPHA (256 * LYRICS_DIM_PERCENT / 100)
+
+static void draw_current(const lyrics_fonts_t *fonts, const lyrics_page_t *page, int y, int alpha, bool leaving,
+                         uint32_t ms, uint16_t *frame)
+{
+    if (page->note) {
+        draw_note(ms, y + LYRICS_NOTE_H / 2.0f, alpha, frame);
+    } else {
+        draw_block(fonts, &page->cur_layout, page->cur, y, alpha, leaving, frame);
+    }
+}
+
+void lyrics_render_page(const lyrics_fonts_t *fonts, const lyrics_page_t *page, uint32_t ms, uint16_t *frame)
+{
+    memset(frame, 0, SCREEN * SCREEN * 2);
+    if (fonts->count == 0) {
+        return;
+    }
+    draw_current(fonts, page, page->cur_y, 256, false, ms, frame);
+    draw_block(fonts, &page->next_layout, page->next, page->next_y, DIM_ALPHA, false, frame);
+}
+
+void lyrics_render_slide(const lyrics_fonts_t *fonts, const lyrics_page_t *old, const lyrics_page_t *page,
+                         uint32_t elapsed_ms, uint32_t ms, uint16_t *frame)
+{
+    // The waiting line travels from where it waited to where the current line goes.
+    int distance = old->next_y - page->cur_y;
+    if (distance < 1 || elapsed_ms >= LYRICS_SLIDE_MS) {
+        lyrics_render_page(fonts, page, ms, frame);
+        return;
+    }
+    memset(frame, 0, SCREEN * SCREEN * 2);
+    if (fonts->count == 0) {
+        return;
+    }
+    int ease = lyrics_ease_out(elapsed_ms);
+    int moved = lyrics_scroll_offset(elapsed_ms, distance);
+    int below = distance - moved;
+    draw_current(fonts, old, old->cur_y - moved, 256 * (1000 - ease) / 1000, true, ms, frame);
+    draw_block(fonts, &page->cur_layout, page->cur, page->cur_y + below, DIM_ALPHA + (256 - DIM_ALPHA) * ease / 1000,
+               false, frame);
+    draw_block(fonts, &page->next_layout, page->next, page->next_y + below, DIM_ALPHA, false, frame);
 }

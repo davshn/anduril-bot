@@ -47,17 +47,27 @@ typedef struct {
     light_cmd_t light;
     lyrics_view_t lyrics;
     char lyrics_text[LINK_LYRIC_TEXT + 1];  // UTF-8, the line being sung when lyrics is LYRICS_LINE
+    char lyrics_next[LINK_LYRIC_TEXT + 1];  // the line after it; empty when the belly sent none for this view
+    uint32_t lyrics_views;                  // counts the views that replaced another one, to tell a new line from a repeat
 } head_state_t;
+
+// A lyric line being put together from its parts.
+typedef struct {
+    char seq;
+    uint8_t count;
+    uint8_t have;
+    char parts[LINK_LYRIC_PARTS][LINK_LYRIC_PART + 1];
+} lyric_assembly_t;
 
 typedef struct {
     char line[LINK_MAX_LINE + 1];
     size_t len;
     bool overflow;
-    // The lyric view being put together from its parts; link_reader_reset keeps it.
-    char lyric_seq;
-    uint8_t lyric_count;
-    uint8_t lyric_have;
-    char lyric_parts[LINK_LYRIC_PARTS][LINK_LYRIC_PART + 1];
+    // The lyric view and its next line being put together from their parts; link_reader_reset
+    // keeps them.
+    lyric_assembly_t lyric;
+    lyric_assembly_t next;
+    char lyric_view;  // seq of the view on screen, '\0' for none
 } link_reader_t;
 
 extern const char *const LINK_POSE_NAMES[LINK_POSES];
