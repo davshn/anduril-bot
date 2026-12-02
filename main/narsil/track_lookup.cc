@@ -831,4 +831,27 @@ int RejoinDelayMs(int attempt) {
     return attempt >= 0 && attempt < kAttempts ? kDelaysMs[attempt] : -1;
 }
 
+int FirstCommandOfs(bool cast) { return cast ? 1 : 0; }
+
+bool ShowsScreen(std::string_view event_name) {
+    return event_name == "nowPlaying" || event_name == "onStateChange";
+}
+
+bool RejoinBudget::Take(int64_t now_ms) {
+    if (song_ >= kPerSong) {
+        return false;
+    }
+    // Once full, next_ is the oldest rejoin of the last kPerHour.
+    if (count_ == kPerHour && now_ms - sent_ms_[next_] < kHourMs) {
+        return false;
+    }
+    sent_ms_[next_] = now_ms;
+    next_ = (next_ + 1) % kPerHour;
+    if (count_ < kPerHour) {
+        count_++;
+    }
+    song_++;
+    return true;
+}
+
 }  // namespace track
