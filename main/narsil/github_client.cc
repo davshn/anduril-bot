@@ -7,6 +7,7 @@
 
 #include <cstdio>
 #include <deque>
+#include <map>
 #include <mutex>
 #include <utility>
 
@@ -26,7 +27,7 @@ constexpr const char* kSettingsNamespace = "github";
 constexpr const char* kTokenKey = "token";
 constexpr int kHttpId = 5;
 constexpr int kHttpTimeoutMs = 10000;
-constexpr size_t kMaxReplyBytes = 64 * 1024;
+constexpr size_t kMaxReplyBytes = 128 * 1024;
 constexpr TickType_t kVisiblePoll = pdMS_TO_TICKS(60 * 1000);
 constexpr TickType_t kHiddenPoll = pdMS_TO_TICKS(5 * 60 * 1000);
 constexpr TickType_t kMinRefreshGap = pdMS_TO_TICKS(15 * 1000);
@@ -35,6 +36,8 @@ constexpr uart_port_t kConsoleUart = UART_NUM_0;
 constexpr size_t kConsoleLine = 300;
 constexpr TickType_t kNoticeLife = pdMS_TO_TICKS(60 * 1000);
 constexpr uint32_t kClientStack = 12 * 1024;
+constexpr size_t kMaxCiLookups = 10;
+constexpr size_t kMaxCachedCi = 64;
 
 enum class JobKind { kRefresh, kDetail, kMerge, kReview };
 
@@ -60,6 +63,8 @@ uint32_t detail_request = 0;
 // Bumped when the token changes, so replies made with the old one are dropped.
 uint32_t token_generation = 0;
 TickType_t notice_tick = 0;
+// Final CI states found through Actions runs, by head commit. Only the client task uses it.
+std::map<std::string, github::Ci> ci_cache;
 std::deque<Job> jobs;
 bool screen_visible = false;
 TickType_t last_refresh = 0;
@@ -111,8 +116,10 @@ std::string CurrentToken() {
     return token;
 }
 
-// One GraphQL call: the HTTP status and body, or a Spanish error.
-std::expected<std::pair<int, std::string>, std::string> Post(const std::string& body) {
+// One call to GitHub: the HTTP status and body, or a Spanish error. A body means a
+// GraphQL POST; without one it is a REST GET of `url`.
+std::expected<std::pair<int, std::string>, std::string> Call(const std::string& url,
+                                                             const std::string& body) {
     std::string bearer = CurrentToken();
     if (bearer.empty()) {
         return std::unexpected(std::string("Falta el token de GitHub."));
@@ -124,10 +131,14 @@ std::expected<std::pair<int, std::string>, std::string> Post(const std::string& 
     }
     http->SetTimeout(kHttpTimeoutMs);
     http->SetHeader("Authorization", "Bearer " + bearer);
-    http->SetHeader("Content-Type", "application/json");
     http->SetHeader("User-Agent", "anduril-belly");
-    http->SetContent(std::string(body));
-    if (auto opened = http->Open("POST", github::kGraphqlUrl); !opened) {
+    http->SetHeader("Accept", "application/vnd.github+json");
+    http->SetHeader("X-GitHub-Api-Version", "2022-11-28");
+    if (!body.empty()) {
+        http->SetHeader("Content-Type", "application/json");
+        http->SetContent(std::string(body));
+    }
+    if (auto opened = http->Open(body.empty() ? "GET" : "POST", url); !opened) {
         return std::unexpected(std::string("No pude conectar con GitHub."));
     }
     auto status = http->GetStatusCode();
@@ -141,6 +152,48 @@ std::expected<std::pair<int, std::string>, std::string> Post(const std::string& 
         return std::unexpected(std::string("La respuesta de GitHub fue demasiado grande."));
     }
     return std::make_pair(*status, std::move(*reply));
+}
+
+std::expected<std::pair<int, std::string>, std::string> Post(const std::string& body) {
+    return Call(github::kGraphqlUrl, body);
+}
+
+// The workflow runs of a commit, as checks.
+std::expected<std::vector<github::Check>, std::string> ActionsChecks(const std::string& repo,
+                                                                     const std::string& head) {
+    auto reply = Call(github::ActionsRunsUrl(repo, head), "");
+    if (!reply) {
+        return std::unexpected(reply.error());
+    }
+    return github::ParseActionsRuns(reply->first, reply->second);
+}
+
+// Fills in the CI that GraphQL would not give, from the Actions runs of each head commit.
+void FillUnknownCi(std::vector<github::PullRequest>& prs) {
+    size_t lookups = 0;
+    for (github::PullRequest& pr : prs) {
+        if (pr.ci != github::Ci::kUnknown || pr.head_oid.empty()) {
+            continue;
+        }
+        if (auto cached = ci_cache.find(pr.head_oid); cached != ci_cache.end()) {
+            pr.ci = cached->second;
+            continue;
+        }
+        if (lookups++ == kMaxCiLookups) {
+            break;
+        }
+        auto checks = ActionsChecks(pr.repo, pr.head_oid);
+        if (!checks) {
+            continue;
+        }
+        pr.ci = github::Summarize(*checks);
+        if (pr.ci == github::Ci::kSuccess || pr.ci == github::Ci::kFailure) {
+            if (ci_cache.size() >= kMaxCachedCi) {
+                ci_cache.clear();
+            }
+            ci_cache[pr.head_oid] = pr.ci;
+        }
+    }
 }
 
 bool EnsureLogin(uint32_t generation) {
@@ -191,6 +244,9 @@ void RunRefresh() {
     auto prs = reply ? github::ParseList(reply->first, reply->second)
                      : std::expected<std::vector<github::PullRequest>, std::string>(
                            std::unexpected(reply.error()));
+    if (prs) {
+        FillUnknownCi(*prs);
+    }
     std::lock_guard<std::mutex> lock(mutex);
     if (generation != token_generation) {
         return;
@@ -223,6 +279,20 @@ void RunDetail(const Job& job) {
     auto parsed = reply
                       ? github::ParseDetail(reply->first, reply->second)
                       : std::expected<github::Detail, std::string>(std::unexpected(reply.error()));
+    if (parsed && !parsed->pr.head_oid.empty()) {
+        auto runs = ActionsChecks(parsed->pr.repo, parsed->pr.head_oid);
+        if (runs) {
+            for (github::Check& check : *runs) {
+                if (parsed->checks.size() < github::kMaxChecks) {
+                    parsed->checks.push_back(std::move(check));
+                }
+            }
+        }
+        github::Ci summary = github::Summarize(parsed->checks);
+        if (parsed->pr.ci == github::Ci::kUnknown || summary != github::Ci::kNone) {
+            parsed->pr.ci = runs || summary != github::Ci::kNone ? summary : github::Ci::kUnknown;
+        }
+    }
     std::lock_guard<std::mutex> lock(mutex);
     if (!detail.open || job.request != detail_request) {
         return;

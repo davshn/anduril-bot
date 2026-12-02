@@ -64,6 +64,8 @@ const char* CiText(Ci ci) {
             return "CI en rojo";
         case Ci::kPending:
             return "CI corriendo";
+        case Ci::kUnknown:
+            return "CI sin datos";
         default:
             return "sin CI";
     }

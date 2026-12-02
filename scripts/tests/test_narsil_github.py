@@ -31,6 +31,7 @@ static const char* CiName(Ci ci)
         case Ci::kSuccess: return "success";
         case Ci::kFailure: return "failure";
         case Ci::kPending: return "pending";
+        case Ci::kUnknown: return "unknown";
         default: return "none";
     }
 }
@@ -77,17 +78,35 @@ static const char* kList = R"({"data":{"search":{"nodes":[
  {}
 ]}}})";
 
+static const char* kPartialList = R"({"data":{"search":{"nodes":[
+ {"id":"PR_9","number":9,"title":"refused checks","isDraft":false,"headRefOid":"abc9",
+  "author":{"login":"davshn"},"repository":{"nameWithOwner":"davshn/anduril-bot"},
+  "mergeable":"MERGEABLE","commits":{"nodes":[{"commit":{"statusCheckRollup":null}}]}}
+]}},"errors":[{"type":"FORBIDDEN","path":["search","nodes",0,"commits"],
+ "message":"Resource not accessible by personal access token"}]})";
+
+static const char* kRuns = R"({"total_count":4,"workflow_runs":[
+ {"name":"Narsil belly","status":"completed","conclusion":"failure"},
+ {"name":"Narsil belly","status":"completed","conclusion":"success"},
+ {"name":"Narsil head","status":"in_progress","conclusion":null},
+ {"name":"Lint","status":"completed","conclusion":"skipped"}
+]})";
+
+static std::string Checks(const std::vector<Check>& checks)
+{
+    std::string out;
+    for (const auto& c : checks) out += c.name + ":" + CiName(c.state) + ";";
+    return out;
+}
+
 static const char* kDetail = R"({"data":{"repository":{"pullRequest":{
  "id":"PR_1","number":19,"title":"feat: tab","isDraft":false,"headRefOid":"abc19","author":{"login":"dependabot"},
  "repository":{"nameWithOwner":"davshn/anduril-bot"},"mergeable":"MERGEABLE",
  "reviewDecision":"APPROVED","mergeStateStatus":"BLOCKED",
- "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"PENDING","contexts":{"nodes":[
-  {"__typename":"CheckRun","name":"Build belly","status":"COMPLETED","conclusion":"SUCCESS"},
-  {"__typename":"CheckRun","name":"Build head","status":"IN_PROGRESS","conclusion":null},
-  {"__typename":"CheckRun","name":"Tests","status":"COMPLETED","conclusion":"FAILURE"},
-  {"__typename":"CheckRun","name":"Lint","status":"COMPLETED","conclusion":"SKIPPED"},
-  {"__typename":"StatusContext","context":"ci/legacy","state":"PENDING"}
- ]}}}}]},
+ "commits":{"nodes":[{"commit":{"statusCheckRollup":{"state":"PENDING"},"status":{"contexts":[
+  {"context":"ci/legacy","state":"PENDING"},{"context":"deploy","state":"SUCCESS"},
+  {"context":"lint","state":"ERROR"}
+ ]}}}]},
  "reviews":{"nodes":[{"author":{"login":"ana"},"state":"APPROVED","body":""},
   {"author":{"login":"luis"},"state":"CHANGES_REQUESTED","body":"Falta\nun test"}]},
  "comments":{"nodes":[{"author":{"login":"a"},"body":"uno"},{"author":{"login":"b"},"body":"dos"},
@@ -117,20 +136,39 @@ int main()
     ShowList("list_not_json", 200, "<html>");
     ShowList("list_no_nodes", 200, R"({"data":{"search":{}}})");
     ShowList("list_empty", 200, R"({"data":{"search":{"nodes":[]}}})");
+    ShowList("list_partial", 200, kPartialList);
+    ShowList("list_errors_without_data", 200,
+             R"({"data":null,"errors":[{"message":"Resource not accessible by personal access token"}]})");
+
+    Print("actions_url", ActionsRunsUrl("davshn/anduril-bot", "abc19"));
+    auto runs = ParseActionsRuns(200, kRuns);
+    Print("actions_runs", runs ? Checks(*runs) : "error:" + runs.error());
+    Print("actions_summary", runs ? CiName(Summarize(*runs)) : "error");
+    auto no_runs = ParseActionsRuns(200, R"({"total_count":0,"workflow_runs":[]})");
+    Print("actions_none", no_runs ? std::string(CiName(Summarize(*no_runs))) : "error");
+    auto forbidden = ParseActionsRuns(403, "");
+    Print("actions_403", forbidden ? "ok" : "error:" + forbidden.error());
+    auto garbage = ParseActionsRuns(200, "<html>");
+    Print("actions_not_json", garbage ? "ok" : "error:" + garbage.error());
+    Print("summary_green", CiName(Summarize({{"a", Ci::kSuccess}, {"b", Ci::kSuccess}})));
+    Print("summary_running", CiName(Summarize({{"a", Ci::kSuccess}, {"b", Ci::kPending}})));
+    Print("summary_red", CiName(Summarize({{"a", Ci::kPending}, {"b", Ci::kFailure}})));
 
     auto detail = ParseDetail(200, kDetail);
     if (detail) {
         Print("detail_pr", Pr(detail->pr));
         Print("detail_merge_state", detail->merge_state);
-        std::string checks;
-        for (const auto& c : detail->checks) checks += c.name + ":" + CiName(c.state) + ";";
-        Print("detail_checks", checks);
+        Print("detail_checks", Checks(detail->checks));
         std::string comments;
         for (const auto& c : detail->comments) comments += c.author + ":" + c.text + ";";
         Print("detail_comments", comments);
     } else {
         Print("detail_pr", "error:" + detail.error());
     }
+    auto partial_detail = ParseDetail(200, R"({"data":{"repository":{"pullRequest":{
+ "id":"PR_9","number":9,"title":"t","headRefOid":"abc9","repository":{"nameWithOwner":"davshn/x"},
+ "commits":null}}},"errors":[{"message":"Resource not accessible by personal access token"}]})");
+    Print("detail_partial", partial_detail ? Pr(partial_detail->pr) : "error:" + partial_detail.error());
     auto missing = ParseDetail(200, R"({"data":{"repository":{"pullRequest":null}}})");
     Print("detail_missing", missing ? "ok" : "error:" + missing.error());
 
@@ -183,7 +221,7 @@ int main()
     std::vector<PullRequest> seven(7, one);
     seven[1].ci = Ci::kFailure;
     seven[2].ci = Ci::kPending;
-    seven[3].ci = Ci::kNone;
+    seven[3].ci = Ci::kUnknown;
     seven[3].draft = true;
     Print("voice_seven", VoiceSummary(seven));
 
@@ -222,9 +260,21 @@ EXPECTED = {
     "list_not_json": "error:No entendí la respuesta de GitHub.",
     "list_no_nodes": "error:No entendí la respuesta de GitHub.",
     "list_empty": "0",
+    "list_partial": "1 ; davshn/anduril-bot#9|PR_9|refused checks|davshn|ready|unknown|MERGEABLE||abc9",
+    "list_errors_without_data": "error:GitHub dijo: Resource not accessible by personal access token",
+    "actions_url": "https://api.github.com/repos/davshn/anduril-bot/actions/runs?per_page=10&head_sha=abc19",
+    "actions_runs": "Narsil belly:failure;Narsil head:pending;Lint:success;",
+    "actions_summary": "failure",
+    "actions_none": "none",
+    "actions_403": "error:GitHub rechazó la petición: faltan permisos o se pasó el límite de uso.",
+    "actions_not_json": "error:No entendí la respuesta de GitHub.",
+    "summary_green": "success",
+    "summary_running": "pending",
+    "summary_red": "failure",
+    "detail_partial": "davshn/x#9|PR_9|t||ready|unknown|||abc9",
     "detail_pr": "davshn/anduril-bot#19|PR_1|feat: tab|dependabot|ready|pending|MERGEABLE|APPROVED|abc19",
     "detail_merge_state": "BLOCKED",
-    "detail_checks": "Build belly:success;Build head:pending;Tests:failure;Lint:success;ci/legacy:pending;",
+    "detail_checks": "ci/legacy:pending;deploy:success;lint:failure;",
     "detail_comments": "luis:pidió cambios: Falta un test;a:uno;b:dos;c:tres;d:cuatro;",
     "detail_missing": "error:GitHub no encontró ese PR.",
     "long_comment_bytes": str(280 + 3),
@@ -246,7 +296,7 @@ EXPECTED = {
     "voice_seven": 'Tienes 7 PRs abiertos: #19 en anduril-bot, "feat: GitHub tab", CI en verde; '
     '#19 en anduril-bot, "feat: GitHub tab", CI en rojo; '
     '#19 en anduril-bot, "feat: GitHub tab", CI corriendo; '
-    '#19 en anduril-bot, "feat: GitHub tab", sin CI, borrador; '
+    '#19 en anduril-bot, "feat: GitHub tab", CI sin datos, borrador; '
     '#19 en anduril-bot, "feat: GitHub tab", CI en verde; y 2 más.',
     "token_classic": "1",
     "token_fine_grained": "1",
@@ -314,6 +364,11 @@ class GitHubProtocolTest(unittest.TestCase):
         self.assertEqual(bodies["detail_request"]["variables"],
                          {"owner": "davshn", "name": "anduril-bot", "number": 19})
         self.assertIn("mergeStateStatus", bodies["detail_request"]["query"])
+        # Fine-grained tokens cannot read check runs; asking for them fails the reply.
+        self.assertNotIn("CheckRun", bodies["detail_request"]["query"])
+        self.assertNotIn("contexts(", bodies["detail_request"]["query"])
+        self.assertIn("status{contexts{context state}}", bodies["detail_request"]["query"])
+        self.assertIn("headRefOid", bodies["detail_request"]["query"])
         self.assertEqual(bodies["merge_request"]["variables"], {"id": "PR_1", "head": "abc19"})
         self.assertIn("expectedHeadOid:$head", bodies["merge_request"]["query"])
         self.assertIn("mergeMethod:MERGE", bodies["merge_request"]["query"])

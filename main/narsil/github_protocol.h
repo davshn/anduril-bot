@@ -14,7 +14,8 @@ constexpr size_t kMaxChecks = 20;
 constexpr size_t kMaxComments = 5;
 constexpr size_t kMaxCommentChars = 280;
 
-enum class Ci { kNone, kPending, kSuccess, kFailure };
+// kNone: the commit has no CI. kUnknown: GitHub would not say (see ActionsRunsUrl).
+enum class Ci { kNone, kUnknown, kPending, kSuccess, kFailure };
 
 struct PullRequest {
     std::string id;
@@ -56,8 +57,17 @@ std::string DetailRequest(std::string_view repo, int number);
 std::string MergeRequest(std::string_view pull_request_id, std::string_view head_oid);
 std::string ReviewRequest(std::string_view pull_request_id, ReviewEvent event);
 
+// Fine-grained tokens cannot read check runs (GitHub gives the Checks permission only to
+// GitHub Apps), so the GraphQL check-run nodes are refused. The CI of GitHub Actions is
+// read instead from the workflow runs of the head commit (REST, "Actions: Read").
+std::string ActionsRunsUrl(std::string_view repo, std::string_view head_sha);
+std::expected<std::vector<Check>, std::string> ParseActionsRuns(int status, std::string_view body);
+// One state for a set of checks: any failure, else any still running, else green.
+Ci Summarize(const std::vector<Check>& checks);
+
 // Each parser takes the HTTP status and body of a GraphQL reply. Errors are short
-// Spanish sentences, never the token or the raw body.
+// Spanish sentences, never the token or the raw body. The list and the detail accept
+// partial replies: a refused field leaves its value unknown instead of failing all.
 std::expected<std::string, std::string> ParseViewer(int status, std::string_view body);
 std::expected<std::vector<PullRequest>, std::string> ParseList(int status, std::string_view body);
 std::expected<Detail, std::string> ParseDetail(int status, std::string_view body);

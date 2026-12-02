@@ -93,10 +93,11 @@ Ci CiFromRollup(std::string_view state) {
     return Ci::kNone;
 }
 
-Ci CiFromCheckRun(std::string_view status, std::string_view conclusion) {
-    if (status != "COMPLETED")
+// A workflow run as the REST API spells it: status and conclusion in lower case.
+Ci CiFromRun(std::string_view status, std::string_view conclusion) {
+    if (status != "completed")
         return Ci::kPending;
-    if (conclusion == "SUCCESS" || conclusion == "NEUTRAL" || conclusion == "SKIPPED") {
+    if (conclusion == "success" || conclusion == "neutral" || conclusion == "skipped") {
         return Ci::kSuccess;
     }
     return Ci::kFailure;
@@ -124,8 +125,26 @@ PullRequest ParsePullRequest(const cJSON* node) {
     return pr;
 }
 
-// The `data` object of a GraphQL reply, or a Spanish error.
-std::expected<Json, std::string> Data(int status, std::string_view body) {
+// A refused field leaves the CI unknown rather than "no CI".
+void MarkUnknownCi(PullRequest& pr, bool partial) {
+    if (partial && pr.ci == Ci::kNone) {
+        pr.ci = Ci::kUnknown;
+    }
+}
+
+std::string HttpError(int status) {
+    if (status == 401) {
+        return "GitHub no aceptó el token: revisa que sea válido.";
+    }
+    if (status == 403 || status == 429) {
+        return "GitHub rechazó la petición: faltan permisos o se pasó el límite de uso.";
+    }
+    return "GitHub respondió con el error " + std::to_string(status) + ".";
+}
+
+// The `data` object of a GraphQL reply, or a Spanish error. With `partial`, a reply that
+// carries data and errors is accepted and *partial is set; otherwise errors fail it.
+std::expected<Json, std::string> Data(int status, std::string_view body, bool* partial = nullptr) {
     if (status == 401) {
         return std::unexpected(std::string("GitHub no aceptó el token: revisa que sea válido."));
     }
@@ -141,12 +160,17 @@ std::expected<Json, std::string> Data(int status, std::string_view body) {
         return std::unexpected(std::string("No entendí la respuesta de GitHub."));
     }
     const cJSON* errors = cJSON_GetObjectItemCaseSensitive(root.get(), "errors");
-    if (cJSON_IsArray(errors) && cJSON_GetArraySize(errors) > 0) {
+    bool has_errors = cJSON_IsArray(errors) && cJSON_GetArraySize(errors) > 0;
+    bool has_data = cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(root.get(), "data"));
+    if (has_errors && (partial == nullptr || !has_data)) {
         std::string message = String(cJSON_GetArrayItem(errors, 0), {"message"});
         return std::unexpected("GitHub dijo: " + Truncate(OneLine(message), kMaxErrorChars));
     }
-    if (!cJSON_IsObject(cJSON_GetObjectItemCaseSensitive(root.get(), "data"))) {
+    if (!has_data) {
         return std::unexpected(std::string("No entendí la respuesta de GitHub."));
+    }
+    if (partial != nullptr) {
+        *partial = has_errors;
     }
     return root;
 }
@@ -159,6 +183,8 @@ const char* CiWords(Ci ci) {
             return "CI en rojo";
         case Ci::kPending:
             return "CI corriendo";
+        case Ci::kUnknown:
+            return "CI sin datos";
         default:
             return "sin CI";
     }
@@ -204,10 +230,9 @@ std::string DetailRequest(std::string_view repo, int number) {
         std::string("query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,"
                     "name:$name){pullRequest(number:$number){") +
             kPullRequestFields +
-            " mergeStateStatus commits(last:1){nodes{commit{statusCheckRollup{state contexts("
-            "first:20){nodes{__typename ...on CheckRun{name status conclusion} ...on "
-            "StatusContext{context state}}}}}}} comments(last:5){nodes{author{login} body}} "
-            "reviews(last:5){nodes{author{login} state body}}}}}",
+            " mergeStateStatus commits(last:1){nodes{commit{status{contexts{context state}}}}} "
+            "comments(last:5){nodes{author{login} body}} reviews(last:5){nodes{author{login} state "
+            "body}}}}}",
         variables);
 }
 
@@ -236,6 +261,52 @@ std::string ReviewRequest(std::string_view pull_request_id, ReviewEvent event) {
         variables);
 }
 
+std::string ActionsRunsUrl(std::string_view repo, std::string_view head_sha) {
+    return "https://api.github.com/repos/" + std::string(repo) +
+           "/actions/runs?per_page=10&head_sha=" + std::string(head_sha);
+}
+
+std::expected<std::vector<Check>, std::string> ParseActionsRuns(int status, std::string_view body) {
+    if (status != 200) {
+        return std::unexpected(HttpError(status));
+    }
+    Json root(cJSON_ParseWithLength(body.data(), body.size()));
+    const cJSON* runs =
+        root ? cJSON_GetObjectItemCaseSensitive(root.get(), "workflow_runs") : nullptr;
+    if (!cJSON_IsArray(runs)) {
+        return std::unexpected(std::string("No entendí la respuesta de GitHub."));
+    }
+    // Newest first: keep the latest run of each workflow, as a re-run replaces a failure.
+    std::vector<Check> checks;
+    const cJSON* run = nullptr;
+    cJSON_ArrayForEach (run, runs) {
+        std::string name = String(run, {"name"});
+        bool seen = false;
+        for (const Check& check : checks) {
+            seen = seen || check.name == name;
+        }
+        if (seen || checks.size() == kMaxChecks) {
+            continue;
+        }
+        checks.push_back({name, CiFromRun(String(run, {"status"}), String(run, {"conclusion"}))});
+    }
+    return checks;
+}
+
+Ci Summarize(const std::vector<Check>& checks) {
+    if (checks.empty()) {
+        return Ci::kNone;
+    }
+    bool pending = false;
+    for (const Check& check : checks) {
+        if (check.state == Ci::kFailure) {
+            return Ci::kFailure;
+        }
+        pending = pending || check.state == Ci::kPending || check.state == Ci::kUnknown;
+    }
+    return pending ? Ci::kPending : Ci::kSuccess;
+}
+
 std::expected<std::string, std::string> ParseViewer(int status, std::string_view body) {
     auto root = Data(status, body);
     if (!root) {
@@ -249,7 +320,8 @@ std::expected<std::string, std::string> ParseViewer(int status, std::string_view
 }
 
 std::expected<std::vector<PullRequest>, std::string> ParseList(int status, std::string_view body) {
-    auto root = Data(status, body);
+    bool partial = false;
+    auto root = Data(status, body, &partial);
     if (!root) {
         return std::unexpected(root.error());
     }
@@ -264,6 +336,7 @@ std::expected<std::vector<PullRequest>, std::string> ParseList(int status, std::
             break;
         }
         PullRequest pr = ParsePullRequest(node);
+        MarkUnknownCi(pr, partial);
         if (!pr.id.empty() && pr.number > 0) {
             prs.push_back(std::move(pr));
         }
@@ -272,7 +345,8 @@ std::expected<std::vector<PullRequest>, std::string> ParseList(int status, std::
 }
 
 std::expected<Detail, std::string> ParseDetail(int status, std::string_view body) {
-    auto root = Data(status, body);
+    bool partial = false;
+    auto root = Data(status, body, &partial);
     if (!root) {
         return std::unexpected(root.error());
     }
@@ -282,23 +356,15 @@ std::expected<Detail, std::string> ParseDetail(int status, std::string_view body
     }
     Detail detail;
     detail.pr = ParsePullRequest(node);
+    MarkUnknownCi(detail.pr, partial);
     detail.merge_state = String(node, {"mergeStateStatus"});
-    const cJSON* contexts =
-        Path(LastCommit(node), {"commit", "statusCheckRollup", "contexts", "nodes"});
+    // Commit statuses only; workflow runs come from ParseActionsRuns.
     const cJSON* item = nullptr;
-    cJSON_ArrayForEach (item, contexts) {
+    cJSON_ArrayForEach (item, Path(LastCommit(node), {"commit", "status", "contexts"})) {
         if (detail.checks.size() == kMaxChecks) {
             break;
         }
-        Check check;
-        if (String(item, {"__typename"}) == "StatusContext") {
-            check.name = String(item, {"context"});
-            check.state = CiFromRollup(String(item, {"state"}));
-        } else {
-            check.name = String(item, {"name"});
-            check.state = CiFromCheckRun(String(item, {"status"}), String(item, {"conclusion"}));
-        }
-        detail.checks.push_back(std::move(check));
+        detail.checks.push_back({String(item, {"context"}), CiFromRollup(String(item, {"state"}))});
     }
     cJSON_ArrayForEach (item, Path(node, {"reviews", "nodes"})) {
         std::string state = String(item, {"state"});

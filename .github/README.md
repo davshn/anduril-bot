@@ -419,7 +419,7 @@ The belly asks GitHub every minute while the tab is open and every five minutes 
 
 1. On GitHub, open **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
 2. Resource owner: your account. Repository access: **All repositories**, or the ones you want on the screen. Expiration: as long as you like; the robot stays at home.
-3. Repository permissions: **Pull requests: Read and write** and **Contents: Read and write** (merge and reviews need them), **Commit statuses: Read**, **Actions: Read**, and **Checks: Read** if the list offers it. Metadata is read-only and added by GitHub.
+3. Repository permissions: **Pull requests: Read and write** and **Contents: Read and write** (merge and reviews need them), **Commit statuses: Read** and **Actions: Read**. Metadata is read-only and added by GitHub. Fine-grained tokens have no **Checks** permission (GitHub gives it only to GitHub Apps), so the tab reads the CI from your GitHub Actions workflow runs and commit statuses instead.
 4. Save the token in `%USERPROFILE%\.anduril-secrets\github-token.txt`, outside this repository. **It never goes into the repository, a commit, an issue or a log.**
 5. With the belly connected to the PC, run:
 
@@ -434,6 +434,7 @@ The token survives restarts and [app-only updates](#flash-the-belly). A full fla
 ### Limits
 
 - **Up to 20 pull requests, five comments and 20 checks** per pull request; long titles and comments are cut.
+- **CI from GitHub Actions and commit statuses only.** Checks that another app reports (not Actions, not a commit status) cannot be read with a fine-grained token: when GitHub gives no CI state at all, the dot is grey and the detail says "CI sin datos".
 - **Text uses the screen's font**, which may lack some characters, such as emoji, in titles.
 - **The token is stored without encryption** in the belly's flash. Anyone with the belly and a USB cable could read it; revoke it on GitHub if the belly is lost.
 
