@@ -55,7 +55,6 @@ void AddButton(Tab& tab, const char* title, int index) {
     lv_obj_set_style_border_width(tab.button, 0, 0);
     tab.label = lv_label_create(tab.button);
     lv_label_set_text(tab.label, title);
-    lv_obj_set_style_text_font(tab.label, style_.font, 0);
     lv_obj_set_style_text_color(tab.label, style_.text, 0);
     lv_obj_center(tab.label);
     lv_obj_add_event_cb(tab.button, OnTabClicked, LV_EVENT_CLICKED,

@@ -16,8 +16,8 @@ public:
         BaseDisplay::SetupUI();
         DisplayLockGuard lock(this);
         auto* theme = static_cast<LvglTheme*>(this->current_theme_);
-        BellyTabStyle style{theme->text_font()->font(), theme->background_color(),
-                            theme->text_color(), theme->user_bubble_color(), theme->border_color()};
+        BellyTabStyle style{theme->background_color(), theme->text_color(),
+                            theme->user_bubble_color(), theme->border_color()};
         BellyTabsSetup(lv_screen_active(), "Anduril", style);
         GitHubScreenCreate(BellyTabsAdd("GitHub", GitHubScreenShown), style);
     }

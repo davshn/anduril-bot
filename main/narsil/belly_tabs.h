@@ -11,8 +11,10 @@
 // Every function here must run with the LVGL lock held (DisplayLockGuard), as display
 // setup and LVGL event callbacks do.
 
+// Colors only: tabs never set a font. They inherit the screen's, which the display rebinds
+// when the assets replace the theme font and free the old one; a font set here would be
+// left pointing at freed memory.
 struct BellyTabStyle {
-    const lv_font_t* font;
     lv_color_t background;
     lv_color_t text;
     lv_color_t selected;

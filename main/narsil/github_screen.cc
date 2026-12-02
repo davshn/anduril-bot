@@ -207,7 +207,8 @@ void AskConfirm(Pending action, const std::string& question) {
     }
     pending_ = action;
     pending_pr_ = shown_pr_;
-    confirm_ = lv_obj_create(lv_layer_top());
+    // On the screen, not the top layer, so it inherits the screen's font like the rest.
+    confirm_ = lv_obj_create(lv_screen_active());
     lv_obj_set_size(confirm_, LV_HOR_RES, LV_VER_RES);
     lv_obj_set_style_bg_color(confirm_, lv_color_black(), 0);
     lv_obj_set_style_bg_opa(confirm_, LV_OPA_70, 0);
@@ -224,7 +225,6 @@ void AskConfirm(Pending action, const std::string& question) {
     lv_obj_set_style_radius(box, kPad, 0);
     lv_obj_set_style_pad_all(box, 2 * kPad, 0);
     lv_obj_set_style_pad_row(box, 2 * kPad, 0);
-    lv_obj_set_style_text_font(box, style_.font, 0);
     lv_obj_set_style_text_color(box, style_.text, 0);
     WrappedLabel(box, question.c_str());
     lv_obj_t* buttons = Row(box);
@@ -418,7 +418,6 @@ void GitHubScreenCreate(lv_obj_t* page, const BellyTabStyle& style) {
         return;
     }
     style_ = style;
-    lv_obj_set_style_text_font(page, style.font, 0);
     lv_obj_set_style_text_color(page, style.text, 0);
     lv_obj_set_style_pad_all(page, kPad, 0);
     BuildListView(page);
