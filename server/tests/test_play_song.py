@@ -278,6 +278,20 @@ class ChooseTest(unittest.TestCase):
         video, entry = plugin.choose(self.videos, [{"duration": 228.5}, {"duration": 282.0}])
         self.assertEqual((video["id"], entry["duration"]), ("a", 282.0))
 
+    def test_same_length_versions_follow_the_largest_group_of_first_line_times(self):
+        def entry(entry_id, first_s, duration=282.0):
+            minutes, seconds = divmod(first_s, 60)
+            lrc = f"[00:00.50]\n[{int(minutes):02d}:{seconds:05.2f}]Primera línea inventada\n[59:00.00]Otra"
+            return {"id": entry_id, "duration": duration, "lrc": lrc}
+
+        entries = [entry(1, 73.4), entry(2, 139.5), entry(3, 228.8), entry(4, 139.6), entry(5, 140.4)]
+        video, chosen = plugin.choose(self.videos, entries)
+        self.assertEqual((video["id"], chosen["id"]), ("a", 2))
+        video, chosen = plugin.choose(self.videos, [entry(1, 73.4), entry(2, 139.5)])
+        self.assertEqual(chosen["id"], 1)
+        video, chosen = plugin.choose(self.videos, [entry(9, 10.0, 228.5), entry(1, 73.4), entry(2, 139.5), entry(4, 139.6)])
+        self.assertEqual((video["id"], chosen["id"]), ("a", 2))
+
     def test_loose_match_then_no_lyrics(self):
         video, entry = plugin.choose(self.videos, [{"duration": 232.5}])
         self.assertEqual((video["id"], entry["duration"]), ("b", 232.5))
