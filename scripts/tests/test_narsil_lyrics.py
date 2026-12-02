@@ -2,6 +2,7 @@
 like the ones an LG TV sent in a recorded session. The lyrics are made up."""
 
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -361,6 +362,33 @@ class LyricsTest(unittest.TestCase):
 
     def test_off_brings_the_face_back(self):
         self.assertEqual(self.started("off\nshow 13000\n"), ["face"])
+
+
+def constant(path, name):
+    match = re.search(rf"\b{name}\b\s*=?\s*([0-9][0-9 *]*)", (ROOT / path).read_text(encoding="utf-8"))
+    if match is None:
+        raise AssertionError(f"{name} not found in {path}")
+    value = 1
+    for factor in match.group(1).split("*"):
+        value *= int(factor)
+    return value
+
+
+class SharedLimitsTest(unittest.TestCase):
+    def test_server_belly_and_head_agree_on_the_lyrics_limits(self):
+        server = "server/providers/youtube/play_song.py"
+        for server_name, belly_name in (
+            ("MAX_LINES", "kMaxLines"),
+            ("MAX_LINE_BYTES", "kMaxText"),
+            ("MAX_PAYLOAD_BYTES", "kMaxPayload"),
+        ):
+            with self.subTest(limit=server_name):
+                self.assertEqual(constant(server, server_name), constant("main/narsil/lyrics.h", belly_name))
+        for belly_name, head_name in (("kHeadLyricPart", "LINK_LYRIC_PART"), ("kHeadLyricMaxParts", "LINK_LYRIC_PARTS")):
+            with self.subTest(limit=belly_name):
+                self.assertEqual(
+                    constant("main/narsil/head_protocol.h", belly_name), constant("head/main/link_proto.h", head_name)
+                )
 
 
 if __name__ == "__main__":

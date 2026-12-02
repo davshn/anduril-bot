@@ -94,8 +94,8 @@ class FakeClient:
     async def __aexit__(self, *_):
         return False
 
-    async def get(self, url, params=None, headers=None):
-        FakeClient.calls.append({"url": url, "params": params or {}, "headers": headers or {}})
+    async def get(self, url, params=None, headers=None, timeout=None):
+        FakeClient.calls.append({"url": url, "params": params or {}, "headers": headers or {}, "timeout": timeout})
         route = FakeClient.routes.get(url)
         if route is None:
             return FakeResponse(404, {})
@@ -353,6 +353,26 @@ class PlaySongTest(unittest.TestCase):
         answer = json.loads(run(artist="Banda Inventada", track="Canción de Prueba").result)
         self.assertEqual(answer["lyrics"], "none")
         self.assertEqual(DEVICE_CALLS[-1][0], "self_tv_control")
+
+    def test_each_lrclib_request_waits_only_for_the_budget_left(self):
+        clock = [1000.0]
+        real_time = plugin.time
+
+        def slow_get(params):
+            clock[0] += 6.0
+            return FakeResponse(404, {"code": 404})
+
+        FakeClient.routes[LRCLIB_GET] = slow_get
+        FakeClient.routes[LRCLIB_SEARCH] = FakeResponse(200, [])
+        plugin.time = types.SimpleNamespace(monotonic=lambda: clock[0])
+        try:
+            run(artist="Banda Inventada", track="Canción de Prueba")
+        finally:
+            plugin.time = real_time
+        lrclib = [c for c in FakeClient.calls if "lrclib" in c["url"]]
+        self.assertEqual(lrclib[0]["timeout"], plugin.LRCLIB_TIMEOUT)
+        self.assertEqual([c["timeout"] for c in lrclib[1:]], [plugin.LRCLIB_BUDGET - 6.0] * (len(lrclib) - 1))
+        self.assertGreater(len(lrclib), 1)
 
     def test_old_belly_without_the_lyrics_tool_still_plays(self):
         answer = json.loads(run(conn(tools=("self_tv_control",))).result)

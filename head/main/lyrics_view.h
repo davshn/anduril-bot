@@ -22,7 +22,6 @@ typedef struct {
     uint8_t size;
     uint8_t ascent;   // pixels above the baseline
     uint8_t descent;  // pixels below it
-    uint8_t max_rows;
     uint16_t count;
     const uint8_t *glyphs;  // count entries, sorted by codepoint
     const uint8_t *bitmaps;

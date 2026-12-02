@@ -260,8 +260,9 @@ void app_main(void)
         } else if (!dim && now - last_line > DIM_AFTER_US) {
             backlight(DIM_PERCENT);
             dim = true;
+            ESP_LOGW(TAG, "no line from the belly for 15 s: dimmed to %d%%%s", DIM_PERCENT,
+                     state.lyrics != LYRICS_OFF ? ", Anduril instead of lyrics" : "");
             state.lyrics = LYRICS_OFF;
-            ESP_LOGW(TAG, "no line from the belly for 15 s: dimmed to %d%%, Anduril instead of lyrics", DIM_PERCENT);
         }
         draw(&art, &state, (uint32_t)((now - start) / 1000), now < square_until);
     }

@@ -1176,11 +1176,14 @@ void MusicLyricsTask(void* arg) {
             if (music.generation != generation) {
                 break;
             }
-            if (music.session.ExpireIfNotStarted(now)) {
+            bool expired = music.session.ExpireIfNotStarted(now);
+            if (expired) {
                 ESP_LOGW(TAG, "The song did not start on the TV: lyrics dropped");
             }
             if (!music.session.armed()) {
-                ESP_LOGI(TAG, "Song over: the head shows Anduril again");
+                if (!expired) {
+                    ESP_LOGI(TAG, "Song over: the head shows Anduril again");
+                }
                 StopTasksLocked();
                 HeadLinkShowLyrics(HeadLyricsView::kOff, "");
                 break;

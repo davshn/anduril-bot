@@ -78,7 +78,8 @@ public:
                             int64_t asked_ms, int64_t now_ms);
     // An onStateChange event, about the video playing now. `current_s` < 0 when it has no time.
     void OnState(int state, double current_s, int64_t now_ms);
-    // An ad started (true) or ended (false).
+    // An ad started (true) or ended (false). The TV sends no event when an ad ends: the next
+    // onStateChange with a known state ends it.
     void OnAd(bool playing, int64_t now_ms);
     // Drops lyrics armed for a song that never started. Returns true when it did.
     bool ExpireIfNotStarted(int64_t now_ms);

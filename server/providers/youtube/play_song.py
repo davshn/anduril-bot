@@ -247,10 +247,13 @@ async def find_lyrics(client, artist, track, duration):
     requests.append(("/api/search", {"q": f"{artist} {track}".strip()}))
     deadline = time.monotonic() + LRCLIB_BUDGET
     for path, params in requests:
-        if time.monotonic() > deadline:
+        left = deadline - time.monotonic()
+        if left <= 0:
             break
         try:
-            response = await client.get(LRCLIB_URL + path, params=params, headers=headers)
+            response = await client.get(
+                LRCLIB_URL + path, params=params, headers=headers, timeout=min(LRCLIB_TIMEOUT, left)
+            )
             data = response.json() if response.status_code == 200 else None
         except (httpx.HTTPError, ValueError) as error:
             logger.bind(tag=TAG).error(f"LRCLIB failed: {type(error).__name__}")
