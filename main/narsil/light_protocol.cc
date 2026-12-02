@@ -198,6 +198,15 @@ std::optional<Color> ParseColor(std::string_view text) {
     return std::nullopt;
 }
 
+Request ResolveBrightness(const Request& request, const Status& status) {
+    Request resolved = request;
+    if (request.brightness == -1 && request.brightness_change != 0) {
+        resolved.brightness = std::clamp(status.brightness + request.brightness_change, 1, 100);
+    }
+    resolved.brightness_change = 0;
+    return resolved;
+}
+
 Plan PlanRequest(const Request& request) {
     Plan plan;
     if (request.power != "" && request.power != "on" && request.power != "off") {

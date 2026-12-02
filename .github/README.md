@@ -345,12 +345,12 @@ The head keeps the key across restarts and [app-only updates](#flash-the-head). 
 - "Enciende la luz" / "apaga la luz".
 - "Pon la luz roja", "ponla verde menta": more than sixty Spanish color names, from rojo, verde and azul to granate, coral, dorado, verde menta, azul marino, lavanda and rosa chicle, plus blanco, blanco cálido and blanco frío. For a color without a name in the list, Claude sends its `#RRGGBB` code. A color keeps the brightness.
 - If something fails, such as an unknown color, the belly answers in Spanish, so she can say it as it is.
-- "Pon el brillo al 30 %", "baja el brillo", "sube el brillo".
+- "Pon el brillo al 30 %", "baja el brillo", "sube el brillo". Without a number, the brightness moves about 25 points from the last level she sent and stays between 1 % and 100 %: at the minimum, "baja el brillo" keeps it at 1 % instead of refusing.
 - "¿Cómo está la luz?": she says what she sent last.
 
 ### Limits
 
-- **Nothing confirms the result.** The bulbs do not answer the sender, so she says she sent the command, not that the light changed. If the head is unplugged or off, the command is lost and nothing tells the belly.
+- **Nothing confirms the result.** The bulbs do not answer the sender. She answers briefly ("Listo") without repeating that every time; if the head is unplugged or off, the command is lost and nothing tells the belly.
 - **The head must be on and joined to the belly.** The light is controlled from the head, at home; the voice server is in the cloud.
 - **All bulbs together.** Every command goes to the whole group, the way the app's "all" switch does. Single bulbs, scenes and effects are not offered.
 - **"¿Cómo está la luz?" is a memory, not a reading.** The bulbs do not report their state, so the belly remembers its last command since it started. Changes made with the app or a wall switch are not seen.

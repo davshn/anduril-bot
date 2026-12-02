@@ -196,6 +196,19 @@ static void ShowError(const char* name, const char* power, const char* color, in
     std::printf("%s=%s\n", name, PlanRequest(request).error.c_str());
 }
 
+static void ShowResolved(const char* name, int brightness, int change, int last)
+{
+    Request request;
+    request.brightness = brightness;
+    request.brightness_change = change;
+    Status status;
+    status.known = true;
+    status.on = true;
+    status.brightness = last;
+    Request resolved = ResolveBrightness(request, status);
+    std::printf("%s=%d,%d\n", name, resolved.brightness, resolved.brightness_change);
+}
+
 static Request Make(const char* power, const char* color, int brightness)
 {
     Request request;
@@ -237,6 +250,22 @@ int main()
     ShowError("error_bad_power", "dim", "", -1);
     ShowError("error_brightness", "", "", 101);
     ShowError("error_nothing", "", "", -1);
+    ShowResolved("lower_from_full", -1, -25, 100);
+    ShowResolved("lower_at_minimum", -1, -25, 1);
+    ShowResolved("lower_past_minimum", -1, -25, 10);
+    ShowResolved("raise_past_maximum", -1, 25, 90);
+    ShowResolved("absolute_wins", 40, -25, 100);
+    ShowResolved("no_change", -1, 0, 60);
+    {
+        Request request;
+        request.brightness_change = -25;
+        ShowResolved("unknown_status_default", -1, -25, Status().brightness);
+        Status low;
+        low.brightness = 1;
+        Plan plan = PlanRequest(ResolveBrightness(request, low));
+        std::printf("plan_lower_at_minimum=%s|%s\n", plan.lines.empty() ? "" : plan.lines[0].c_str(),
+                    plan.error.c_str());
+    }
 
     Status status;
     ShowStatus("status_start", status);
@@ -321,7 +350,15 @@ BELLY_EXPECTED = {
     "error_unknown_color": "No conozco el color plateado. Prueba con otro parecido de la lista o con su código #RRGGBB.",
     "error_bad_power": "No entendí si encender o apagar la luz.",
     "error_brightness": "El brillo va de 0 a 100 por ciento.",
-    "error_nothing": "No dijiste qué cambiar de la luz: encenderla, apagarla, el color o el brillo.",
+    "lower_from_full": "75,0",
+    "lower_at_minimum": "1,0",
+    "lower_past_minimum": "1,0",
+    "raise_past_maximum": "100,0",
+    "absolute_wins": "40,0",
+    "no_change": "-1,0",
+    "unknown_status_default": "75,0",
+    "plan_lower_at_minimum": "N1,L,bri,1|",
+    "error_nothing":"No dijiste qué cambiar de la luz: encenderla, apagarla, el color o el brillo.",
     "status_start": "0,0,100,",
     "status_on": "1,1,100,",
     "status_red": "1,1,100,rojo",

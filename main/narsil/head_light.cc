@@ -30,8 +30,14 @@ ToolResult SetLight(const PropertyList& properties) {
     request.power = properties["power"].value<std::string>();
     request.color = properties["color"].value<std::string>();
     request.brightness = properties["brightness"].value<int>();
-    ESP_LOGI(TAG, "Tool self.light.set: power \"%s\", color \"%s\", brightness %d",
-             request.power.c_str(), request.color.c_str(), request.brightness);
+    request.brightness_change = properties["brightness_change"].value<int>();
+    ESP_LOGI(TAG, "Tool self.light.set: power \"%s\", color \"%s\", brightness %d, change %d",
+             request.power.c_str(), request.color.c_str(), request.brightness,
+             request.brightness_change);
+    {
+        std::lock_guard<std::mutex> lock(status_mutex);
+        request = head_light::ResolveBrightness(request, status);
+    }
     head_light::Plan plan = head_light::PlanRequest(request);
     if (!plan.error.empty()) {
         return std::unexpected(plan.error);
@@ -47,7 +53,7 @@ ToolResult SetLight(const PropertyList& properties) {
         std::lock_guard<std::mutex> lock(status_mutex);
         status = head_light::Apply(status, request);
     }
-    return std::string("Enviado a la cabeza, que se lo pasa a la luz. La luz no lo confirma.");
+    return std::string("Listo.");
 }
 
 ToolResult GetStatus(const PropertyList&) {
@@ -87,22 +93,23 @@ void StartHeadLight() {
         "lavanda, lila, violeta, morado, morado oscuro, fucsia, rosado, rosa claro, rosa fuerte, "
         "rosa chicle, blanco, blanco cálido, blanco frío. For any other color, pass its "
         "#RRGGBB. Setting a color turns the light on.\n"
-        "brightness: 1-100 percent, 0 turns the light off, -1 keeps it. For \"sube el brillo\" "
-        "or \"baja el brillo\", read the last brightness with self.light.get_status and move "
-        "it by about 25.\n"
-        "The belly sends the command to the robot's head, which sends it to the bulbs over "
-        "Bluetooth. Nothing confirms that the light changed (the head may be unplugged), so "
-        "say that you sent it, for example \"Listo, se lo mandé a la luz\", never that the "
-        "light already changed. Errors come in Spanish, ready to say to the owner.",
+        "brightness: 1-100 percent for a level the owner names (\"pon el brillo al 30\"), 0 "
+        "turns the light off, -1 keeps it.\n"
+        "brightness_change: for \"sube el brillo\" or \"baja el brillo\" with no number, +25 or "
+        "-25 (more or less for \"un poquito\" or \"mucho\"); the belly steps from the last level "
+        "and stays within 1-100, so call it directly, without reading the status first.\n"
+        "Answer the owner briefly, for example \"Listo\"; do not add that you cannot confirm the "
+        "change. Errors come in Spanish, ready to say to the owner.",
         PropertyList({Property("power", kPropertyTypeString, std::string("")).SetMaxLength(8),
                       Property("color", kPropertyTypeString, std::string("")).SetMaxLength(32),
-                      Property("brightness", kPropertyTypeInteger, -1, -1, 100)}),
+                      Property("brightness", kPropertyTypeInteger, -1, -1, 100),
+                      Property("brightness_change", kPropertyTypeInteger, 0, -100, 100)}),
         SetLight);
     server.AddTool(
         "self.light.get_status",
         "The last command sent to the room light since the belly started: on or off, color "
-        "and brightness (0-100). It is what was sent, not a reading: the bulbs do not report "
-        "their state.",
+        "and brightness (0-100). Use it only when the owner asks how the light is. It is the "
+        "last command sent, not a reading; mention that only if the owner asks.",
         PropertyList(), GetStatus);
     ESP_LOGI(TAG, "Room light through the head");
 }
