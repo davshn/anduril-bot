@@ -40,6 +40,8 @@ uint32_t detail_version_ = UINT32_MAX;
 std::vector<std::pair<std::string, int>> rows_;
 Pending pending_ = Pending::kNone;
 std::string pending_label_;
+github::PullRequest shown_pr_;
+github::PullRequest pending_pr_;
 
 lv_color_t CiColor(Ci ci) {
     switch (ci) {
@@ -165,24 +167,27 @@ void SetVisible(lv_obj_t* obj, bool visible) {
 
 void CloseConfirm() {
     if (confirm_ != nullptr) {
-        lv_obj_delete(confirm_);
+        // Async: this also runs from the dialog's own button handlers.
+        lv_obj_delete_async(confirm_);
         confirm_ = nullptr;
     }
     pending_ = Pending::kNone;
+    pending_pr_ = github::PullRequest{};
 }
 
 void OnConfirmYes(lv_event_t*) {
     Pending action = pending_;
+    github::PullRequest pr = pending_pr_;
     CloseConfirm();
     switch (action) {
         case Pending::kMerge:
-            github_tab::RequestMerge();
+            github_tab::RequestMerge(pr);
             break;
         case Pending::kApprove:
-            github_tab::RequestReview(github::ReviewEvent::kApprove);
+            github_tab::RequestReview(pr, github::ReviewEvent::kApprove);
             break;
         case Pending::kChanges:
-            github_tab::RequestReview(github::ReviewEvent::kRequestChanges);
+            github_tab::RequestReview(pr, github::ReviewEvent::kRequestChanges);
             break;
         case Pending::kNone:
             break;
@@ -191,10 +196,15 @@ void OnConfirmYes(lv_event_t*) {
 
 void OnConfirmNo(lv_event_t*) { CloseConfirm(); }
 
-// Every action that changes GitHub goes through this dialog.
+// Every action that changes GitHub goes through this dialog, bound to the pull
+// request on screen when it opened.
 void AskConfirm(Pending action, const std::string& question) {
     CloseConfirm();
+    if (shown_pr_.id.empty()) {
+        return;
+    }
     pending_ = action;
+    pending_pr_ = shown_pr_;
     confirm_ = lv_obj_create(lv_layer_top());
     lv_obj_set_size(confirm_, LV_HOR_RES, LV_VER_RES);
     lv_obj_set_style_bg_color(confirm_, lv_color_black(), 0);
@@ -301,11 +311,15 @@ void RenderList(const Snapshot& s) {
 void RenderDetail(const DetailSnapshot& d, const Snapshot& s) {
     SetVisible(list_view_, !d.open);
     SetVisible(detail_view_, d.open);
-    if (!d.open) {
+    bool loaded = d.open && d.detail.has_value();
+    shown_pr_ = loaded ? d.detail->pr : github::PullRequest{};
+    // A dialog asked about one pull request must not stay up once another one shows.
+    if (confirm_ != nullptr && shown_pr_.id != pending_pr_.id) {
         CloseConfirm();
+    }
+    if (!d.open) {
         return;
     }
-    bool loaded = d.detail.has_value();
     if (loaded) {
         const github::PullRequest& pr = d.detail->pr;
         pending_label_ = "#" + std::to_string(pr.number) + " en " + ShortRepo(pr.repo);

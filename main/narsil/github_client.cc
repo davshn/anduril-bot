@@ -41,12 +41,19 @@ struct Job {
     std::string repo;
     int number = 0;
     github::ReviewEvent event = github::ReviewEvent::kApprove;
+    // The detail request a detail reply belongs to, or the pull request the owner
+    // confirmed for a merge or review.
+    uint32_t request = 0;
+    std::string pr_id;
 };
 
 std::mutex mutex;
 std::string token;
 Snapshot snapshot;
 DetailSnapshot detail;
+// Bumped each time a detail is opened or closed, so a late reply for another pull
+// request never lands in the one on screen.
+uint32_t detail_request = 0;
 std::deque<Job> jobs;
 bool screen_visible = false;
 TickType_t last_refresh = 0;
@@ -175,7 +182,7 @@ void RunDetail(const Job& job) {
                       ? github::ParseDetail(reply->first, reply->second)
                       : std::expected<github::Detail, std::string>(std::unexpected(reply.error()));
     std::lock_guard<std::mutex> lock(mutex);
-    if (!detail.open) {
+    if (!detail.open || job.request != detail_request) {
         return;
     }
     detail.loading = false;
@@ -188,38 +195,42 @@ void RunDetail(const Job& job) {
     Touch(detail);
 }
 
+// Acts on exactly the pull request the owner confirmed (job.pr_id), whatever the
+// screen shows by the time the job runs.
 void RunAction(const Job& job) {
-    std::string id;
-    std::string repo;
-    int number = 0;
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        if (!detail.open || !detail.detail) {
-            return;
-        }
-        id = detail.detail->pr.id;
-        repo = detail.detail->pr.repo;
-        number = detail.detail->pr.number;
-    }
+    const std::string& repo = job.repo;
+    const int number = job.number;
     std::string label = "#" + std::to_string(number) + " en " + repo;
-    std::string body = job.kind == JobKind::kMerge ? github::MergeRequest(id)
-                                                   : github::ReviewRequest(id, job.event);
+    std::string body = job.kind == JobKind::kMerge ? github::MergeRequest(job.pr_id)
+                                                   : github::ReviewRequest(job.pr_id, job.event);
     auto reply = Post(body);
     auto done = reply ? github::ParseMutation(reply->first, reply->second)
                       : std::expected<void, std::string>(std::unexpected(reply.error()));
+    // Updates the detail view only while it still shows the pull request acted on.
+    auto shows_this_pr = [&]() {
+        return detail.open && detail.detail && detail.detail->pr.id == job.pr_id;
+    };
     if (!done) {
         ESP_LOGW(TAG, "Action on %s failed: %s", label.c_str(), done.error().c_str());
         std::lock_guard<std::mutex> lock(mutex);
-        detail.busy = false;
-        detail.message = done.error();
-        Touch(detail);
+        if (shows_this_pr()) {
+            detail.busy = false;
+            detail.message = done.error();
+            Touch(detail);
+        } else {
+            snapshot.notice = "No se pudo con " + label + ": " + done.error();
+            Touch(snapshot);
+        }
         return;
     }
     if (job.kind == JobKind::kMerge) {
         ESP_LOGI(TAG, "Merged %s", label.c_str());
         {
             std::lock_guard<std::mutex> lock(mutex);
-            detail = DetailSnapshot{false, false, false, "", std::nullopt, detail.version + 1};
+            if (shows_this_pr()) {
+                detail_request++;
+                detail = DetailSnapshot{false, false, false, "", std::nullopt, detail.version + 1};
+            }
             snapshot.notice = "Merge hecho: " + label + ".";
             Touch(snapshot);
         }
@@ -227,13 +238,20 @@ void RunAction(const Job& job) {
         return;
     }
     ESP_LOGI(TAG, "Reviewed %s", label.c_str());
+    uint32_t request = 0;
     {
         std::lock_guard<std::mutex> lock(mutex);
+        if (!shows_this_pr()) {
+            return;
+        }
         detail.message =
             job.event == github::ReviewEvent::kApprove ? "Aprobado." : "Cambios pedidos.";
         Touch(detail);
+        request = detail_request;
     }
-    RunDetail(Job{JobKind::kDetail, repo, number});
+    Job again{JobKind::kDetail, repo, number};
+    again.request = request;
+    RunDetail(again);
 }
 
 void ClientTask(void*) {
@@ -398,44 +416,49 @@ void RequestRefresh() {
 }
 
 void OpenDetail(const std::string& repo, int number) {
+    Job job{JobKind::kDetail, repo, number};
     {
         std::lock_guard<std::mutex> lock(mutex);
+        job.request = ++detail_request;
         detail = DetailSnapshot{true, true, false, "", std::nullopt, detail.version + 1};
     }
-    Enqueue(Job{JobKind::kDetail, repo, number});
+    Enqueue(std::move(job));
 }
 
 void CloseDetail() {
     std::lock_guard<std::mutex> lock(mutex);
+    detail_request++;
     detail = DetailSnapshot{false, false, false, "", std::nullopt, detail.version + 1};
 }
 
-void RequestMerge() {
+namespace {
+
+// Queues `kind` for `pr` only while the detail on screen is that same pull request.
+void RequestAction(JobKind kind, const github::PullRequest& pr, github::ReviewEvent event,
+                   const char* message) {
+    Job job{kind, pr.repo, pr.number, event};
+    job.pr_id = pr.id;
     {
         std::lock_guard<std::mutex> lock(mutex);
-        if (!detail.open || !detail.detail || detail.busy) {
+        if (pr.id.empty() || !detail.open || !detail.detail || detail.busy ||
+            detail.detail->pr.id != pr.id) {
             return;
         }
         detail.busy = true;
-        detail.message = "Haciendo merge...";
+        detail.message = message;
         Touch(detail);
     }
-    Enqueue(Job{JobKind::kMerge});
+    Enqueue(std::move(job));
 }
 
-void RequestReview(github::ReviewEvent event) {
-    {
-        std::lock_guard<std::mutex> lock(mutex);
-        if (!detail.open || !detail.detail || detail.busy) {
-            return;
-        }
-        detail.busy = true;
-        detail.message = "Enviando revisión...";
-        Touch(detail);
-    }
-    Job job{JobKind::kReview};
-    job.event = event;
-    Enqueue(std::move(job));
+}  // namespace
+
+void RequestMerge(const github::PullRequest& pr) {
+    RequestAction(JobKind::kMerge, pr, github::ReviewEvent::kApprove, "Haciendo merge...");
+}
+
+void RequestReview(const github::PullRequest& pr, github::ReviewEvent event) {
+    RequestAction(JobKind::kReview, pr, event, "Enviando revisión...");
 }
 
 void StartGitHub() {

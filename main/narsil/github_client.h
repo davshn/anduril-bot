@@ -44,9 +44,10 @@ void SetScreenVisible(bool visible);
 void RequestRefresh();
 void OpenDetail(const std::string& repo, int number);
 void CloseDetail();
-// Act on the open detail. Only the touchscreen calls these, after a confirmation.
-void RequestMerge();
-void RequestReview(github::ReviewEvent event);
+// Act on `pr`, the pull request the owner confirmed. Only the touchscreen calls these,
+// after a confirmation; they do nothing unless the open detail still shows `pr`.
+void RequestMerge(const github::PullRequest& pr);
+void RequestReview(const github::PullRequest& pr, github::ReviewEvent event);
 
 }  // namespace github_tab
 
