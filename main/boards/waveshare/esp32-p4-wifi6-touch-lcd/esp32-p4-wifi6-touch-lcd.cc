@@ -35,13 +35,21 @@
 #include <driver/i2c_master.h>
 #include <esp_lvgl_port.h>
 #include "esp_lcd_touch_gt911.h"
+#ifdef CONFIG_NARSIL_GITHUB
+#include "narsil/tabbed_display.h"
+template <typename Base>
+using BellyTabs = TabbedDisplay<Base>;
+#else
+template <typename Base>
+using BellyTabs = Base;
+#endif
 #ifdef CONFIG_NARSIL_HEAD_LINK
 #include "narsil/head_display.h"
 template <typename Base>
-using BellyDisplay = HeadMirroredDisplay<Base>;
+using BellyDisplay = HeadMirroredDisplay<BellyTabs<Base>>;
 #else
 template <typename Base>
-using BellyDisplay = Base;
+using BellyDisplay = BellyTabs<Base>;
 #endif
 #define TAG "WaveshareEsp32p4"
 

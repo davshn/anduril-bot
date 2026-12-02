@@ -28,6 +28,7 @@ It is **open source** firmware, released under the [MIT](#license) license, and 
   - [4. Join belly and head](#4-join-belly-and-head)
 - [Room light](#room-light)
 - [TV](#tv)
+- [GitHub tab](#github-tab)
 - [Logs](#logs)
 - [Wake word "Anduril" (test)](#wake-word-anduril-test)
 - [Syncing with Xiaozhi](#syncing-with-xiaozhi)
@@ -51,6 +52,7 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 - **She has a face.** Under the cube, Anduril floats gently up and down, blinks every few seconds (every third blink is a double one), and the gems on her hood pulse with amber light.
 - **Her face follows her body.** She makes the same face the belly shows: happy, sad, angry, surprised, thinking, loving, sleepy or calm. A blue dot shows above her while she listens and a green one while she speaks. When the belly goes quiet, the head dims to 20 % and keeps animating; it lights up again as soon as the belly is back.
 - **She runs the room light.** "Apaga la luz", "pon la luz roja", "baja el brillo": the belly tells the head, and the head sends the command to your Bluetooth bulbs. See [Room light](#room-light).
+- **She shows your pull requests.** The belly's screen has tabs: her face, and GitHub, with your open pull requests and their CI. From the touchscreen you can open one, see its checks and comments, and merge it after a confirmation. By voice, "¿cómo van mis PRs?" gets a summary. See [GitHub tab](#github-tab).
 - **She runs the TV.** "Apaga el televisor", "sube el volumen", "abre YouTube", "pon el HDMI 2": the belly talks to your LG webOS TV on the home network. See [TV](#tv).
 
 ### What she will do
@@ -401,6 +403,41 @@ To let Anduril turn the TV **on**, enable **Turn on via Wi-Fi** once in the TV's
 - **The home network must allow it.** The belly finds the TV with SSDP (UDP 1900), controls it on TCP 3001 (or 3000), and wakes it with a broadcast to UDP 9.
 
 The belly's log prints `WebOsTv: TV …` at boot, `… LG webOS TV(s) on the network` after each search, `Waiting for the owner to accept on the TV` while pairing, and any error the TV returns.
+
+## GitHub tab
+
+The belly's screen has a tab bar at the bottom. The first tab, **Anduril**, is her face, the chat and the status bars, as before. The second, **GitHub**, lists your open pull requests in all your repositories, newest first, each with a dot for its CI: green when it passed, red when it failed, yellow while it runs, grey without CI.
+
+- Tap a pull request to see its checks, its last comments and reviews, and whether it can be merged. **Merge** appears when GitHub says it has no conflicts; **Aprobar** and **Pedir cambios** appear only on pull requests that someone else opened, because GitHub does not let an author review their own.
+- Every action asks first ("¿Hacer merge de #19 en anduril-bot?"). Nothing is merged or reviewed by voice. Branch protection still applies: when it blocks a merge, the screen shows GitHub's reason.
+- "¿Cómo van mis PRs?" or "¿pasó el CI?" gets a spoken summary from the `self.github.get_status` tool, which only reads.
+- When you say "Andúril", the screen goes back to her face, so she is visible while she listens and speaks.
+
+The belly asks GitHub every minute while the tab is open and every five minutes otherwise, with one GraphQL request each time, far below GitHub's limit of 5,000 an hour.
+
+### Give the belly a GitHub token once
+
+1. On GitHub, open **Settings → Developer settings → Personal access tokens → Fine-grained tokens → Generate new token**.
+2. Resource owner: your account. Repository access: **All repositories**, or the ones you want on the screen. Expiration: as long as you like; the robot stays at home.
+3. Repository permissions: **Pull requests: Read and write** and **Contents: Read and write** (merge and reviews need them), **Commit statuses: Read**, **Actions: Read**, and **Checks: Read** if the list offers it. Metadata is read-only and added by GitHub.
+4. Save the token in `%USERPROFILE%\.anduril-secrets\github-token.txt`, outside this repository. **It never goes into the repository, a commit, an issue or a log.**
+5. With the belly connected to the PC, run:
+
+   ```powershell
+   .\scripts\provision-github-token.ps1 -Port COM5
+   ```
+
+   It prints `The belly answered: github token saved.` The belly keeps the token in its NVS and never prints it. `-Erase` removes it.
+
+The token survives restarts and [app-only updates](#flash-the-belly). A full flash of `merged-binary.bin` at `0x0` or an erase clears it: run the script again after one. Without a token, the tab says so.
+
+### Limits
+
+- **Up to 20 pull requests, five comments and 20 checks** per pull request; long titles and comments are cut.
+- **Text uses the screen's font**, which may lack some characters, such as emoji, in titles.
+- **The token is stored without encryption** in the belly's flash. Anyone with the belly and a USB cable could read it; revoke it on GitHub if the belly is lost.
+
+The belly's log prints `GitHub token loaded` at boot, `N open pull request(s)` after each refresh, `Merged #N en owner/repo` after a merge, and a short reason when GitHub refuses something. It never prints the token.
 
 ## Logs
 
