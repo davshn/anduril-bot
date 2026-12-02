@@ -28,6 +28,7 @@ It is **open source** firmware, released under the [MIT](#license) license, and 
   - [4. Join belly and head](#4-join-belly-and-head)
 - [Room light](#room-light)
 - [TV](#tv)
+- [Music mode](#music-mode)
 - [GitHub tab](#github-tab)
 - [Logs](#logs)
 - [Wake word "Anduril" (test)](#wake-word-anduril-test)
@@ -54,6 +55,7 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 - **She runs the room light.** "Apaga la luz", "pon la luz roja", "baja el brillo": the belly tells the head, and the head sends the command to your Bluetooth bulbs. See [Room light](#room-light).
 - **She shows your pull requests.** The belly's screen has tabs: her face, and GitHub, with your open pull requests and their CI. From the touchscreen you can open one, see its checks and comments, and merge it after a confirmation. By voice, "¿cómo van mis PRs?" gets a summary. See [GitHub tab](#github-tab).
 - **She runs the TV.** "Apaga el televisor", "sube el volumen", "abre YouTube", "pon el HDMI 2": the belly talks to your LG webOS TV on the home network. See [TV](#tv).
+- **She plays songs with their lyrics.** "Pon Despacito": the song plays on the TV and the head shows the line being sung instead of her face. See [Music mode](#music-mode).
 
 ### What she will do
 
@@ -308,6 +310,8 @@ The belly sends a line whenever this changes and every five seconds anyway. Afte
 
 The belly also sends the emotion its own screen shows, which the voice server picks for each answer, and the head shows Anduril's matching face. The mapping from emotions to faces is in the [head's README](../head/README.md#uart-link).
 
+While a song she put on plays, the head shows its lyrics instead of her face (see [Music mode](#music-mode)).
+
 #### Check it
 
 With both boards wired and powered, on the head's cube:
@@ -421,6 +425,41 @@ The TV's own launch request with a video id opens YouTube but does not play the 
 - **The home network must allow it.** The belly finds the TV with SSDP (UDP 1900), controls it on TCP 3001 (or 3000), and wakes it with a broadcast to UDP 9.
 
 The belly's log prints `WebOsTv: TV …` at boot, `… LG webOS TV(s) on the network` after each search, `Waiting for the owner to accept on the TV` while pairing, and any error the TV returns.
+
+## Music mode
+
+Ask Anduril for a song and she plays it on the TV through YouTube while the head shows its lyrics, line by line, in time with the song. She knows which song it is because she put it on herself: nothing listens to the music.
+
+- "Pon Despacito", "pon La Bicicleta de Shakira": that song.
+- "Pon música de Carlos Vives": a song by that artist.
+- "Quita la letra": the song goes on and Anduril's face comes back.
+- "Para la música": the video stops and Anduril's face comes back.
+
+It needs everything [YouTube videos](#youtube-videos) needs, plus the server's `play_song` plugin (see [Songs with lyrics](../server/README.md#songs-with-lyrics)) and both boards updated. The server finds the song on YouTube and its time-synced lyrics on [LRCLIB](https://lrclib.net), picks the video whose length matches the lyrics, gives the lyrics to the belly, and the belly casts the video. While it plays, the belly keeps the remote-control session it cast with: YouTube tells it when the video plays, pauses, jumps, buffers, shows an ad or changes, and the belly asks where the song is every five seconds. It sends the head the line being sung, 0.3 seconds early so you read it as it is sung.
+
+What the head shows:
+
+| On the TV                                             | Head                                       |
+| ----------------------------------------------------- | ------------------------------------------ |
+| YouTube is still opening the song                     | Anduril                                    |
+| Before the first line, between lines, during an ad    | A floating music note                      |
+| A line is sung                                        | That line, without Anduril                 |
+| Paused                                                | The same line, still                       |
+| The song ends, another video starts, YouTube closes   | Anduril again                              |
+
+The blue and green dots still show while she listens and speaks, and you can talk to her during the song; the lyrics stay. A line too long for four rows of large letters shows in smaller ones.
+
+### Limits
+
+- **Only songs she puts on.** A video you pick with the remote, or the next one YouTube's autoplay starts when the song ends, plays without lyrics.
+- **Only songs with time-synced lyrics on LRCLIB.** Without them the song plays anyway, the head keeps Anduril's face, and she tells you there are none. Plain lyrics are never shown, because nothing keeps them in step.
+- **The video must be the song.** The server prefers the video whose length matches the lyrics, but a music video with a long intro or a different cut can still drift; the official audio usually matches.
+- **Ads were not tested.** The owner's account has YouTube Premium. With an ad the head should show the note and pick the song up where it was; ads are not counted as part of the song.
+- **"Para la música" is not tested on the TV yet.** It asks YouTube to stop the video through the same remote-control session.
+- **The lyrics stay private and out of the repository.** The belly keeps them in memory for that song only, and neither the server nor the belly logs them or tells Claude what they say.
+- **Google's remote-control API is undocumented**, as for [YouTube videos](#youtube-videos): a change on Google's side can break the sync.
+
+The belly's log prints `Lyrics armed: N lines` when the server sends them, `Following the song for its lyrics` after the cast, `Head: lyrics line` or `note` as the view changes (never the text), and `Song over: the head shows Anduril again` at the end. The head's log prints `belly says lyrics on`, `between lines` or `off`.
 
 ## GitHub tab
 
@@ -584,9 +623,9 @@ python -m unittest discover -s server/tests -v
 
 The head's animation tests, its art pipeline, and a way to render the animation to a video without the hardware are in [`head/README.md`](../head/README.md).
 
-- `head/`: the head's firmware. `main/anduril.c` composes each frame from the layers in `main/anduril.bin`; `main/link_proto.c` parses the belly's lines and `main/head_link.c` reads them from UART1; `main/main.c` drives the panel; `main/fastcon.c` encodes the bulbs' frames and `main/light.c` sends them over Bluetooth.
+- `head/`: the head's firmware. `main/anduril.c` composes each frame from the layers in `main/anduril.bin`; `main/link_proto.c` parses the belly's lines and `main/head_link.c` reads them from UART1; `main/main.c` drives the panel; `main/fastcon.c` encodes the bulbs' frames and `main/light.c` sends them over Bluetooth; `main/lyrics_view.c` draws the lyrics with the font in `main/lyrics_font.bin`, which `tools/make-lyrics-font.py` packs.
 - `head/art/` and `head/tools/make-anduril.py`: Anduril's two drawings and the script that turns them into `anduril.bin`.
-- `main/narsil/`: the belly's side of the head link, and the room light (`light_protocol.cc` turns a request into head link lines; `head_light.cc` offers the MCP tools).
+- `main/narsil/`: the belly's side of the head link, the room light (`light_protocol.cc` turns a request into head link lines; `head_light.cc` offers the MCP tools), and the TV (`webos_tv.cc`), with YouTube casting in `youtube_lounge.cc` and the song's lyrics timeline in `lyrics.cc`.
 - `main/boards/waveshare/esp32-p4-wifi6-touch-lcd/narsil.json`: the belly's build variants.
 - `scripts/narsil_wake_word.py`: the "Anduril" wake word images.
 - `server/`: the voice server's deploy, its Claude provider, and its tests.

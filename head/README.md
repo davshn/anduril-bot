@@ -1,6 +1,6 @@
 # Anduril head
 
-Firmware for the ESP32-S3-LCD-1.3-C (ST7789, 240 × 240, under the prism cube). It shows Anduril, Narsil's earth-serpent sister, animated on a pure black background and mirrored for the prism: her face floats up and down, she blinks (every third blink is a double blink), and the two amber gems on her hood pulse. A red alignment square shows in a corner over the animation for the first ten seconds after boot and for ten seconds after each press of the BOOT button, which also brings a dimmed head back to full brightness. Over the UART link she makes the same face the belly shows (happy, sad, angry, surprised, thinking, loving, sleepy or neutral), the belly adds a dot above her while it listens or speaks, and the head dims when the belly goes quiet. The head also sends the belly's room-light commands to the Bluetooth bulbs (see [Room light](#room-light)).
+Firmware for the ESP32-S3-LCD-1.3-C (ST7789, 240 × 240, under the prism cube). It shows Anduril, Narsil's earth-serpent sister, animated on a pure black background and mirrored for the prism: her face floats up and down, she blinks (every third blink is a double blink), and the two amber gems on her hood pulse. A red alignment square shows in a corner over the animation for the first ten seconds after boot and for ten seconds after each press of the BOOT button, which also brings a dimmed head back to full brightness. Over the UART link she makes the same face the belly shows (happy, sad, angry, surprised, thinking, loving, sleepy or neutral), the belly adds a dot above her while it listens or speaks, and the head dims when the belly goes quiet. The head also sends the belly's room-light commands to the Bluetooth bulbs (see [Room light](#room-light)). While a song Andúril put on the TV plays, the head shows its lyrics instead of her face (see [Lyrics](#lyrics)).
 
 Build, flash, wiring and checks are in the repository [README](../.github/README.md).
 
@@ -15,8 +15,10 @@ Build, flash, wiring and checks are in the repository [README](../.github/README
 | `$N1,E,<emotion>*`      | The emotion the belly shows: 1-15 characters of `a-z`, `0-9` and `_`      |
 | `$N1,H*1B`              | Sent by the head once at boot, so the belly answers at once                |
 | `$N1,L,<command>*`      | A room-light command: `on`, `off`, `bri,<0-100>`, `rgb,<rrggbb>` or `white,<0-255>,<0-255>` |
+| `$N1,Y,<seq>,<k><n>,<text>*` | Part `k` of the `n` parts (1-4) of lyric view `seq` (`0-9`, `a-z`): up to 50 bytes of UTF-8, commas included. One empty part is the music note |
+| `$N1,Y,off*`            | No lyrics: Anduril's face again                                            |
 
-Lines longer than 64 bytes, with a wrong checksum, another version, or a pose, stage, voice, emotion or light command outside these rules are ignored. A `\r` before the `\n` is accepted. The head reads the link between animation frames, draws the voice dot on every frame, and dims to 20 % after 15 seconds without a valid line.
+Lines longer than 64 bytes, with a wrong checksum, another version, or a pose, stage, voice, emotion or light command outside these rules are ignored. A `\r` before the `\n` is accepted. A lyric view shows once all its parts arrived; the belly repeats it every 5 seconds, so a lost part comes again. The head reads the link between animation frames, draws the voice dot on every frame, and dims to 20 % after 15 seconds without a valid line.
 
 The emotion is the one the belly's display shows: the voice server picks it for each answer, and the belly shows it as an emoji. The head maps it onto one of Anduril's eight faces; an emotion it does not know shows the neutral face:
 
@@ -43,6 +45,18 @@ The parser runs on the PC too, in `scripts/tests/test_narsil_head_link.py` with 
 docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
   python3 -m unittest discover -s scripts/tests -p test_narsil_head_link.py -v
 ```
+
+## Lyrics
+
+When the owner asks Andúril for a song, the server casts it to the TV and hands the belly its time-synced lyrics; the belly follows the song and sends the head the line being sung (see the [repository README](../.github/README.md#music-mode)). While it does, the head draws no face: `lyrics_view.c` word-wraps the line and centers it on black between the voice dot and the bottom rows the cube does not show (rows 34-195), in Noto Sans at 30 px if it fits in four rows, or else at 20 px in up to five, cutting what is left with "...". Between lines, during an ad and before the first line it draws a floating amber music note. The voice dot stays, so the owner sees when Andúril listens. The face comes back with `$N1,Y,off`, and also when the belly goes quiet for 15 seconds.
+
+`main/lyrics_font.bin` holds the printable ASCII and Latin-1 glyphs of Noto Sans at 30 and 20 px, 4 bits per pixel, about 48 KB. `tools/make-lyrics-font.py` packs it from the LVGL fonts of the [78/noto-fonts](https://github.com/78/noto-fonts) component the belly already uses, so it needs `managed_components/`, which a belly build fetches. From the repository root:
+
+```powershell
+docker run --rm -v ${PWD}:/project -w /project python:3.12-slim python3 head/tools/make-lyrics-font.py
+```
+
+Characters outside it, such as emoji, are left out; the server already turns typographic quotes and dashes into ASCII.
 
 ## Room light
 
@@ -77,6 +91,7 @@ The prism cube reflects the screen, and black reflects nothing, so black is tran
 ## Art and licenses
 
 - The code in this folder is MIT, like the rest of the repository.
+- `main/lyrics_font.bin` is drawn from [Noto Sans](https://fonts.google.com/noto/specimen/Noto+Sans), under the [SIL Open Font License 1.1](https://openfontlicense.org), through the Apache-2.0 [78/noto-fonts](https://github.com/78/noto-fonts) component.
 - The images in `art/` were generated with Google Gemini. The first version of her face was made using the art of [davshn/narsil-pet](https://github.com/davshn/narsil-pet) as a style reference. The faces in this folder were then made in one Gemini chat from that first face, which is in this folder's git history as `anduril-open.png`:
   - `anduril-happy.png`, `-sad`, `-angry`, `-surprised`, `-thinking`, `-loving` and `-sleepy`: one prompt each, "Edit this image. Change ONLY the facial expression to: …", asking to keep the character, framing, size, position, hood, gems, colors and the pure black background, and to start again from the first face each time.
   - `anduril-neutral.png`: the first face redrawn with the same framing as the expressions, so switching faces does not move her hood.
@@ -96,11 +111,16 @@ docker run --rm -v ${PWD}:/project -w /project -e HOME=/tmp `
 
 ## Tests and preview
 
-The animation code is tested on the computer, from the repository root. The tests also load the committed `main/anduril.bin`, so run them after regenerating it:
+The animation and lyrics code is tested on the computer, from the repository root. The tests also load the committed `main/anduril.bin` and `main/lyrics_font.bin`, so run them after regenerating either:
 
 ```powershell
 docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
   sh -c "gcc -std=c11 -Wall -Wextra -Werror -Ihead/main -o /tmp/t head/tools/test_anduril.c head/main/anduril.c -lm && /tmp/t head/main/anduril.bin"
+```
+
+```powershell
+docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
+  sh -c "gcc -std=c11 -Wall -Wextra -Werror -Ihead/main -o /tmp/t head/tools/test_lyrics.c head/main/lyrics_view.c head/main/anduril.c -lm && /tmp/t head/main/lyrics_font.bin"
 ```
 
 To watch the animation without the hardware, render it with the head's own code and turn the frames into a video with ffmpeg. An emotion after the frame rate, such as `13 25 happy`, renders that face:

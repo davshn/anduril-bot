@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "device_state.h"
 
@@ -11,6 +12,20 @@ std::string HeadLine(const std::string& body);
 std::string HeadPoseLine(const char* pose, int stage);
 std::string HeadVoiceLine(const char* voice);
 std::string HeadEmotionLine(const char* emotion);
+
+// Bytes of lyric text per line: a line holds 64 bytes before its '\n'.
+inline constexpr size_t kHeadLyricPart = 50;
+inline constexpr int kHeadLyricMaxParts = 4;
+
+// "N1,Y,off": the head shows Anduril's face again.
+std::string HeadLyricsOffLine();
+// The lines that show `text` on the head as view `seq` (0-9, a-z): "N1,Y,<seq>,<k><n>,<part>"
+// for part k of n, as full as the link allows and never cut inside a UTF-8 character; the
+// head joins the parts as they are. An empty `text` is one empty part: a music note. '$'
+// becomes 'S', since it starts a line.
+std::vector<std::string> HeadLyricLines(char seq, const std::string& text);
+// The view number after `seq`: 0-9, then a-z, then 0 again.
+char HeadNextLyricSeq(char seq);
 
 const char* HeadPoseForState(DeviceState state, const char* base_pose);
 const char* HeadVoiceForState(DeviceState state);

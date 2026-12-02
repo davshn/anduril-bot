@@ -1,0 +1,408 @@
+import asyncio
+import importlib.util
+import json
+import sys
+import types
+import unittest
+from pathlib import Path
+
+PROVIDERS = Path(__file__).resolve().parents[1] / "providers" / "youtube"
+API_KEY = "AIza-EXAMPLE-not-a-real-key"
+
+# Made-up lyrics: never real song text in tests or fixtures.
+FAKE_LRC = "\n".join(
+    [
+        "[ar: Banda Inventada]",
+        "[ti: Canción de Prueba]",
+        "[00:01.50]",
+        "[00:02.00]Primera línea de prueba",
+        "[00:05.25][01:05.25]Coro que se repite, ñandú",
+        "[00:09.123]Tercera línea “con comillas” – y guion…",
+        "[00:12]",
+    ]
+)
+
+SEARCH = {
+    "items": [
+        {
+            "id": {"kind": "youtube#video", "videoId": "vidLongIntro"},
+            "snippet": {"title": "Banda Inventada - Canción de Prueba (Official Video) [4K]", "channelTitle": "BandaInventadaVEVO", "channelId": "UCa"},
+        },
+        {
+            "id": {"kind": "youtube#video", "videoId": "vidAudio001"},
+            "snippet": {"title": "Canción de Prueba", "channelTitle": "Banda Inventada - Topic", "channelId": "UCb"},
+        },
+    ]
+}
+DETAILS = {
+    "items": [
+        {"id": "vidLongIntro", "contentDetails": {"duration": "PT4M41S"}},
+        {"id": "vidAudio001", "contentDetails": {"duration": "PT3M49S"}},
+    ]
+}
+
+
+def lrclib_entry(entry_id, duration, synced=FAKE_LRC):
+    return {"id": entry_id, "trackName": "Canción de Prueba", "artistName": "Banda Inventada", "duration": duration, "syncedLyrics": synced, "plainLyrics": "x"}
+
+
+class FakeLogger:
+    def __init__(self):
+        self.records = []
+
+    def bind(self, **_):
+        return self
+
+    def info(self, message):
+        self.records.append(("info", message))
+
+    def error(self, message):
+        self.records.append(("error", message))
+
+
+class HTTPError(Exception):
+    pass
+
+
+class Timeout:
+    def __init__(self, timeout, connect=None):
+        self.timeout = timeout
+        self.connect = connect
+
+
+class FakeResponse:
+    def __init__(self, status_code, payload):
+        self.status_code = status_code
+        self._payload = payload
+
+    def json(self):
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+
+class FakeClient:
+    calls = []
+    routes = {}
+
+    def __init__(self, timeout=None):
+        self.timeout = timeout
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *_):
+        return False
+
+    async def get(self, url, params=None, headers=None, timeout=None):
+        FakeClient.calls.append({"url": url, "params": params or {}, "headers": headers or {}, "timeout": timeout})
+        route = FakeClient.routes.get(url)
+        if route is None:
+            return FakeResponse(404, {})
+        if isinstance(route, Exception):
+            raise route
+        return route(params or {}) if callable(route) else route
+
+
+class Action:
+    REQLLM = "REQLLM"
+
+
+class ActionResponse:
+    def __init__(self, action, result=None, response=None):
+        self.action = action
+        self.result = result
+        self.response = response
+
+
+class FakeMcpClient:
+    def __init__(self, tools):
+        self.tools = set(tools)
+
+    def has_tool(self, name):
+        return name in self.tools
+
+
+DEVICE_CALLS = []
+DEVICE_ERRORS = {}
+
+
+async def fake_call_mcp_tool(conn, client, tool, args, timeout=30):
+    DEVICE_CALLS.append((tool, json.loads(args), timeout))
+    if tool in DEVICE_ERRORS:
+        raise DEVICE_ERRORS[tool]
+    return "true"
+
+
+LOGGER = FakeLogger()
+REGISTERED = {}
+
+
+def load(name, path):
+    spec = importlib.util.spec_from_file_location(name, path)
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def load_plugin():
+    httpx = types.ModuleType("httpx")
+    httpx.AsyncClient = FakeClient
+    httpx.HTTPError = HTTPError
+    httpx.Timeout = Timeout
+    logger_module = types.ModuleType("config.logger")
+    logger_module.setup_logging = lambda: LOGGER
+    register = types.ModuleType("plugins_func.register")
+    register.Action = Action
+    register.ActionResponse = ActionResponse
+    register.ToolType = types.SimpleNamespace(SYSTEM_CTL="SYSTEM_CTL")
+
+    def register_function(name, desc, kind):
+        def decorator(func):
+            REGISTERED[name] = (desc, kind, func)
+            return func
+
+        return decorator
+
+    register.register_function = register_function
+    mcp_handler = types.ModuleType("core.providers.tools.device_mcp.mcp_handler")
+    mcp_handler.call_mcp_tool = fake_call_mcp_tool
+    for name in ("config", "plugins_func", "plugins_func.functions", "core", "core.providers", "core.providers.tools", "core.providers.tools.device_mcp"):
+        sys.modules.setdefault(name, types.ModuleType(name))
+    sys.modules["httpx"] = httpx
+    sys.modules["config.logger"] = logger_module
+    sys.modules["plugins_func.register"] = register
+    sys.modules["core.providers.tools.device_mcp.mcp_handler"] = mcp_handler
+    load("plugins_func.functions.search_youtube", PROVIDERS / "search_youtube.py")
+    return load("play_song_plugin", PROVIDERS / "play_song.py")
+
+
+plugin = load_plugin()
+YOUTUBE_SEARCH = "https://www.googleapis.com/youtube/v3/search"
+YOUTUBE_VIDEOS = "https://www.googleapis.com/youtube/v3/videos"
+LRCLIB_GET = "https://lrclib.net/api/get"
+LRCLIB_SEARCH = "https://lrclib.net/api/search"
+
+
+def conn(tools=("self_tv_lyrics", "self_tv_control"), config=None):
+    return types.SimpleNamespace(
+        config={"plugins": {"search_youtube": {"api_key": API_KEY} if config is None else config}},
+        mcp_client=FakeMcpClient(tools),
+    )
+
+
+def run(connection=None, query="pon canción de prueba", **kwargs):
+    return asyncio.run(plugin.play_song(connection or conn(), query=query, **kwargs))
+
+
+def calls_to(url):
+    return [c for c in FakeClient.calls if c["url"] == url]
+
+
+class CleanTitleTest(unittest.TestCase):
+    def test_artist_dash_track_with_noise(self):
+        cases = {
+            ("Banda Inventada - Canción de Prueba (Official Video) [4K]", "X"): ("Banda Inventada", "Canción de Prueba"),
+            ("Banda Inventada – Otra Canción (Video Oficial)", "X"): ("Banda Inventada", "Otra Canción"),
+            ("Banda Inventada - Tema ft. Otro Artista (Lyric Video)", "X"): ("Banda Inventada", "Tema"),
+            ("Banda Inventada feat. Otro - Tema (Audio)", "X"): ("Banda Inventada", "Tema"),
+            ("Banda Inventada - Tema (Remix) | Estreno 2026 #musica", "X"): ("Banda Inventada", "Tema (Remix)"),
+            ("Banda Inventada - Tema (feat. Otro) 【MV】", "X"): ("Banda Inventada", "Tema"),
+        }
+        for (title, channel), expected in cases.items():
+            with self.subTest(title=title):
+                self.assertEqual(plugin.clean_title(title, channel), expected)
+
+    def test_title_without_artist_uses_the_channel(self):
+        self.assertEqual(plugin.clean_title("Canción de Prueba", "Banda Inventada - Topic"), ("Banda Inventada", "Canción de Prueba"))
+        self.assertEqual(plugin.clean_title("Canción de Prueba (Audio Oficial)", "BandaInventadaVEVO"), ("BandaInventada", "Canción de Prueba"))
+        self.assertEqual(plugin.clean_title("", ""), ("", ""))
+
+
+class LrcTest(unittest.TestCase):
+    def test_parses_tags_fractions_repeats_and_blank_lines(self):
+        self.assertEqual(
+            plugin.parse_lrc(FAKE_LRC),
+            [
+                (1500, ""),
+                (2000, "Primera línea de prueba"),
+                (5250, "Coro que se repite, ñandú"),
+                (9123, "Tercera línea “con comillas” – y guion…"),
+                (12000, ""),
+                (65250, "Coro que se repite, ñandú"),
+            ],
+        )
+
+    def test_offset_moves_lines_earlier_and_never_below_zero(self):
+        self.assertEqual(plugin.parse_lrc("[offset:+500]\n[00:00.20]a\n[00:03.00]b"), [(0, "a"), (2500, "b")])
+        self.assertEqual(plugin.parse_lrc("[offset:-250]\n[00:01.00]a"), [(1250, "a")])
+
+    def test_ignores_text_without_time_tags(self):
+        self.assertEqual(plugin.parse_lrc("sin tiempo\n[length: 03:00]\n[xx:yy]nada"), [])
+
+    def test_iso_durations(self):
+        self.assertEqual(plugin.parse_iso_duration("PT4M41S"), 281)
+        self.assertEqual(plugin.parse_iso_duration("PT1H2M3S"), 3723)
+        self.assertEqual(plugin.parse_iso_duration("PT59S"), 59)
+        self.assertIsNone(plugin.parse_iso_duration("P"))
+        self.assertIsNone(plugin.parse_iso_duration(None))
+
+
+class CompactTest(unittest.TestCase):
+    def test_format_typography_and_repeats(self):
+        lines = [(0, "a\tb\x07c"), (100, "Tercera “con comillas” – y guion…"), (200, "x"), (300, "x"), (400, "")]
+        self.assertEqual(plugin.compact_lyrics(lines), '0\ta b c\n100\tTercera "con comillas" - y guion...\n200\tx\n400\t\n')
+
+    def test_long_lines_are_cut_on_a_character_boundary(self):
+        text = "ñ" * 100
+        row = plugin.compact_lyrics([(0, text)])
+        line = row.split("\t", 1)[1].rstrip("\n")
+        self.assertLessEqual(len(line.encode("utf-8")), plugin.MAX_LINE_BYTES)
+        self.assertEqual(line, "ñ" * (plugin.MAX_LINE_BYTES // 2))
+
+    def test_payload_and_line_count_are_bounded(self):
+        many = [(i * 10, f"línea {i}") for i in range(1000)]
+        rows = plugin.compact_lyrics(many).splitlines()
+        self.assertEqual(len(rows), plugin.MAX_LINES)
+        big = [(i, f"{i:04d}" + "x" * 100) for i in range(1000)]
+        self.assertLessEqual(len(plugin.compact_lyrics(big).encode("utf-8")), plugin.MAX_PAYLOAD_BYTES)
+
+
+class ChooseTest(unittest.TestCase):
+    videos = [{"id": "a", "duration": 281.0}, {"id": "b", "duration": 229.0}]
+
+    def test_prefers_the_video_whose_length_matches_the_lyrics(self):
+        video, entry = plugin.choose(self.videos, [{"duration": 228.5}])
+        self.assertEqual((video["id"], entry["duration"]), ("b", 228.5))
+        video, entry = plugin.choose(self.videos, [{"duration": 228.5}, {"duration": 282.0}])
+        self.assertEqual((video["id"], entry["duration"]), ("a", 282.0))
+
+    def test_loose_match_then_no_lyrics(self):
+        video, entry = plugin.choose(self.videos, [{"duration": 232.5}])
+        self.assertEqual((video["id"], entry["duration"]), ("b", 232.5))
+        video, entry = plugin.choose(self.videos, [{"duration": 200.0}])
+        self.assertEqual((video["id"], entry), ("a", None))
+        self.assertEqual(plugin.choose([], []), (None, None))
+
+
+class PlaySongTest(unittest.TestCase):
+    def setUp(self):
+        LOGGER.records.clear()
+        DEVICE_CALLS.clear()
+        DEVICE_ERRORS.clear()
+        FakeClient.calls = []
+        FakeClient.routes = {
+            YOUTUBE_SEARCH: FakeResponse(200, SEARCH),
+            YOUTUBE_VIDEOS: FakeResponse(200, DETAILS),
+            LRCLIB_GET: FakeResponse(404, {"code": 404}),
+            LRCLIB_SEARCH: FakeResponse(200, [lrclib_entry(7, 229.0)]),
+        }
+
+    def test_registers_a_server_function(self):
+        desc, kind, _ = REGISTERED["play_song"]
+        self.assertEqual(kind, "SYSTEM_CTL")
+        self.assertEqual(desc["function"]["name"], "play_song")
+        self.assertEqual(desc["function"]["parameters"]["required"], ["query"])
+        self.assertIn("never returns the lyrics", desc["function"]["description"])
+
+    def test_plays_the_matching_video_and_loads_its_lyrics_first(self):
+        result = run(artist="Banda Inventada", track="Canción de Prueba")
+        search = calls_to(YOUTUBE_SEARCH)[0]
+        self.assertEqual(search["params"]["q"], "Banda Inventada Canción de Prueba")
+        self.assertEqual(search["params"]["videoCategoryId"], "10")
+        self.assertEqual(search["headers"]["X-Goog-Api-Key"], API_KEY)
+        self.assertEqual(calls_to(YOUTUBE_VIDEOS)[0]["params"]["id"], "vidLongIntro,vidAudio001")
+        get = calls_to(LRCLIB_GET)[0]
+        self.assertEqual(get["params"], {"artist_name": "Banda Inventada", "track_name": "Canción de Prueba", "duration": 281})
+        self.assertIn("anduril-bot", get["headers"]["User-Agent"])
+        self.assertEqual([c[0] for c in DEVICE_CALLS], ["self_tv_lyrics", "self_tv_control"])
+        lyrics_call = DEVICE_CALLS[0][1]
+        self.assertEqual(lyrics_call["action"], "load")
+        self.assertEqual(lyrics_call["video_id"], "vidAudio001")
+        self.assertTrue(lyrics_call["lines"].startswith("1500\t\n2000\tPrimera línea de prueba\n"))
+        self.assertEqual(DEVICE_CALLS[1][1], {"action": "play_youtube", "value": "vidAudio001"})
+        answer = json.loads(result.result)
+        self.assertEqual((answer["video_id"], answer["lyrics"]), ("vidAudio001", "synced"))
+        self.assertNotIn("Primera", result.result)
+
+    def test_get_without_synced_lyrics_falls_back_to_search(self):
+        FakeClient.routes[LRCLIB_GET] = FakeResponse(200, lrclib_entry(1, 281.0, synced=None))
+        FakeClient.routes[LRCLIB_SEARCH] = FakeResponse(200, [lrclib_entry(2, 280.4)])
+        answer = json.loads(run().result)
+        self.assertEqual((answer["video_id"], answer["lyrics"]), ("vidLongIntro", "synced"))
+        self.assertEqual(calls_to(LRCLIB_GET)[0]["params"]["track_name"], "Canción de Prueba")
+        self.assertEqual(len(calls_to(LRCLIB_SEARCH)), 1)
+
+    def test_no_synced_lyrics_plays_and_turns_the_head_lyrics_off(self):
+        FakeClient.routes[LRCLIB_SEARCH] = FakeResponse(200, [])
+        answer = json.loads(run().result)
+        self.assertEqual((answer["video_id"], answer["lyrics"]), ("vidLongIntro", "none"))
+        self.assertEqual(DEVICE_CALLS[0][1], {"action": "off"})
+        self.assertEqual(len(calls_to(LRCLIB_SEARCH)), 2)
+
+    def test_without_lyrics_skips_lrclib(self):
+        answer = json.loads(run(lyrics="false").result)
+        self.assertEqual(answer["lyrics"], "off")
+        self.assertEqual([c for c in FakeClient.calls if "lrclib" in c["url"]], [])
+        self.assertEqual(DEVICE_CALLS[0][1], {"action": "off"})
+
+    def test_lrclib_failure_still_plays(self):
+        FakeClient.routes[LRCLIB_GET] = HTTPError("down")
+        FakeClient.routes[LRCLIB_SEARCH] = HTTPError("down")
+        answer = json.loads(run(artist="Banda Inventada", track="Canción de Prueba").result)
+        self.assertEqual(answer["lyrics"], "none")
+        self.assertEqual(DEVICE_CALLS[-1][0], "self_tv_control")
+
+    def test_each_lrclib_request_waits_only_for_the_budget_left(self):
+        clock = [1000.0]
+        real_time = plugin.time
+
+        def slow_get(params):
+            clock[0] += 6.0
+            return FakeResponse(404, {"code": 404})
+
+        FakeClient.routes[LRCLIB_GET] = slow_get
+        FakeClient.routes[LRCLIB_SEARCH] = FakeResponse(200, [])
+        plugin.time = types.SimpleNamespace(monotonic=lambda: clock[0])
+        try:
+            run(artist="Banda Inventada", track="Canción de Prueba")
+        finally:
+            plugin.time = real_time
+        lrclib = [c for c in FakeClient.calls if "lrclib" in c["url"]]
+        self.assertEqual(lrclib[0]["timeout"], plugin.LRCLIB_TIMEOUT)
+        self.assertEqual([c["timeout"] for c in lrclib[1:]], [plugin.LRCLIB_BUDGET - 6.0] * (len(lrclib) - 1))
+        self.assertGreater(len(lrclib), 1)
+
+    def test_old_belly_without_the_lyrics_tool_still_plays(self):
+        answer = json.loads(run(conn(tools=("self_tv_control",))).result)
+        self.assertEqual(answer["lyrics"], "none")
+        self.assertIn("cannot show lyrics", answer["note"])
+        self.assertEqual([c[0] for c in DEVICE_CALLS], ["self_tv_control"])
+
+    def test_tv_failures_are_explained(self):
+        DEVICE_ERRORS["self_tv_control"] = TimeoutError("late")
+        self.assertIn("did not start the song", run().result)
+        DEVICE_ERRORS.clear()
+        self.assertIn("no self.tv.control", run(conn(tools=())).result)
+
+    def test_missing_key_query_or_results(self):
+        self.assertIn("No YouTube API key", run(conn(config={})).result)
+        self.assertEqual(run(query="  ").result, "Say which song to play.")
+        self.assertEqual(FakeClient.calls, [])
+        FakeClient.routes[YOUTUBE_SEARCH] = FakeResponse(200, {"items": []})
+        self.assertEqual(run(query="nada").result, 'No song found on YouTube for "nada".')
+        FakeClient.routes[YOUTUBE_SEARCH] = FakeResponse(403, {"error": {"errors": [{"reason": "quotaExceeded"}]}})
+        self.assertIn("quota is used up", run().result)
+        self.assertEqual(DEVICE_CALLS, [])
+
+    def test_logs_never_carry_the_query_title_or_lyrics(self):
+        run(artist="Banda Inventada", track="Canción de Prueba")
+        text = " ".join(message for _, message in LOGGER.records)
+        for secret in (API_KEY, "Banda", "Canción", "Primera", "vidAudio001"):
+            self.assertNotIn(secret, text)
+        self.assertIn("lyrics synced", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

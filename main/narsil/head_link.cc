@@ -33,12 +33,37 @@ std::string emotion = "neutral";
 std::mutex light_mutex;
 std::deque<std::string> light_lines;
 
+struct Lyrics {
+    HeadLyricsView view = HeadLyricsView::kOff;
+    std::string text;
+    bool operator!=(const Lyrics& other) const { return view != other.view || text != other.text; }
+};
+
+std::mutex lyrics_mutex;
+Lyrics lyrics;
+
 std::string CurrentEmotion() {
     std::lock_guard<std::mutex> lock(emotion_mutex);
     return emotion;
 }
 
+Lyrics CurrentLyrics() {
+    std::lock_guard<std::mutex> lock(lyrics_mutex);
+    return lyrics;
+}
+
 void Send(const std::string& line) { uart_write_bytes(kUart, line.data(), line.size()); }
+
+void SendLyrics(const Lyrics& shown, char seq) {
+    if (shown.view == HeadLyricsView::kOff) {
+        Send(HeadLyricsOffLine());
+        return;
+    }
+    for (const std::string& line :
+         HeadLyricLines(seq, shown.view == HeadLyricsView::kLine ? shown.text : "")) {
+        Send(line);
+    }
+}
 
 void SendLightLines() {
     std::deque<std::string> pending;
@@ -57,6 +82,8 @@ void HeadLinkTask(void*) {
     std::string sent_pose;
     std::string sent_voice;
     std::string sent_emotion;
+    Lyrics sent_lyrics;
+    char lyrics_seq = '0';
     TickType_t last_sent = 0;
     bool send_now = true;
     while (true) {
@@ -75,9 +102,20 @@ void HeadLinkTask(void*) {
         const char* pose = HeadPoseForState(state, kBasePose);
         const char* voice = HeadVoiceForState(state);
         std::string face = HeadEmotionToSend(CurrentEmotion().c_str());
+        Lyrics shown = CurrentLyrics();
         TickType_t now = xTaskGetTickCount();
+        if (shown != sent_lyrics) {
+            lyrics_seq = HeadNextLyricSeq(lyrics_seq);
+            ESP_LOGI(TAG, "Head: lyrics %s",
+                     shown.view == HeadLyricsView::kOff    ? "off"
+                     : shown.view == HeadLyricsView::kNote ? "note"
+                                                           : "line");
+            SendLyrics(shown, lyrics_seq);
+            sent_lyrics = shown;
+        }
         if (send_now || sent_pose != pose || sent_voice != voice || sent_emotion != face ||
             now - last_sent >= kRepeatPeriod) {
+            SendLyrics(sent_lyrics, lyrics_seq);
             if (sent_pose != pose || sent_voice != voice || sent_emotion != face) {
                 ESP_LOGI(TAG, "Head: pose %s, voice %s, emotion %s", pose, voice, face.c_str());
             }
@@ -109,6 +147,12 @@ bool HeadLinkSendLight(const std::string& body) {
     }
     light_lines.push_back(body);
     return true;
+}
+
+void HeadLinkShowLyrics(HeadLyricsView view, const std::string& text) {
+    std::lock_guard<std::mutex> lock(lyrics_mutex);
+    lyrics.view = view;
+    lyrics.text = view == HeadLyricsView::kLine ? text : "";
 }
 
 void StartHeadLink() {
