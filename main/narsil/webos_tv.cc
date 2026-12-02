@@ -961,7 +961,7 @@ bool OpenLounge(bool launch, std::string* token_out, lounge::BindSession* sessio
 
 #ifdef CONFIG_NARSIL_HEAD_LINK
 void StartMusic(const std::string& video_id, const std::string& token,
-                const lounge::BindSession& session);
+                const lounge::BindSession& session, bool cast);
 void StopMusic();
 #endif
 
@@ -989,7 +989,7 @@ void PlayYouTube(const Command& command, std::string* error) {
             }
             return;
         }
-        StartMusic(command.value, token, session);
+        StartMusic(command.value, token, session, false);
 #endif
         return;
     }
@@ -1012,7 +1012,7 @@ void PlayYouTube(const Command& command, std::string* error) {
     last_cast_id = command.value;
     last_cast_ms = esp_timer_get_time() / 1000;
 #ifdef CONFIG_NARSIL_HEAD_LINK
-    StartMusic(command.value, token, session);
+    StartMusic(command.value, token, session, true);
 #endif
 }
 
@@ -1939,9 +1939,10 @@ bool LaunchMusicTasks(uint32_t generation) {
 }
 
 // After a cast: follows the video if its lyrics are armed, and the videos YouTube plays after
-// it; casting any other video ends the lyrics.
+// it; casting any other video ends the lyrics. `cast` says whether this session sent setPlaylist
+// as its message 0; a session joined again for a video cast moments ago did not.
 void StartMusic(const std::string& video_id, const std::string& token,
-                const lounge::BindSession& session) {
+                const lounge::BindSession& session, bool cast) {
     uint32_t generation;
     {
         std::lock_guard<std::mutex> lock(music.mutex);
@@ -1954,7 +1955,7 @@ void StartMusic(const std::string& video_id, const std::string& token,
         music.token = token;
         music.bind = session;
         music.rid = 1;
-        music.ofs = track::FirstCommandOfs(true);
+        music.ofs = track::FirstCommandOfs(cast);
         music.healthy = false;
         music.rejoin_budget.NewSong();
         music.asked_ms = 0;

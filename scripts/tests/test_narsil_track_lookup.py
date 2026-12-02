@@ -572,7 +572,14 @@ class TrackLookupTest(unittest.TestCase):
             start = source.rindex(signature)
             return source[start:source.index("\n}\n", start)]
 
-        self.assertIn("music.ofs = track::FirstCommandOfs(true);", body("void StartMusic("))
+        self.assertIn("music.ofs = track::FirstCommandOfs(cast);", body("void StartMusic("))
+        # Only the session that sent setPlaylist counts as a cast; a recast joins a new one.
+        play = body("void PlayYouTube(")
+        guard = play[:play.index("if (!OpenLounge(true")]
+        self.assertIn("StartMusic(command.value, token, session, false);", guard)
+        self.assertNotIn("StartMusic(command.value, token, session, true);", guard)
+        self.assertLess(play.index("YouTube refused the video"),
+                        play.index("StartMusic(command.value, token, session, true);"))
         for signature in ("void RunMusicRejoin(", "void StartFollowOnly("):
             with self.subTest(function=signature):
                 self.assertIn("music.ofs = track::FirstCommandOfs(false);", body(signature))
@@ -580,12 +587,17 @@ class TrackLookupTest(unittest.TestCase):
         for signature in ("void StartMusic(", "void StartFollowOnly("):
             with self.subTest(function=signature):
                 self.assertIn("music.rejoin_budget.NewSong();", body(signature))
+                self.assertIn("music.healthy = false;", body(signature))
         # Only a session that showed the screen resets the backoff; an events 200 alone does not.
         self.assertNotRegex(body("void MusicPollTask("), r"\n\s+rejoins = 0;")
         self.assertIn("track::ShowsScreen(event.name)", body("void ApplyEventLocked("))
         rejoin = body("bool RejoinLounge(")
         self.assertIn("if (music.healthy)", rejoin)
         self.assertLess(rejoin.index("rejoin_budget.Take("), rejoin.index("Enqueue(Job{JobKind::kMusicRejoin"))
+        # A used-up budget ends the lyrics instead of trying again.
+        limit = rejoin[rejoin.index("if (!allowed)"):rejoin.index("Enqueue(Job{JobKind::kMusicRejoin")]
+        self.assertLess(limit.index("EndLyricsLost(generation);"), limit.index("return false;"))
+        self.assertIn("music.healthy = false;", rejoin)
 
 
 if __name__ == "__main__":

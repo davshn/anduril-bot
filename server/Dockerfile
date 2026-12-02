@@ -15,5 +15,6 @@ RUN sed -e '/{{local_address}}/d' -e '/{{weather_info}}/d' -e '/^About weather:/
     grep -q 'a song or music on the TV → play_song' narsil-prompt.txt && \
     grep -q '"Quita la letra" → self_tv_lyrics with action "off"' narsil-prompt.txt && \
     grep -q '→ self_tv_lyrics with action "follow"' narsil-prompt.txt && \
-    grep -q 'When play_song answers found false, tell the owner you did not find that song' narsil-prompt.txt &&     grep -q 'Call play_song once per turn' narsil-prompt.txt && \
+    grep -q 'When play_song answers found false, tell the owner you did not find that song' narsil-prompt.txt && \
+    grep -q 'Call play_song once per turn' narsil-prompt.txt && \
     grep -q '"Para la música" → self_tv_control with action "stop_youtube"' narsil-prompt.txt
