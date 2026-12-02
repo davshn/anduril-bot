@@ -2,7 +2,7 @@
 
 #include <string.h>
 
-#define MAX_FIELDS 4
+#define MAX_FIELDS 5
 
 const char *const LINK_POSE_NAMES[LINK_POSES] = {"parada", "trabajando", "necesita", "terminado", "error"};
 
@@ -57,6 +57,78 @@ static int hex_digit(char c)
     return -1;
 }
 
+static int parse_byte_dec(const char *text, int max)
+{
+    size_t len = strlen(text);
+    if (len == 0 || len > 3) {
+        return -1;
+    }
+    int value = 0;
+    for (size_t i = 0; i < len; i++) {
+        if (text[i] < '0' || text[i] > '9') {
+            return -1;
+        }
+        value = value * 10 + (text[i] - '0');
+    }
+    return value <= max ? value : -1;
+}
+
+static bool parse_rgb(const char *text, light_cmd_t *cmd)
+{
+    if (strlen(text) != 6) {
+        return false;
+    }
+    uint8_t channels[3];
+    for (int i = 0; i < 3; i++) {
+        int high = hex_digit(text[2 * i]);
+        int low = hex_digit(text[2 * i + 1]);
+        if (high < 0 || low < 0) {
+            return false;
+        }
+        channels[i] = (uint8_t)(high << 4 | low);
+    }
+    cmd->red = channels[0];
+    cmd->green = channels[1];
+    cmd->blue = channels[2];
+    return true;
+}
+
+static bool parse_light(char **fields, int count, light_cmd_t *out)
+{
+    light_cmd_t cmd = {0};
+    const char *name = fields[2];
+    if (strcmp(name, "off") == 0 && count == 3) {
+        cmd.kind = LIGHT_OFF;
+    } else if (strcmp(name, "on") == 0 && count == 3) {
+        cmd.kind = LIGHT_ON;
+    } else if (strcmp(name, "bri") == 0 && count == 4) {
+        int percent = parse_byte_dec(fields[3], 100);
+        if (percent < 0) {
+            return false;
+        }
+        cmd.kind = LIGHT_BRIGHTNESS;
+        cmd.percent = (uint8_t)percent;
+    } else if (strcmp(name, "rgb") == 0 && count == 4) {
+        if (!parse_rgb(fields[3], &cmd)) {
+            return false;
+        }
+        cmd.kind = LIGHT_RGB;
+    } else if (strcmp(name, "white") == 0 && count == 5) {
+        int warm = parse_byte_dec(fields[3], 255);
+        int cool = parse_byte_dec(fields[4], 255);
+        if (warm < 0 || cool < 0) {
+            return false;
+        }
+        cmd.kind = LIGHT_WHITE;
+        cmd.warm = (uint8_t)warm;
+        cmd.cool = (uint8_t)cool;
+    } else {
+        return false;
+    }
+    *out = cmd;
+    return true;
+}
+
 static int split(char *body, char **fields)
 {
     int count = 0;
@@ -104,6 +176,9 @@ static bool apply(char *body, head_state_t *state)
         }
         strcpy(state->emotion, fields[2]);
         return true;
+    }
+    if (strcmp(fields[1], "L") == 0 && count >= 3) {
+        return parse_light(fields, count, &state->light);
     }
     return false;
 }

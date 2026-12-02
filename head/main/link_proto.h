@@ -9,11 +9,31 @@
 #define LINK_POSES    5
 #define LINK_MAX_EMOTION 16
 
+typedef enum {
+    LIGHT_NONE = 0,
+    LIGHT_OFF,
+    LIGHT_ON,
+    LIGHT_BRIGHTNESS,
+    LIGHT_RGB,
+    LIGHT_WHITE,
+} light_kind_t;
+
+typedef struct {
+    light_kind_t kind;
+    uint8_t percent;
+    uint8_t red;
+    uint8_t green;
+    uint8_t blue;
+    uint8_t warm;
+    uint8_t cool;
+} light_cmd_t;
+
 typedef struct {
     char pose[16];
     int stage;
     char voice[12];
     char emotion[LINK_MAX_EMOTION];
+    light_cmd_t light;
 } head_state_t;
 
 typedef struct {

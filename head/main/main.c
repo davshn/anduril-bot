@@ -15,6 +15,8 @@
 #include "freertos/task.h"
 #include "anduril.h"
 #include "head_link.h"
+#include "light.h"
+#include "nvs_flash.h"
 
 #define LCD_HOST     SPI2_HOST
 #define PIN_CLK      40
@@ -173,7 +175,7 @@ void app_main(void)
         ESP_LOGE(TAG, "anduril.bin is malformed");
         return;
     }
-    head_state_t state = {"parada", 1, "idle", "neutral"};
+    head_state_t state = {"parada", 1, "idle", "neutral", {LIGHT_NONE}};
     face_init();
     boot_key_init();
     draw(&art, &state, 0, true);
@@ -182,6 +184,20 @@ void app_main(void)
     ESP_LOGI(TAG, "animating Anduril");
 
     head_link_init();
+    esp_err_t nvs = nvs_flash_init();
+    if (nvs == ESP_ERR_NVS_NO_FREE_PAGES || nvs == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+        ESP_LOGW(TAG, "NVS full or from another version: erasing it, the light key too");
+        nvs = nvs_flash_erase();
+        if (nvs == ESP_OK) {
+            nvs = nvs_flash_init();
+        }
+    }
+    if (nvs == ESP_OK) {
+        light_init();
+    } else {
+        ESP_LOGE(TAG, "NVS failed (%s): the room light is off", esp_err_to_name(nvs));
+    }
+    ESP_LOGI(TAG, "free internal RAM %u bytes", (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
     head_state_t shown = state;
     int64_t start = esp_timer_get_time();
     int64_t last_line = start;
@@ -192,6 +208,10 @@ void app_main(void)
         bool got_line = false;
         while (head_link_poll(&state, 0)) {
             got_line = true;
+            if (state.light.kind != LIGHT_NONE) {
+                light_send(&state.light);
+                state.light.kind = LIGHT_NONE;
+            }
         }
         int64_t now = esp_timer_get_time();
         bool pressed = gpio_get_level(PIN_BOOT) == 0;

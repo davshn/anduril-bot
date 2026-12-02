@@ -55,9 +55,17 @@ static void show_emotion(const char *name, int valid)
     printf("%s=%d,%s\n", name, valid, state.emotion);
 }
 
+static void show_light(const char *name, int valid)
+{
+    const light_cmd_t *l = &state.light;
+    printf("%s=%d,%d,%d,%02x%02x%02x,%d,%d\n", name, valid, (int)l->kind, l->percent, l->red, l->green, l->blue,
+           l->warm, l->cool);
+    memset(&state.light, 0, sizeof(state.light));
+}
+
 int main(void)
 {
-    head_state_t initial = {"parada", 1, "idle", "neutral"};
+    head_state_t initial = {"parada", 1, "idle", "neutral", {LIGHT_NONE}};
     state = initial;
     link_reader_reset(&reader);
 
@@ -101,6 +109,29 @@ int main(void)
     show_emotion("emotion_max_length", feed(line("N1,E,abcdefghijklmno")));
     show_emotion("emotion_empty", feed(line("N1,E,")));
     show_emotion("emotion_extra_field", feed(line("N1,E,sad,x")));
+    show_light("light_off", feed(line("N1,L,off")));
+    show_light("light_on", feed(line("N1,L,on")));
+    show_light("light_bri", feed(line("N1,L,bri,50")));
+    show_light("light_bri_0", feed(line("N1,L,bri,0")));
+    show_light("light_bri_100", feed(line("N1,L,bri,100")));
+    show_light("light_bri_101", feed(line("N1,L,bri,101")));
+    show_light("light_bri_negative", feed(line("N1,L,bri,-5")));
+    show_light("light_bri_text", feed(line("N1,L,bri,abc")));
+    show_light("light_bri_four_digits", feed(line("N1,L,bri,0050")));
+    show_light("light_bri_missing", feed(line("N1,L,bri")));
+    show_light("light_rgb", feed(line("N1,L,rgb,ff0080")));
+    show_light("light_rgb_uppercase", feed(line("N1,L,rgb,FF0080")));
+    show_light("light_rgb_short", feed(line("N1,L,rgb,ff00")));
+    show_light("light_rgb_not_hex", feed(line("N1,L,rgb,gg0000")));
+    show_light("light_white", feed(line("N1,L,white,126,129")));
+    show_light("light_white_256", feed(line("N1,L,white,256,0")));
+    show_light("light_white_missing", feed(line("N1,L,white,1")));
+    show_light("light_too_many_fields", feed(line("N1,L,white,1,2,3")));
+    show_light("light_unknown", feed(line("N1,L,blink")));
+    show_light("light_extra_field", feed(line("N1,L,off,1")));
+    show_light("light_wrong_checksum", feed("$N1,L,off*00\n"));
+    show("light_keeps_pose_and_voice", feed(line("N1,L,on")));
+    show_emotion("light_keeps_emotion", 0);
     printf("pose_index_parada=%d\n", link_pose_index("parada"));
     printf("pose_index_error=%d\n", link_pose_index("error"));
     printf("pose_index_unknown=%d\n", link_pose_index("dormida"));
@@ -227,6 +258,29 @@ HEAD_EXPECTED = {
     "emotion_max_length": "1,abcdefghijklmno",
     "emotion_empty": "0,abcdefghijklmno",
     "emotion_extra_field": "0,abcdefghijklmno",
+    "light_off": "1,1,0,000000,0,0",
+    "light_on": "1,2,0,000000,0,0",
+    "light_bri": "1,3,50,000000,0,0",
+    "light_bri_0": "1,3,0,000000,0,0",
+    "light_bri_100": "1,3,100,000000,0,0",
+    "light_bri_101": "0,0,0,000000,0,0",
+    "light_bri_negative": "0,0,0,000000,0,0",
+    "light_bri_text": "0,0,0,000000,0,0",
+    "light_bri_four_digits": "0,0,0,000000,0,0",
+    "light_bri_missing": "0,0,0,000000,0,0",
+    "light_rgb": "1,4,0,ff0080,0,0",
+    "light_rgb_uppercase": "1,4,0,ff0080,0,0",
+    "light_rgb_short": "0,0,0,000000,0,0",
+    "light_rgb_not_hex": "0,0,0,000000,0,0",
+    "light_white": "1,5,0,000000,126,129",
+    "light_white_256": "0,0,0,000000,0,0",
+    "light_white_missing": "0,0,0,000000,0,0",
+    "light_too_many_fields": "0,0,0,000000,0,0",
+    "light_unknown": "0,0,0,000000,0,0",
+    "light_extra_field": "0,0,0,000000,0,0",
+    "light_wrong_checksum": "0,0,0,000000,0,0",
+    "light_keeps_pose_and_voice": "1,error,3,idle",
+    "light_keeps_emotion": "0,abcdefghijklmno",
     "pose_index_parada": "0",
     "pose_index_error": "4",
     "pose_index_unknown": "-1",
