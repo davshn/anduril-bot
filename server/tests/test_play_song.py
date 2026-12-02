@@ -300,6 +300,35 @@ class ChooseTest(unittest.TestCase):
         self.assertEqual(plugin.choose([], []), (None, None))
 
 
+class SharedCasesTest(unittest.TestCase):
+    """The belly's track lookup (scripts/tests/test_narsil_track_lookup.py) runs the same file."""
+
+    cases = json.loads((Path(__file__).with_name("lyrics_cases.json")).read_text(encoding="utf-8"))
+
+    def test_title_cleanup(self):
+        for case in self.cases["clean_title"]:
+            with self.subTest(title=case["title"]):
+                self.assertEqual(
+                    plugin.clean_title(case["title"], case["channel"]), (case["artist"], case["track"])
+                )
+
+    def test_lrc_parsing(self):
+        for case in self.cases["parse_lrc"]:
+            with self.subTest(lrc=case["lrc"]):
+                self.assertEqual([list(line) for line in plugin.parse_lrc(case["lrc"])], case["lines"])
+
+    def test_compact_payload(self):
+        for case in self.cases["compact"]:
+            with self.subTest(lines=case["lines"]):
+                self.assertEqual(plugin.compact_lyrics([tuple(line) for line in case["lines"]]), case["payload"])
+
+    def test_entry_choice(self):
+        for case in self.cases["choose"]:
+            with self.subTest(entries=[e["id"] for e in case["entries"]], duration=case["duration"]):
+                _, entry = plugin.choose([{"id": "v", "duration": case["duration"]}], case["entries"])
+                self.assertEqual(entry["id"] if entry else None, case["chosen"])
+
+
 class PlaySongTest(unittest.TestCase):
     def setUp(self):
         LOGGER.records.clear()
