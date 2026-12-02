@@ -75,12 +75,23 @@ constexpr TickType_t kFirstRefresh = pdMS_TO_TICKS(20 * 1000);
 constexpr TickType_t kRefreshPeriod = pdMS_TO_TICKS(10 * 60 * 1000);
 constexpr TickType_t kStatusRefreshGap = pdMS_TO_TICKS(30 * 1000);
 
-enum class JobKind { kDiscover, kPair, kCommand, kRefresh, kMusicAsk };
+enum class JobKind {
+    kDiscover,
+    kPair,
+    kCommand,
+    kRefresh,
+    kMusicAsk,
+    kMusicRejoin,
+    kMusicClosedCheck,
+    kMusicFollow
+};
 
 struct Job {
     JobKind kind;
     Command command;
     Tv tv;
+    // The music generation or request a music job was queued for, so a late job drops itself.
+    uint32_t serial = 0;
 };
 
 struct Shared {
@@ -954,9 +965,34 @@ void StartMusic(const std::string& video_id, const std::string& token,
 void StopMusic();
 #endif
 
+// A second request to play the video just cast (the server asked twice, or Claude retried) is
+// answered as done: casting again would restart the song.
+constexpr int64_t kRecastGuardMs = 10000;
+// Read and written only by the TV task.
+std::string last_cast_id;
+int64_t last_cast_ms = 0;
+
 // Plays the video the way the phone's cast button does (see OpenLounge).
 void PlayYouTube(const Command& command, std::string* error) {
     int64_t start = esp_timer_get_time();
+    if (!last_cast_id.empty() && last_cast_id == command.value &&
+        start / 1000 - last_cast_ms < kRecastGuardMs) {
+        // The video is already playing, but a new request may have armed lyrics for it: join the
+        // session again so they follow it, and skip only the cast.
+        ESP_LOGI(TAG, "YouTube video already cast moments ago: not casting it again");
+#ifdef CONFIG_NARSIL_HEAD_LINK
+        std::string token;
+        lounge::BindSession session;
+        if (!OpenLounge(false, &token, &session, error)) {
+            if (error->empty()) {
+                *error = "YouTube is not open on the TV";
+            }
+            return;
+        }
+        StartMusic(command.value, token, session);
+#endif
+        return;
+    }
     std::string token;
     lounge::BindSession session;
     if (!OpenLounge(true, &token, &session, error)) {
@@ -973,6 +1009,8 @@ void PlayYouTube(const Command& command, std::string* error) {
         *error = "YouTube refused the video (HTTP " + std::to_string(play->status) + ")";
         return;
     }
+    last_cast_id = command.value;
+    last_cast_ms = esp_timer_get_time() / 1000;
 #ifdef CONFIG_NARSIL_HEAD_LINK
     StartMusic(command.value, token, session);
 #endif
@@ -980,6 +1018,7 @@ void PlayYouTube(const Command& command, std::string* error) {
 
 // Stops the video on the TV's YouTube app; nothing to do when the app is closed.
 void StopYouTube(std::string* error) {
+    last_cast_id.clear();
 #ifdef CONFIG_NARSIL_HEAD_LINK
     StopMusic();
 #endif
@@ -1015,6 +1054,8 @@ constexpr int64_t kDurationWaitMs = 10000;
 // After a video's lyrics ended or were not found, how long the TV is still asked what plays, so
 // an autoplay that sent no event is noticed.
 constexpr int64_t kIdleAskMs = 20000;
+// How long a DIAL check of whether YouTube closed may stay queued before the head drops the note.
+constexpr int64_t kClosedCheckMs = 30000;
 constexpr int kLookupTimeoutMs = 10000;
 constexpr uint32_t kLookupStack = 10240;
 
@@ -1039,6 +1080,13 @@ struct Follow {
     bool from_lookup = false;
 };
 
+// A rejoin of the Lounge session, as the poll task (which waits) and the TV task (which joins)
+// agree on it.
+enum class Rejoin { kNone, kPending, kJoined, kClosed, kFailed };
+
+// A nowPlaying with no video: whether YouTube closed is asked of the TV's DIAL server.
+enum class ClosedCheck { kNone, kWanted, kQueued };
+
 struct Music {
     std::mutex mutex;
     lyrics::Session session;
@@ -1049,14 +1097,30 @@ struct Music {
     bool ask_queued = false;
     bool asking = false;
     int64_t asked_ms = 0;
+    // Ask where the video is as soon as possible, whatever the song is doing.
+    bool resync = false;
     uint32_t generation = 0;
     Http* poll = nullptr;
     Follow follow;
+    // The session is gone: an ask learned it, and the poll task must rejoin.
+    bool lost = false;
+    // The poll task is rejoining; the head shows the note meanwhile.
+    bool rejoining = false;
+    Rejoin rejoin = Rejoin::kNone;
+    ClosedCheck closed_check = ClosedCheck::kNone;
+    int64_t closed_ms = 0;
+    // The TV said YouTube is open although it reports no video (its home screen): the head shows
+    // Anduril, and no further check runs until a video is seen again.
+    bool open_no_video = false;
 };
 
 Music music;
 
 int64_t NowMs() { return esp_timer_get_time() / 1000; }
+
+uint32_t FreeInternalRam() {
+    return static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL));
+}
 
 double TimeField(const std::string& data, const char* key) {
     std::string text = lounge::EventField(data, key);
@@ -1079,6 +1143,12 @@ void StopTasksLocked() {
     music.generation++;
     music.ask_queued = false;
     music.asking = false;
+    music.resync = false;
+    music.lost = false;
+    music.rejoining = false;
+    music.rejoin = Rejoin::kNone;
+    music.closed_check = ClosedCheck::kNone;
+    music.open_no_video = false;
     music.follow = Follow();
     if (music.poll != nullptr) {
         music.poll->Close();
@@ -1120,14 +1190,20 @@ bool FollowEventLocked(track::Source source, const std::string& video_id, bool p
     if (!music.follow.on) {
         return false;
     }
+    if (!video_id.empty()) {
+        music.open_no_video = false;
+    }
     bool pending = music.session.armed() && !music.session.started();
     switch (
         track::ClassifyMove(source, video_id, music.follow.video_id, polled, current_s, pending)) {
-        case track::Move::kClosed:
-            ESP_LOGI(TAG, "YouTube closed: lyrics off");
-            music.session.Off();
-            StopTasksLocked();
-            HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+        case track::Move::kMaybeClosed:
+            // YouTube also says "no video" between two videos: the TV's DIAL state decides.
+            if (track::ClosedCheckDue(music.open_no_video) &&
+                music.closed_check == ClosedCheck::kNone) {
+                ESP_LOGI(TAG, "YouTube reports no video: checking whether it closed");
+                music.closed_check = ClosedCheck::kWanted;
+                HeadLinkShowLyrics(HeadLyricsView::kNote, "");
+            }
             return true;
         case track::Move::kNewVideo:
             // An unknown state is an ad, whose id is not a video to look up.
@@ -1181,23 +1257,158 @@ void ApplyEventLocked(const lounge::Event& event, int64_t now) {
     }
 }
 
+// Ends the lyrics of this generation: the events are lost for good.
+void EndLyricsLost(uint32_t generation) {
+    std::lock_guard<std::mutex> lock(music.mutex);
+    if (music.generation == generation) {
+        ESP_LOGW(TAG, "YouTube events lost (free internal RAM %u bytes): lyrics off",
+                 static_cast<unsigned>(FreeInternalRam()));
+        music.session.Off();
+        StopTasksLocked();
+        HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+    }
+}
+
+// Sleeps for `ms`; false as soon as this generation was stopped or replaced.
+bool SleepWhileCurrent(uint32_t generation, int64_t ms) {
+    constexpr int64_t kStepMs = 250;
+    for (int64_t slept = 0; slept < ms; slept += kStepMs) {
+        {
+            std::lock_guard<std::mutex> lock(music.mutex);
+            if (music.generation != generation) {
+                return false;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(std::min(kStepMs, ms - slept)));
+    }
+    std::lock_guard<std::mutex> lock(music.mutex);
+    return music.generation == generation;
+}
+
+// How long a queued rejoin may take before it counts as failed: the TV task may be busy with a
+// command, and a rejoin has up to four requests of its own.
+constexpr int64_t kRejoinWaitMs = 90000;
+
+// Waits for the TV task's answer to the rejoin just queued. kNone means the generation was
+// stopped or replaced meanwhile; a late answer after the timeout is dropped by the TV task.
+Rejoin WaitForRejoin(uint32_t generation) {
+    constexpr int64_t kStepMs = 200;
+    for (int64_t waited = 0; waited <= kRejoinWaitMs; waited += kStepMs) {
+        {
+            std::lock_guard<std::mutex> lock(music.mutex);
+            if (music.generation != generation) {
+                return Rejoin::kNone;
+            }
+            if (music.rejoin != Rejoin::kPending) {
+                Rejoin result = music.rejoin;
+                music.rejoin = Rejoin::kNone;
+                return result;
+            }
+            // A job queued before the network dropped is dropped with it and never answers.
+            if (!NarsilNetworkReady()) {
+                music.rejoin = Rejoin::kNone;
+                return Rejoin::kFailed;
+            }
+        }
+        vTaskDelay(pdMS_TO_TICKS(kStepMs));
+    }
+    std::lock_guard<std::mutex> lock(music.mutex);
+    if (music.generation != generation) {
+        return Rejoin::kNone;
+    }
+    music.rejoin = Rejoin::kNone;
+    return Rejoin::kFailed;
+}
+
+// The poll task's answer to a lost Lounge session: it waits, has the TV task join the session
+// again, and repeats on the backoff schedule while the lyrics stay armed and the head shows the
+// note. True when polling can resume; false when the lyrics ended or this generation did.
+bool RejoinLounge(uint32_t generation, int* attempt) {
+    {
+        std::lock_guard<std::mutex> lock(music.mutex);
+        if (music.generation != generation) {
+            return false;
+        }
+        music.lost = false;
+        music.rejoining = true;
+        HeadLinkShowLyrics(HeadLyricsView::kNote, "");
+    }
+    while (true) {
+        int delay_ms = track::RejoinDelayMs(*attempt);
+        if (delay_ms < 0) {
+            EndLyricsLost(generation);
+            return false;
+        }
+        ESP_LOGW(TAG,
+                 "YouTube session lost: rejoining in %d s (attempt %d, free internal RAM %u bytes)",
+                 delay_ms / 1000, *attempt + 1, static_cast<unsigned>(FreeInternalRam()));
+        ++*attempt;
+        if (!SleepWhileCurrent(generation, delay_ms)) {
+            return false;
+        }
+        {
+            std::lock_guard<std::mutex> lock(music.mutex);
+            if (music.generation != generation) {
+                return false;
+            }
+            music.rejoin = Rejoin::kPending;
+        }
+        // The TV task drops its jobs while the network is down: that attempt has failed already.
+        if (!NarsilNetworkReady() || !Enqueue(Job{JobKind::kMusicRejoin, {}, {}, generation})) {
+            ESP_LOGW(TAG, "The network or the TV task is not ready: the YouTube rejoin failed");
+            std::lock_guard<std::mutex> lock(music.mutex);
+            if (music.generation == generation) {
+                music.rejoin = Rejoin::kNone;
+            }
+            continue;
+        }
+        switch (WaitForRejoin(generation)) {
+            case Rejoin::kJoined: {
+                std::lock_guard<std::mutex> lock(music.mutex);
+                if (music.generation != generation) {
+                    return false;
+                }
+                music.rejoining = false;
+                return true;
+            }
+            case Rejoin::kClosed: {
+                std::lock_guard<std::mutex> lock(music.mutex);
+                if (music.generation == generation) {
+                    ESP_LOGI(TAG, "YouTube is not open on the TV any more: lyrics off");
+                    music.session.Off();
+                    StopTasksLocked();
+                    HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+                }
+                return false;
+            }
+            case Rejoin::kNone:
+                return false;
+            default:
+                break;
+        }
+    }
+}
+
 void MusicPollTask(void* arg) {
     NarsilWaitForNetwork();
     const uint32_t generation = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
     lounge::EventStream stream;
     std::vector<char> buffer(1024);
     int failures = 0;
+    int rejoins = 0;
     while (true) {
         std::string url;
+        bool lost;
         {
             std::lock_guard<std::mutex> lock(music.mutex);
             if (music.generation != generation) {
                 break;
             }
             url = lounge::PollUrl(music.token, music.bind, kLoungeName);
+            lost = music.lost;
         }
         auto network = Board::GetInstance().GetNetwork();
-        auto http = network ? network->CreateHttp(kHttpId) : nullptr;
+        auto http = network && !lost ? network->CreateHttp(kHttpId) : nullptr;
         int status = -1;
         if (http) {
             http->SetTimeout(kPollReadTimeoutMs);
@@ -1206,25 +1417,29 @@ void MusicPollTask(void* arg) {
                 status = code ? *code : -1;
             }
         }
-        if (status != 200) {
-            ESP_LOGW(TAG, "YouTube events: HTTP %d", status);
+        if (lost || status != 200) {
+            if (!lost) {
+                ESP_LOGW(TAG, "YouTube events: HTTP %d (free internal RAM %u bytes)", status,
+                         static_cast<unsigned>(FreeInternalRam()));
+            }
             if (http) {
                 http->Close();
             }
-            if (++failures >= kMaxPollFailures) {
-                std::lock_guard<std::mutex> lock(music.mutex);
-                if (music.generation == generation) {
-                    ESP_LOGW(TAG, "YouTube events lost: lyrics off");
-                    music.session.Off();
-                    StopTasksLocked();
-                    HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+            if (lost || track::EventsSessionLost(status)) {
+                if (!RejoinLounge(generation, &rejoins)) {
+                    break;
                 }
+                continue;
+            }
+            if (++failures >= kMaxPollFailures) {
+                EndLyricsLost(generation);
                 break;
             }
             vTaskDelay(pdMS_TO_TICKS(2000));
             continue;
         }
         failures = 0;
+        rejoins = 0;
         stream.Reset();
         bool stopped = false;
         {
@@ -1301,6 +1516,7 @@ void MusicLyricsTask(void* arg) {
         int64_t now = NowMs();
         lyrics::Shown shown;
         bool ask = false;
+        bool check_closed = false;
         std::optional<LookupJob> lookup;
         {
             std::lock_guard<std::mutex> lock(music.mutex);
@@ -1351,21 +1567,44 @@ void MusicLyricsTask(void* arg) {
             } else if (waiting) {
                 shown.view = lyrics::View::kNote;
             }
+            if (music.closed_check == ClosedCheck::kQueued &&
+                now - music.closed_ms > kClosedCheckMs) {
+                music.closed_check = ClosedCheck::kNone;
+            }
+            if (music.rejoining || music.closed_check != ClosedCheck::kNone) {
+                shown = lyrics::Shown();
+                shown.view = lyrics::View::kNote;
+            } else if (music.open_no_video) {
+                shown = lyrics::Shown();
+            }
             if (music.asking && now - music.asked_ms > kAskTimeoutMs) {
                 music.asking = false;
             }
             bool wants_position =
-                music.session.armed()
-                    ? (!music.session.started() || music.session.state() == lyrics::kPlaying)
-                    : (follow.on && (follow.phase == FollowPhase::kWaitDuration ||
-                                     (follow.phase == FollowPhase::kIdle &&
-                                      now - follow.since_ms < kIdleAskMs)));
-            if (!music.ask_queued && !music.asking && wants_position &&
+                music.resync ||
+                (music.session.armed()
+                     ? (!music.session.started() || music.session.state() == lyrics::kPlaying)
+                     : (follow.on && (follow.phase == FollowPhase::kWaitDuration ||
+                                      (follow.phase == FollowPhase::kIdle &&
+                                       now - follow.since_ms < kIdleAskMs))));
+            if (!music.ask_queued && !music.asking && !music.rejoining && wants_position &&
                 now - music.asked_ms >= kAskEveryMs) {
                 music.ask_queued = true;
+                music.resync = false;
                 ask = true;
             }
+            if (music.closed_check == ClosedCheck::kWanted) {
+                music.closed_check = ClosedCheck::kQueued;
+                music.closed_ms = now;
+                check_closed = true;
+            }
             HeadLinkShowLyrics(ViewFor(shown), shown.text, shown.next);
+        }
+        if (check_closed && !Enqueue(Job{JobKind::kMusicClosedCheck, {}, {}, generation})) {
+            std::lock_guard<std::mutex> lock(music.mutex);
+            if (music.generation == generation) {
+                music.closed_check = ClosedCheck::kNone;
+            }
         }
         if (lookup && !StartLookup(*lookup)) {
             ESP_LOGW(TAG, "Could not start the lyrics lookup");
@@ -1547,6 +1786,8 @@ void MusicLookupTask(void* arg) {
 void RunMusicAsk() {
     std::string url;
     std::string body;
+    std::string token;
+    uint32_t generation;
     {
         std::lock_guard<std::mutex> lock(music.mutex);
         if (!music.ask_queued) {
@@ -1557,15 +1798,121 @@ void RunMusicAsk() {
         music.asked_ms = NowMs();
         url = lounge::CommandUrl(music.token, music.bind, kLoungeName, ++music.rid);
         body = lounge::CommandBody("getNowPlaying", music.ofs++);
+        token = music.token;
+        generation = music.generation;
     }
     std::string error;
     auto reply = Send("getNowPlaying", "POST", url, body, false, &error);
     if (!reply || reply->status != 200) {
-        ESP_LOGW(TAG, "YouTube getNowPlaying failed: %s",
-                 reply ? ("HTTP " + std::to_string(reply->status)).c_str() : error.c_str());
+        int status = reply ? reply->status : -1;
+        ESP_LOGW(TAG, "YouTube getNowPlaying failed: %s (free internal RAM %u bytes)",
+                 reply ? ("HTTP " + std::to_string(status)).c_str() : error.c_str(),
+                 static_cast<unsigned>(FreeInternalRam()));
         std::lock_guard<std::mutex> lock(music.mutex);
         music.asking = false;
+        // Only the session this ask used is lost; one already rejoined has a new token.
+        if (track::AskSessionLost(status) && music.generation == generation &&
+            music.token == token && !music.rejoining && music.follow.on) {
+            music.lost = true;
+            if (music.poll != nullptr) {
+                music.poll->Close();
+            }
+        }
     }
+}
+
+// On the TV task: joins the Lounge session again for the poll task, which waits for the answer.
+// The app is never launched: one that was closed ends the lyrics.
+void RunMusicRejoin(uint32_t generation) {
+    {
+        std::lock_guard<std::mutex> lock(music.mutex);
+        if (music.generation != generation || music.rejoin != Rejoin::kPending) {
+            return;
+        }
+    }
+    std::string token;
+    lounge::BindSession session;
+    std::string error;
+    bool joined = OpenLounge(false, &token, &session, &error);
+    Rejoin result = joined ? Rejoin::kJoined : error.empty() ? Rejoin::kClosed : Rejoin::kFailed;
+    {
+        std::lock_guard<std::mutex> lock(music.mutex);
+        if (music.generation != generation || music.rejoin != Rejoin::kPending) {
+            ESP_LOGI(TAG, "YouTube rejoin: the song changed, result dropped");
+            return;
+        }
+        if (joined) {
+            music.token = std::move(token);
+            music.bind = std::move(session);
+            music.rid = 1;
+            music.ofs = 1;
+            music.asking = false;
+            music.ask_queued = false;
+            // Where the video is, as soon as the events are back: the clock drifted meanwhile
+            // and the video may have changed.
+            music.asked_ms = 0;
+            music.resync = true;
+        }
+        music.rejoin = result;
+    }
+    if (joined) {
+        ESP_LOGI(TAG, "YouTube session rejoined");
+    } else if (result == Rejoin::kFailed) {
+        ESP_LOGW(TAG, "YouTube rejoin failed: %s (free internal RAM %u bytes)", error.c_str(),
+                 static_cast<unsigned>(FreeInternalRam()));
+    }
+}
+
+// On the TV task: asks the TV's DIAL server whether YouTube is still open after a nowPlaying
+// with no video. Closed ends the lyrics; open keeps following and asks where the video is.
+void RunMusicClosedCheck(uint32_t generation) {
+    {
+        std::lock_guard<std::mutex> lock(music.mutex);
+        if (music.generation != generation || music.closed_check != ClosedCheck::kQueued) {
+            return;
+        }
+    }
+    std::string ip;
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        ip = shared.ip;
+    }
+    std::string state;
+    std::string error;
+    std::string screen = DialScreenId(lounge::DialAppUrl(ip), &state, &error);
+    // With no DIAL answer the TV may just be busy: the events decide, so keep following.
+    bool open = !error.empty() || track::AppOpen(state, !screen.empty());
+    std::lock_guard<std::mutex> lock(music.mutex);
+    if (music.generation != generation || music.closed_check != ClosedCheck::kQueued) {
+        return;
+    }
+    music.closed_check = ClosedCheck::kNone;
+    ESP_LOGI(TAG, "YouTube DIAL: %s, screen %s: %s", state.empty() ? "?" : state.c_str(),
+             screen.empty() ? "missing" : "found", open ? "still open" : "closed: lyrics off");
+    if (open) {
+        // One more ask, in case a video started meanwhile; empty answers after it need no check.
+        music.open_no_video = true;
+        music.resync = true;
+        return;
+    }
+    music.session.Off();
+    StopTasksLocked();
+    HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+}
+
+// With the generation's state set: starts the two tasks of a song's lyrics; ends everything when
+// they cannot start.
+bool LaunchMusicTasks(uint32_t generation) {
+    void* arg = reinterpret_cast<void*>(static_cast<uintptr_t>(generation));
+    bool started = xTaskCreate(MusicPollTask, "yt_events", 10240, arg, 2, nullptr) == pdPASS;
+    started = started && xTaskCreate(MusicLyricsTask, "yt_lyrics", 4096, arg, 2, nullptr) == pdPASS;
+    if (!started) {
+        ESP_LOGE(TAG, "Could not start the lyrics tasks");
+        std::lock_guard<std::mutex> lock(music.mutex);
+        music.session.Off();
+        StopTasksLocked();
+    }
+    return started;
 }
 
 // After a cast: follows the video if its lyrics are armed, and the videos YouTube plays after
@@ -1591,17 +1938,57 @@ void StartMusic(const std::string& video_id, const std::string& token,
         music.follow.video_id = video_id;
         generation = music.generation;
     }
-    void* arg = reinterpret_cast<void*>(static_cast<uintptr_t>(generation));
-    bool started = xTaskCreate(MusicPollTask, "yt_events", 10240, arg, 2, nullptr) == pdPASS;
-    started = started && xTaskCreate(MusicLyricsTask, "yt_lyrics", 4096, arg, 2, nullptr) == pdPASS;
-    if (!started) {
-        ESP_LOGE(TAG, "Could not start the lyrics tasks");
-        std::lock_guard<std::mutex> lock(music.mutex);
-        music.session.Off();
-        StopTasksLocked();
-        return;
+    if (LaunchMusicTasks(generation)) {
+        ESP_LOGI(TAG, "Following the song for its lyrics");
     }
-    ESP_LOGI(TAG, "Following the song for its lyrics");
+}
+
+// Follows what YouTube plays with nothing armed: the first answer to getNowPlaying is taken for
+// a new video, whose lyrics the lookup finds like those of any video after the cast one. A stop
+// or a new song since `requested` (the music generation when the request was made) cancels it.
+void StartFollowOnly(const std::string& token, const lounge::BindSession& session,
+                     uint32_t requested) {
+    uint32_t generation;
+    {
+        std::lock_guard<std::mutex> lock(music.mutex);
+        if (music.generation != requested) {
+            ESP_LOGI(TAG, "The lyrics were stopped or changed: not following YouTube");
+            return;
+        }
+        StopTasksLocked();
+        music.session.Off();
+        HeadLinkShowLyrics(HeadLyricsView::kOff, "");
+        music.token = token;
+        music.bind = session;
+        music.rid = 1;
+        music.ofs = 1;
+        music.asked_ms = 0;
+        music.resync = true;
+        music.follow.on = true;
+        music.follow.phase = FollowPhase::kIdle;
+        music.follow.video_id.clear();
+        music.follow.since_ms = NowMs();
+        generation = music.generation;
+    }
+    if (LaunchMusicTasks(generation)) {
+        ESP_LOGI(TAG, "Following what YouTube plays for its lyrics");
+    }
+}
+
+// On the TV task: joins the TV's open YouTube app and follows it. The tool has answered already,
+// so the outcome is only logged.
+void RunMusicFollow(uint32_t requested) {
+    std::string token;
+    lounge::BindSession session;
+    std::string error;
+    if (OpenLounge(false, &token, &session, &error)) {
+        StartFollowOnly(token, session, requested);
+    } else if (error.empty()) {
+        ESP_LOGI(TAG, "YouTube is not open on the TV: nothing to follow");
+    } else {
+        ESP_LOGW(TAG, "YouTube follow failed: %s (free internal RAM %u bytes)", error.c_str(),
+                 static_cast<unsigned>(FreeInternalRam()));
+    }
 }
 
 void StopMusic() {
@@ -1757,6 +2144,21 @@ void WebOsTvTask(void*) {
                 case JobKind::kMusicAsk:
 #ifdef CONFIG_NARSIL_HEAD_LINK
                     RunMusicAsk();
+#endif
+                    break;
+                case JobKind::kMusicRejoin:
+#ifdef CONFIG_NARSIL_HEAD_LINK
+                    RunMusicRejoin(job->serial);
+#endif
+                    break;
+                case JobKind::kMusicClosedCheck:
+#ifdef CONFIG_NARSIL_HEAD_LINK
+                    RunMusicClosedCheck(job->serial);
+#endif
+                    break;
+                case JobKind::kMusicFollow:
+#ifdef CONFIG_NARSIL_HEAD_LINK
+                    RunMusicFollow(job->serial);
 #endif
                     break;
             }
@@ -1940,6 +2342,30 @@ ToolResult Setup(const PropertyList& properties) {
 }
 
 #ifdef CONFIG_NARSIL_HEAD_LINK
+// Follows what the TV's YouTube plays, with its lyrics found like those of the next videos. Like
+// self.tv.control it only queues the work: the tool runs on the main loop, and the TV task joins
+// YouTube and logs the outcome.
+ToolResult FollowTool() {
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        if (shared.key.empty()) {
+            return std::unexpected(
+                std::string("The TV is not set up yet: use self.tv.setup first."));
+        }
+    }
+    uint32_t generation;
+    {
+        std::lock_guard<std::mutex> lock(music.mutex);
+        generation = music.generation;
+    }
+    if (!Enqueue(Job{JobKind::kMusicFollow, {}, {}, generation})) {
+        return std::unexpected(std::string("The TV is busy; try again in a moment."));
+    }
+    return std::string(
+        "Looking for the lyrics of what YouTube plays; if YouTube is not open on the TV, "
+        "Anduril's face stays.");
+}
+
 ToolResult LyricsTool(const PropertyList& properties) {
     std::string action = properties["action"].value<std::string>();
     std::string video_id = properties["video_id"].value<std::string>();
@@ -1950,8 +2376,11 @@ ToolResult LyricsTool(const PropertyList& properties) {
         StopMusic();
         return std::string("Lyrics off: the head shows Anduril's face.");
     }
+    if (action == "follow") {
+        return FollowTool();
+    }
     if (action != "load") {
-        return std::unexpected(std::string("action must be load or off"));
+        return std::unexpected(std::string("action must be follow, load or off"));
     }
     if (!webos::IsYouTubeVideoId(video_id)) {
         return std::unexpected(std::string("load needs video_id: the 11-character YouTube id"));
@@ -1980,6 +2409,9 @@ void RegisterTools() {
         "Time-synced lyrics on Anduril's head for the song on the TV.\n"
         "action \"off\": hide the lyrics and show Anduril's face again; use it when the owner "
         "says \"quita la letra\".\n"
+        "action \"follow\": show the lyrics of what YouTube is already playing on the TV, and of "
+        "the videos after it; call it when the owner says \"pon la letra de lo que está "
+        "sonando\". It answers an error when YouTube is not open on the TV: say so.\n"
         "action \"load\": the server's play_song tool calls it before casting video_id; lines "
         "holds the lyrics. Never call load yourself.",
         PropertyList({Property("action", kPropertyTypeString).SetMaxLength(8),
