@@ -75,6 +75,12 @@ typedef struct {
 
 extern const char *const LINK_POSE_NAMES[LINK_POSES];
 
+#define LINK_DIM_PERCENT 20
+
+// The head's backlight in percent: off while the belly keeps the screens off, dimmed while the
+// belly is silent (which wins over its last "off"), otherwise full.
+int link_backlight_percent(bool screen_off, bool belly_silent);
+
 void link_reader_reset(link_reader_t *reader);
 bool link_reader_feed(link_reader_t *reader, uint8_t byte, head_state_t *state);
 int link_pose_index(const char *pose);

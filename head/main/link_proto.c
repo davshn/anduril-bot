@@ -302,6 +302,14 @@ static bool apply(char *body, link_reader_t *reader, head_state_t *state)
     return false;
 }
 
+int link_backlight_percent(bool screen_off, bool belly_silent)
+{
+    if (belly_silent) {
+        return LINK_DIM_PERCENT;
+    }
+    return screen_off ? 0 : 100;
+}
+
 static bool parse_line(char *line, size_t len, link_reader_t *reader, head_state_t *state)
 {
     if (len < 4 || line[0] != '$' || line[len - 3] != '*') {

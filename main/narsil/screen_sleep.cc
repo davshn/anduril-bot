@@ -110,8 +110,12 @@ void StartScreenSleep(Display* screen, Backlight* light) {
 
 void ScreenSleepWakeUp() {
     Application::GetInstance().Schedule([] {
-        if (timer != nullptr) {
-            timer->WakeUp();
+        if (timer == nullptr) {
+            return;
         }
+        timer->WakeUp();
+        // The timer enters sleep mode before its callback queues Apply(true), so a wake in between
+        // finds it awake while the screens still go dark: light them here too.
+        Apply(false);
     });
 }

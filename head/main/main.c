@@ -33,7 +33,6 @@
 #define LISTENING    0x3B8BFF
 #define SPEAKING     0x22B573
 #define DIM_AFTER_US (15 * 1000 * 1000)
-#define DIM_PERCENT  20
 #define DARK_POLL_MS 20
 #define SQUARE_US    (10 * 1000 * 1000)
 
@@ -276,11 +275,11 @@ void app_main(void)
         int64_t now = esp_timer_get_time();
         bool pressed = gpio_get_level(PIN_BOOT) == 0;
         if (pressed && !was_pressed) {
-            if (state.screen_off && !dim) {
+            if (!dim) {
                 head_link_send_wake();
-                state.screen_off = false;
                 ESP_LOGI(TAG, "BOOT pressed: asking the belly to light both screens");
             }
+            state.screen_off = false;
             square_until = now + SQUARE_US;
             last_line = now;
             dim = false;
@@ -305,17 +304,15 @@ void app_main(void)
             shown = state;
         } else if (!dim && now - last_line > DIM_AFTER_US) {
             dim = true;
-            ESP_LOGW(TAG, "no line from the belly for 15 s: dimmed to %d%%%s", DIM_PERCENT,
+            ESP_LOGW(TAG, "no line from the belly for 15 s: dimmed to %d%%%s", LINK_DIM_PERCENT,
                      state.lyrics != LYRICS_OFF ? ", Anduril instead of lyrics" : "");
             state.lyrics = LYRICS_OFF;
         }
-        // A silent belly wins over its last "screens off": the dimmed face shows it is gone.
-        bool want_dark = state.screen_off && !dim;
-        if (want_dark != dark) {
-            dark = want_dark;
+        int want_level = link_backlight_percent(state.screen_off, dim);
+        if ((want_level == 0) != dark) {
+            dark = want_level == 0;
             ESP_LOGI(TAG, "belly says screens %s", dark ? "off: no frames until they come back" : "on");
         }
-        int want_level = dark ? 0 : dim ? DIM_PERCENT : 100;
         if (want_level != level) {
             backlight(want_level);
             level = want_level;

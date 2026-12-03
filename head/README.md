@@ -15,7 +15,7 @@ Build, flash, wiring and checks are in the repository [README](../.github/README
 | `$N1,E,<emotion>*`      | The emotion the belly shows: 1-15 characters of `a-z`, `0-9` and `_`      |
 | `$N1,H*1B`              | Sent by the head once at boot, so the belly answers at once                |
 | `$N1,S,on*` / `$N1,S,off*` | The belly lights the head or turns it dark: no backlight and no frames. An older head ignores it |
-| `$N1,W*04`              | Sent by the head when its **BOOT** is pressed while it is dark: the belly lights both screens |
+| `$N1,W*04`              | Sent by the head when its **BOOT** is pressed: the belly lights both screens and starts its idle countdown again |
 | `$N1,L,<command>*`      | A room-light command: `on`, `off`, `bri,<0-100>`, `rgb,<rrggbb>` or `white,<0-255>,<0-255>` |
 | `$N1,Y,<seq>,<k><n>,<text>*` | Part `k` of the `n` parts (1-4) of lyric view `seq` (`0-9`, `a-z`): up to 50 bytes of UTF-8, commas included. One empty part is the music note |
 | `$N1,Y,off*`            | No lyrics: Anduril's face again                                            |

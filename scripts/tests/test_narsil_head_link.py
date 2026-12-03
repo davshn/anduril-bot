@@ -158,6 +158,10 @@ int main(void)
     show_screen("screen_on", feed(line("N1,S,on")));
     show("screen_keeps_pose_and_voice", feed(line("N1,S,off")) + feed(line("N1,S,on")));
     printf("wake_line=%.*s\\n\n", (int)strlen(LINK_WAKE) - 1, LINK_WAKE);
+    printf("backlight_on=%d\n", link_backlight_percent(false, false));
+    printf("backlight_off=%d\n", link_backlight_percent(true, false));
+    printf("backlight_silent_belly=%d\n", link_backlight_percent(false, true));
+    printf("backlight_silent_belly_after_off=%d\n", link_backlight_percent(true, true));
     show_lyrics("lyrics_initial", 0);
     show_lyrics("lyrics_line", feed(line("N1,Y,1,11,Hola")));
     show_lyrics("lyrics_note", feed(line("N1,Y,2,11,")));
@@ -328,6 +332,10 @@ int main() {
     std::printf("hello_is_not_wake=%d\n", Count(detector, "$N1,H*1B\n", HeadRequest::kWake));
     std::printf("screen_on=%s\n", Escape(HeadScreenLine(true)).c_str());
     std::printf("screen_off=%s\n", Escape(HeadScreenLine(false)).c_str());
+    std::printf("lit_belly_on=%d\n", HeadScreenLit(true, false));
+    std::printf("lit_belly_off=%d\n", HeadScreenLit(false, false));
+    std::printf("lit_belly_off_lyrics=%d\n", HeadScreenLit(false, true));
+    std::printf("lit_belly_on_lyrics=%d\n", HeadScreenLit(true, true));
     std::printf("lyrics_off=%s\n", Escape(HeadLyricsOffLine()).c_str());
     Lyric("lyric_short", '3', "Primera l\xc3\xadnea inventada");
     Lyric("lyric_note", '4', "");
@@ -427,6 +435,10 @@ HEAD_EXPECTED = {
     "screen_wrong_checksum": "0,off,abcdefghijklmno",
     "screen_on": "1,on,abcdefghijklmno",
     "screen_keeps_pose_and_voice": "2,error,3,idle",
+    "backlight_on": "100",
+    "backlight_off": "0",
+    "backlight_silent_belly": "20",
+    "backlight_silent_belly_after_off": "20",
     "lyrics_initial": "0,0,",
     "lyrics_line": "1,2,Hola",
     "lyrics_note": "1,1,",
@@ -533,6 +545,10 @@ BELLY_EXPECTED = {
     "wake_with_field": "0",
     "wake_is_not_hello": "0",
     "hello_is_not_wake": "0",
+    "lit_belly_on": "1",
+    "lit_belly_off": "0",
+    "lit_belly_off_lyrics": "1",
+    "lit_belly_on_lyrics": "1",
 }
 
 

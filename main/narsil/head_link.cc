@@ -123,6 +123,7 @@ void HeadLinkTask(void*) {
                         break;
                     case HeadRequest::kWake:
                         ESP_LOGI(TAG, "The head's BOOT button asks for the screens");
+                        screen_on.store(true);
                         RequestWake();
                         break;
                     case HeadRequest::kNone:
@@ -146,7 +147,7 @@ void HeadLinkTask(void*) {
             SendLyrics(shown, lyrics_seq);
             sent_lyrics = shown;
         }
-        const bool screen = screen_on.load() || shown.view != HeadLyricsView::kOff;
+        const bool screen = HeadScreenLit(screen_on.load(), shown.view != HeadLyricsView::kOff);
         if (screen != sent_screen) {
             ESP_LOGI(TAG, "Head: screen %s", screen ? "on" : "off");
             Send(HeadScreenLine(screen));

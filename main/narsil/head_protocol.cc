@@ -30,6 +30,10 @@ std::string HeadEmotionLine(const char* emotion) {
 
 std::string HeadScreenLine(bool on) { return HeadLine(on ? "N1,S,on" : "N1,S,off"); }
 
+bool HeadScreenLit(bool belly_screen_on, bool lyrics_shown) {
+    return belly_screen_on || lyrics_shown;
+}
+
 std::string HeadLyricsOffLine() { return HeadLine("N1,Y,off"); }
 
 namespace {

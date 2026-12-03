@@ -19,6 +19,8 @@ inline constexpr int kHeadLyricMaxParts = 4;
 
 // "N1,S,on" or "N1,S,off": the head lights its screen or turns it dark.
 std::string HeadScreenLine(bool on);
+// Whether the head's screen is lit: while the belly's is, or while the head shows lyrics.
+bool HeadScreenLit(bool belly_screen_on, bool lyrics_shown);
 
 // "N1,Y,off": the head shows Anduril's face again.
 std::string HeadLyricsOffLine();
