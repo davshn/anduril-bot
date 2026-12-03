@@ -29,6 +29,7 @@ It is **open source** firmware, released under the [MIT](#license) license, and 
 - [Room light](#room-light)
 - [TV](#tv)
 - [Music mode](#music-mode)
+- [Home screen](#home-screen)
 - [GitHub tab](#github-tab)
 - [Logs](#logs)
 - [Wake word "Anduril" (test)](#wake-word-anduril-test)
@@ -53,7 +54,8 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 - **She has a face.** Under the cube, Anduril floats gently up and down, blinks every few seconds (every third blink is a double one), and the gems on her hood pulse with amber light.
 - **Her face follows her body.** She makes the same face the belly shows: happy, sad, angry, surprised, thinking, loving, sleepy or calm. A blue dot shows above her while she listens and a green one while she speaks. When the belly goes quiet, the head dims to 20 % and keeps animating; it lights up again as soon as the belly is back.
 - **She runs the room light.** "Apaga la luz", "pon la luz roja", "baja el brillo": the belly tells the head, and the head sends the command to your Bluetooth bulbs. See [Room light](#room-light).
-- **She shows your pull requests.** The belly's screen has tabs: her face, and GitHub, with your open pull requests and their CI. From the touchscreen you can open one, see its checks and comments, and merge it after a confirmation. By voice, "¿cómo van mis PRs?" gets a summary. See [GitHub tab](#github-tab).
+- **Her belly is a remote.** The belly's home screen has the room light, the TV's power and volume, and YouTube's previous and next on the TV, under the last line of what you said to each other. See [Home screen](#home-screen).
+- **She shows your pull requests.** The belly's second tab is GitHub, with your open pull requests and their CI. From the touchscreen you can open one, see its checks and comments, and merge it after a confirmation. By voice, "¿cómo van mis PRs?" gets a summary. See [GitHub tab](#github-tab).
 - **She runs the TV.** "Apaga el televisor", "sube el volumen", "abre YouTube", "pon el HDMI 2": the belly talks to your LG webOS TV on the home network. See [TV](#tv).
 - **She plays songs with their lyrics.** "Pon Despacito": the song plays on the TV and the head shows the line being sung instead of her face. See [Music mode](#music-mode).
 
@@ -435,6 +437,7 @@ Ask Anduril for a song and she plays it on the TV through YouTube while the head
 - "Pon la letra de lo que está sonando": with YouTube already open on the TV, she looks up the lyrics of the video that is playing and of the ones after it.
 - "Quita la letra": the song goes on and Anduril's face comes back, also for the videos after it.
 - "Para la música": the video stops and Anduril's face comes back.
+- "Pasa a la siguiente canción", "pon la anterior": YouTube's own next and previous on the TV, like the buttons on the [home screen](#home-screen). They never search; "el siguiente" after a video search is still the next result of that search.
 
 It needs everything [YouTube videos](#youtube-videos) needs, plus the server's `play_song` plugin (see [Songs with lyrics](../server/README.md#songs-with-lyrics)) and both boards updated. The server finds the song on YouTube and its time-synced lyrics on [LRCLIB](https://lrclib.net), picks the video whose length matches the lyrics, gives the lyrics to the belly, and the belly casts the video. While it plays, the belly keeps the remote-control session it cast with: YouTube tells it when the video plays, pauses, jumps, buffers, shows an ad or changes, and the belly asks where the song is every five seconds. It sends the head the line being sung, 0.4 seconds early so you read it as it is sung, and the line after it. A pause under 1.5 seconds between two lines keeps the last line on screen instead of flashing the note.
 
@@ -474,16 +477,29 @@ The blue and green dots still show while she listens and speaks, and you can tal
 
 The belly's log prints `Lyrics armed: N lines` when the server sends them, `Following the song for its lyrics` after the cast, `Head: lyrics line` or `note` as the view changes (never the text), and `Song over: the head shows Anduril again` at the end. For the videos after it, it prints `YouTube moved to another video: looking for its lyrics`, the `Lyrics lookup:` steps with their HTTP codes and counts, and `Lyrics lookup done: N line(s)`. The head's log prints `belly says lyrics on`, `between lines` or `off`.
 
-## GitHub tab
+## Home screen
 
-The belly's screen is in landscape (800 × 480), with a rail of tabs on its left: Anduril's face opens her tab, the GitHub mark opens GitHub. Both follow the look of the owner's anduril-proxy app: her tab, with her face, the chat and the status bars as before, uses its light forest palette; the GitHub tab uses its dark one; and the rail takes the colors of the tab on screen.
+The belly's screen is in landscape (800 × 480), with a rail on its left: Anduril's face on top, then the home and GitHub tabs, and at the bottom a microphone that turns teal while she listens and amber while she speaks. Both tabs use the dark forest palette of the owner's anduril-proxy app, with the amber of Anduril's gems for the light. Her face lives on the head now, so the belly no longer shows it.
+
+Home is a touch remote, in large rounded cards:
+
+- **A strip on top** with the last line of the conversation ("Tú: …" or "Anduril: …") and her state (listening, speaking, idle). When you say "Andúril", the screen comes back home.
+- **Luz del cuarto:** a switch to turn it on and off, an arc to drag for the brightness (sent when you lift your finger), − and + in steps of 25 like "baja el brillo", and six colors: blanco cálido, blanco frío (the bulbs' own white channels), rojo, verde, azul and aguamarina. It shows the last command sent, as "¿cómo está la luz?" does: the bulbs never report back, and a change made with the bulbs' own app does not show.
+- **Televisor:** Encender (Wake-on-LAN) and Apagar, the volume with − and + in steps of 5, and mute (lit while the TV is muted). The volume and power are what the belly last read from the TV; it reads them again when you come back home, at most every 30 seconds, and after each volume command.
+- **YouTube en la TV:** previous and next on the TV's YouTube. They use the remote-control session the lyrics already follow; with none, the first tap joins the open YouTube app once, like "pon la letra de lo que está sonando", so the head also starts showing the lyrics. They never open the app, and a tap that fails is not retried.
+
+Every control calls the same code as its voice tool (`self.light.set`, `self.tv.control`), and the line under its card says how it went: amber "Enviando...", teal "Hecho", or coral "No se pudo:" with the reason, which fades after four seconds. TV buttons wait for the TV to answer, and are greyed out meanwhile.
+
+The cards' text uses the built-in Noto Sans 20 rather than the theme's 30 px font, the big numbers LVGL's built-in Montserrat 48, and the −, + and volume buttons LVGL's symbols in Montserrat 24; `CONFIG_NARSIL_GITHUB` selects both Montserrat sizes. The home, microphone, previous and next icons are drawn by `scripts/narsil_tab_icons.py` along with the tab icons.
+
+## GitHub tab
 
 The GitHub tab lists, on the left, the open pull requests in all the repositories you own, yours and other people's (such as Dependabot's), newest first, each with a dot for its CI: teal when it passed, red when it failed, amber while it runs, grey without CI or when GitHub does not say.
 
 - Tap a pull request to see, on the right, its checks, its last comments and reviews, and whether it can be merged. **Merge** appears when GitHub says it has no conflicts; **Aprobar** and **Pedir cambios** appear only on pull requests that someone else opened, because GitHub does not let an author review their own.
 - Every action asks first ("¿Hacer merge de #19 en anduril-bot? CI en verde."). Nothing is merged or reviewed by voice. A merge only goes through if the branch still ends at the commit you were looking at, and branch protection still applies: when either blocks a merge, the screen shows GitHub's reason.
 - "¿Cómo van mis PRs?" or "¿pasó el CI?" gets a spoken summary from the `self.github.get_status` tool, which only reads.
-- When you say "Andúril", the screen goes back to her face, so she is visible while she listens and speaks.
+- When you say "Andúril", the screen goes back home, where the strip shows the conversation.
 - The rotation is LVGL's software rotation (`CONFIG_NARSIL_BELLY_LANDSCAPE`); if the screen shows upside down for the way the belly stands, choose the 270° rotation (`CONFIG_NARSIL_BELLY_ROTATION_270`). Touch follows it.
 - The tab icons are generated into `main/narsil/belly_tab_icons.c` by `scripts/narsil_tab_icons.py` (its docstring has the command) from `head/art/anduril-neutral.png` and the Octicons GitHub mark in `main/narsil/icons/`.
 

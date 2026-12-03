@@ -148,6 +148,8 @@ int main(int argc, char** argv)
     std::printf("play_body=%s\n", SetPlaylistBody("p5nl9zD7_yk").c_str());
     std::printf("command_url_rid=%s\n", CommandUrl("lounge-token-1", session, "Andúril", 7).c_str());
     std::printf("now_playing_body=%s\n", CommandBody("getNowPlaying", 3).c_str());
+    std::printf("next_body=%s\n", CommandBody("next", 4).c_str());
+    std::printf("previous_body=%s\n", CommandBody("previous", 5).c_str());
     std::printf("poll_url=%s\n", PollUrl("lounge-token-1", session, "Andúril").c_str());
     Stream(dir, "events_whole", 1 << 20, "");
     Stream(dir, "events_bytes", 1, "");
@@ -268,6 +270,12 @@ class YouTubeLoungeTest(unittest.TestCase):
         self.assertEqual(form(url.query)["RID"], "7")
         self.assertEqual(
             form(self.results["now_playing_body"]), {"count": "1", "ofs": "3", "req0__sc": "getNowPlaying"}
+        )
+
+    def test_next_and_previous_are_plain_session_commands(self):
+        self.assertEqual(form(self.results["next_body"]), {"count": "1", "ofs": "4", "req0__sc": "next"})
+        self.assertEqual(
+            form(self.results["previous_body"]), {"count": "1", "ofs": "5", "req0__sc": "previous"}
         )
 
     def test_the_poll_streams_the_session_events(self):

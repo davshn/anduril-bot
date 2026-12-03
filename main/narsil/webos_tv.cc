@@ -16,6 +16,7 @@
 #include <fcntl.h>
 
 #include <algorithm>
+#include <array>
 #include <cerrno>
 #include <cstdio>
 #include <deque>
@@ -92,11 +93,17 @@ struct Job {
     Tv tv;
     // The music generation or request a music job was queued for, so a late job drops itself.
     uint32_t serial = 0;
+    // Set by Enqueue: callers of WebOsTvControl follow their command by it.
+    uint32_t id = 0;
 };
 
 struct Shared {
     std::mutex mutex;
     std::deque<Job> jobs;
+    uint32_t last_job = 0;
+    uint32_t running_job = 0;
+    webos::JobOutcomes outcomes;
+    TickType_t last_refresh = 0;
     std::vector<Tv> candidates;
     std::string usn;
     std::string name;
@@ -475,16 +482,28 @@ private:
     int next_id_ = 1;
 };
 
-bool Enqueue(Job job) {
+// Returns the job's id, or 0 when the queue is full.
+uint32_t Enqueue(Job job) {
+    uint32_t id;
     {
         std::lock_guard<std::mutex> lock(shared.mutex);
         if (shared.jobs.size() >= kMaxJobs) {
-            return false;
+            return 0;
         }
+        id = ++shared.last_job;
+        if (id == 0) {
+            id = ++shared.last_job;
+        }
+        job.id = id;
         shared.jobs.push_back(std::move(job));
     }
     xTaskNotifyGive(task);
-    return true;
+    return id;
+}
+
+// With shared.mutex held.
+void RecordOutcomeLocked(uint32_t job, const std::string& error) {
+    shared.outcomes.Record(job, error);
 }
 
 std::optional<Job> NextJob() {
@@ -494,7 +513,16 @@ std::optional<Job> NextJob() {
     }
     Job job = std::move(shared.jobs.front());
     shared.jobs.pop_front();
+    shared.running_job = job.id;
     return job;
+}
+
+void FinishJob(const Job& job, const std::string& error) {
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    shared.running_job = 0;
+    if (job.kind == JobKind::kCommand) {
+        RecordOutcomeLocked(job.id, error);
+    }
 }
 
 void SetError(const std::string& error) {
@@ -1805,6 +1833,18 @@ void MusicLookupTask(void* arg) {
     vTaskDelete(nullptr);
 }
 
+// With music.mutex held: a command on the session failed with `status`. Only the session it used
+// is lost, and the poll task rejoins it within its caps; one already rejoined has a new token.
+void NoteSessionLostLocked(int status, uint32_t generation, const std::string& token) {
+    if (track::AskSessionLost(status) && music.generation == generation && music.token == token &&
+        !music.rejoining && music.follow.on) {
+        music.lost = true;
+        if (music.poll != nullptr) {
+            music.poll->Close();
+        }
+    }
+}
+
 // On the TV task: asks the TV where the song is. The answer arrives on the event stream.
 void RunMusicAsk() {
     std::string url;
@@ -1833,14 +1873,7 @@ void RunMusicAsk() {
                  static_cast<unsigned>(FreeInternalRam()));
         std::lock_guard<std::mutex> lock(music.mutex);
         music.asking = false;
-        // Only the session this ask used is lost; one already rejoined has a new token.
-        if (track::AskSessionLost(status) && music.generation == generation &&
-            music.token == token && !music.rejoining && music.follow.on) {
-            music.lost = true;
-            if (music.poll != nullptr) {
-                music.poll->Close();
-            }
-        }
+        NoteSessionLostLocked(status, generation, token);
     }
 }
 
@@ -2019,6 +2052,78 @@ void RunMusicFollow(uint32_t requested) {
     }
 }
 
+enum class SessionSend { kNoSession, kRejoining, kSent, kFailed };
+
+// Sends `name` (next or previous) on the session music follows, like getNowPlaying; kFailed comes
+// with `error` set. A refusal that shows the session is gone leaves the rejoin to the poll task
+// and its caps.
+SessionSend SendOnMusicSession(const char* name, std::string* error) {
+    std::string url;
+    std::string body;
+    std::string token;
+    uint32_t generation;
+    {
+        std::lock_guard<std::mutex> lock(music.mutex);
+        if (!music.follow.on || music.token.empty()) {
+            return SessionSend::kNoSession;
+        }
+        if (music.lost || music.rejoining) {
+            return SessionSend::kRejoining;
+        }
+        url = lounge::CommandUrl(music.token, music.bind, kLoungeName, ++music.rid);
+        body = lounge::CommandBody(name, music.ofs++);
+        token = music.token;
+        generation = music.generation;
+        music.resync = true;
+    }
+    auto reply = Send(name, "POST", url, body, false, error);
+    if (reply && reply->status == 200) {
+        ESP_LOGI(TAG, "YouTube %s sent", name);
+        return SessionSend::kSent;
+    }
+    int status = reply ? reply->status : -1;
+    if (reply) {
+        *error = std::string("YouTube refused ") + name + " (HTTP " + std::to_string(status) + ")";
+    }
+    std::lock_guard<std::mutex> lock(music.mutex);
+    NoteSessionLostLocked(status, generation, token);
+    return SessionSend::kFailed;
+}
+
+// The previous or next video on the TV's YouTube, on the session music follows. With none, it
+// joins the open app once, as the lyrics follow does, and later commands reuse that session. The
+// app is never launched, and a failed command is not retried.
+void SkipYouTube(const Command& command, std::string* error) {
+    const char* name = command.action == "next_video" ? "next" : "previous";
+    SessionSend sent = SendOnMusicSession(name, error);
+    if (sent == SessionSend::kRejoining) {
+        *error = "the YouTube session is reconnecting; try again in a moment";
+        return;
+    }
+    if (sent == SessionSend::kSent || sent == SessionSend::kFailed) {
+        return;
+    }
+    uint32_t generation;
+    {
+        std::lock_guard<std::mutex> lock(music.mutex);
+        generation = music.generation;
+    }
+    std::string token;
+    lounge::BindSession session;
+    if (!OpenLounge(false, &token, &session, error)) {
+        if (error->empty()) {
+            *error = "YouTube is not open on the TV";
+        }
+        return;
+    }
+    StartFollowOnly(token, session, generation);
+    SessionSend retried = SendOnMusicSession(name, error);
+    if ((retried == SessionSend::kNoSession || retried == SessionSend::kRejoining) &&
+        error->empty()) {
+        *error = "the YouTube session ended before the command was sent";
+    }
+}
+
 void StopMusic() {
     std::lock_guard<std::mutex> lock(music.mutex);
     music.session.Off();
@@ -2027,28 +2132,39 @@ void StopMusic() {
 }
 #endif
 
-void RunCommand(const Command& command) {
+// Returns the error, or "" when the command went through.
+std::string RunCommand(const Command& command) {
     if (command.action == "on") {
         SendWake();
-        return;
+        return "";
     }
     if (command.action == "play_youtube") {
         std::string error;
         PlayYouTube(command, &error);
         SetError(error);
-        return;
+        return error;
     }
     if (command.action == "stop_youtube") {
         std::string error;
         StopYouTube(&error);
         SetError(error);
-        return;
+        return error;
+    }
+    if (command.action == "next_video" || command.action == "previous_video") {
+        std::string error;
+#ifdef CONFIG_NARSIL_HEAD_LINK
+        SkipYouTube(command, &error);
+#else
+        error = "the previous and next videos need the head link";
+#endif
+        SetError(error);
+        return error;
     }
     Session session;
     std::string error;
     if (!OpenPaired(session, &error)) {
         SetError(error);
-        return;
+        return error;
     }
     const std::string& action = command.action;
     if (action == "off") {
@@ -2102,6 +2218,7 @@ void RunCommand(const Command& command) {
         RefreshState(session, false);
     }
     SetError(error);
+    return error;
 }
 
 void RunRefresh() {
@@ -2130,6 +2247,11 @@ bool Paired() {
 void DropJobs(const char* reason) {
     std::lock_guard<std::mutex> lock(shared.mutex);
     if (!shared.jobs.empty()) {
+        for (const Job& job : shared.jobs) {
+            if (job.kind == JobKind::kCommand) {
+                RecordOutcomeLocked(job.id, reason);
+            }
+        }
         shared.jobs.clear();
         shared.last_error = reason;
     }
@@ -2156,6 +2278,7 @@ void WebOsTvTask(void*) {
             continue;
         }
         while (auto job = NextJob()) {
+            std::string error;
             switch (job->kind) {
                 case JobKind::kDiscover:
                     RunDiscover();
@@ -2164,7 +2287,7 @@ void WebOsTvTask(void*) {
                     RunPair(job->tv);
                     break;
                 case JobKind::kCommand:
-                    RunCommand(job->command);
+                    error = RunCommand(job->command);
                     break;
                 case JobKind::kRefresh:
                     RunRefresh();
@@ -2190,6 +2313,7 @@ void WebOsTvTask(void*) {
 #endif
                     break;
             }
+            FinishJob(*job, error);
         }
     }
 }
@@ -2259,45 +2383,47 @@ std::string CandidatesJson() {
     return PrintAndFree(json);
 }
 
-ToolResult Control(const PropertyList& properties) {
-    Command command{properties["action"].value<std::string>(),
-                    properties["value"].value<std::string>(), properties["level"].value<int>()};
-    ESP_LOGI(TAG, "Tool self.tv.control: %s \"%s\" %d", command.action.c_str(),
-             command.value.c_str(), command.level);
+// The reason a command cannot be queued now, or "" when it can.
+std::string RefuseCommand(const Command& command) {
     std::string invalid = webos::ValidateCommand(command);
     if (!invalid.empty()) {
-        return std::unexpected(invalid);
+        return invalid;
     }
-    {
-        std::lock_guard<std::mutex> lock(shared.mutex);
-        if (shared.key.empty()) {
-            return std::unexpected(
-                std::string("The TV is not set up yet: use self.tv.setup first."));
-        }
-        if (shared.pairing) {
-            return std::unexpected(std::string("The TV is being paired; try again in a moment."));
-        }
-        if (command.action == "on" && shared.macs.empty()) {
-            return std::unexpected(
-                std::string("The TV did not report a MAC address, so it cannot be turned on from "
-                            "here; turn it on with the remote."));
-        }
-        const std::vector<Choice>* known = command.action == "open_app" ? &shared.apps
-                                           : command.action == "input"  ? &shared.inputs
-                                                                        : nullptr;
-        if (known != nullptr && !known->empty() && !webos::MatchChoice(*known, command.value)) {
-            std::string names;
-            for (size_t i = 0; i < known->size() && i < 20; i++) {
-                names += (i ? ", " : "") +
-                         ((*known)[i].label.empty() ? (*known)[i].id : (*known)[i].label);
-            }
-            return std::unexpected("No match for \"" + command.value + "\". Available: " + names);
-        }
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    if (shared.key.empty()) {
+        return "The TV is not set up yet: use self.tv.setup first.";
     }
-    if (!Enqueue(Job{JobKind::kCommand, command, {}})) {
-        return std::unexpected(std::string("The TV is busy; try again in a moment."));
+    if (shared.pairing) {
+        return "The TV is being paired; try again in a moment.";
     }
-    if (command.action == "on") {
+    if (command.action == "on" && shared.macs.empty()) {
+        return "The TV did not report a MAC address, so it cannot be turned on from here; turn it "
+               "on with the remote.";
+    }
+    const std::vector<Choice>* known = command.action == "open_app" ? &shared.apps
+                                       : command.action == "input"  ? &shared.inputs
+                                                                    : nullptr;
+    if (known != nullptr && !known->empty() && !webos::MatchChoice(*known, command.value)) {
+        std::string names;
+        for (size_t i = 0; i < known->size() && i < 20; i++) {
+            names +=
+                (i ? ", " : "") + ((*known)[i].label.empty() ? (*known)[i].id : (*known)[i].label);
+        }
+        return "No match for \"" + command.value + "\". Available: " + names;
+    }
+    return "";
+}
+
+ToolResult Control(const PropertyList& properties) {
+    std::string action = properties["action"].value<std::string>();
+    ESP_LOGI(TAG, "Tool self.tv.control: %s \"%s\" %d", action.c_str(),
+             properties["value"].value<std::string>().c_str(), properties["level"].value<int>());
+    TvCommandResult result = WebOsTvControl(action, properties["value"].value<std::string>(),
+                                            properties["level"].value<int>());
+    if (result.job == 0) {
+        return std::unexpected(result.error);
+    }
+    if (action == "on") {
         return std::string(
             "Wake-on-LAN sent. The TV turns on in a few seconds if \"Turn on via Wi-Fi\" is "
             "enabled on it.");
@@ -2305,14 +2431,23 @@ ToolResult Control(const PropertyList& properties) {
     return std::string("Sent to the TV.");
 }
 
+// Queues a refresh unless one was queued in the last kStatusRefreshGap.
+void RefreshThrottled() {
+    TickType_t now = xTaskGetTickCount();
+    {
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        if (shared.key.empty() ||
+            (shared.last_refresh != 0 && now - shared.last_refresh < kStatusRefreshGap)) {
+            return;
+        }
+        shared.last_refresh = now;
+    }
+    Enqueue(Job{JobKind::kRefresh, {}, {}});
+}
+
 ToolResult GetStatus(const PropertyList&) {
     ESP_LOGI(TAG, "Tool self.tv.get_status");
-    static TickType_t last_refresh = 0;
-    TickType_t now = xTaskGetTickCount();
-    if (Paired() && (last_refresh == 0 || now - last_refresh >= kStatusRefreshGap)) {
-        last_refresh = now;
-        Enqueue(Job{JobKind::kRefresh, {}, {}});
-    }
+    RefreshThrottled();
     return StatusJson();
 }
 
@@ -2452,7 +2587,7 @@ void RegisterTools() {
         "self.tv.control",
         "Control the owner's LG TV.\n"
         "action: on, off, volume_up, volume_down, set_volume, mute, unmute, open_app, input, "
-        "play_youtube, stop_youtube.\n"
+        "play_youtube, stop_youtube, next_video, previous_video.\n"
         "level: for set_volume the volume 0-100; for volume_up and volume_down the step "
         "(-1 means 5); otherwise -1.\n"
         "value: for open_app the app name (YouTube, Netflix...); for input the input name or "
@@ -2460,6 +2595,9 @@ void RegisterTools() {
         "search_youtube returned. play_youtube opens the TV's YouTube app if needed and casts "
         "that video to it, like a phone's cast button; it can take up to 20 seconds. "
         "stop_youtube stops the video or song playing on the TV (\"para la música\").\n"
+        "next_video and previous_video press the TV's YouTube next and previous buttons, for "
+        "\"pasa a la siguiente canción\" or \"pon la anterior\" while YouTube plays on the TV; "
+        "they never search.\n"
         "\"on\" uses Wake-on-LAN and works only if \"Turn on via Wi-Fi\" is enabled on the TV. "
         "The command runs in the background; confirm it briefly.",
         PropertyList({Property("action", kPropertyTypeString).SetMaxLength(16),
@@ -2500,4 +2638,54 @@ void StartWebOsTv() {
     xTaskCreate(WebOsTvTask, "webos_tv", 12288, nullptr, 2, &task);
     RegisterTools();
     ESP_LOGI(TAG, "TV %s", shared.key.empty() ? "not paired" : shared.name.c_str());
+}
+
+TvCommandResult WebOsTvControl(const std::string& action, const std::string& value, int level) {
+    Command command{action, value, level};
+    if (task == nullptr) {
+        return {0, "The TV is not started."};
+    }
+    std::string refused = RefuseCommand(command);
+    if (!refused.empty()) {
+        return {0, refused};
+    }
+    uint32_t job = Enqueue(Job{JobKind::kCommand, command, {}});
+    if (job == 0) {
+        return {0, "The TV is busy; try again in a moment."};
+    }
+    return {job, ""};
+}
+
+TvJobState WebOsTvJobState(uint32_t job, std::string* error) {
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    bool active = job == shared.running_job ||
+                  std::any_of(shared.jobs.begin(), shared.jobs.end(),
+                              [job](const Job& queued) { return queued.id == job; });
+    switch (shared.outcomes.Find(job, active, error)) {
+        case webos::JobOutcomes::State::kPending:
+            return TvJobState::kPending;
+        case webos::JobOutcomes::State::kDone:
+            return TvJobState::kDone;
+        case webos::JobOutcomes::State::kFailed:
+            return TvJobState::kFailed;
+        default:
+            return TvJobState::kUnknown;
+    }
+}
+
+TvSnapshot WebOsTvSnapshot() {
+    std::lock_guard<std::mutex> lock(shared.mutex);
+    TvSnapshot snapshot;
+    snapshot.paired = !shared.key.empty();
+    snapshot.reachable = shared.reachable;
+    snapshot.power = shared.power;
+    snapshot.volume = shared.volume;
+    snapshot.muted = shared.muted;
+    return snapshot;
+}
+
+void WebOsTvRefresh() {
+    if (task != nullptr) {
+        RefreshThrottled();
+    }
 }

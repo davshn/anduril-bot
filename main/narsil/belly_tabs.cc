@@ -3,11 +3,16 @@
 #include <vector>
 
 #include "application.h"
+#include "narsil/anduril_palette.h"
+#include "narsil/belly_tab_icons.h"
 
 namespace {
 
+namespace palette = anduril_palette::dark;
+
 constexpr int kRailSize = 80;
 constexpr int kButtonSize = 64;
+constexpr int kVoiceSize = 52;
 constexpr int kMaxTabs = 4;
 constexpr uint32_t kStatePollMs = 300;
 
@@ -22,6 +27,8 @@ struct Tab {
 
 lv_obj_t* screen_ = nullptr;
 lv_obj_t* rail_ = nullptr;
+lv_obj_t* voice_ = nullptr;
+lv_obj_t* voice_icon_ = nullptr;
 bool landscape_ = false;
 std::vector<Tab> tabs_;
 int current_ = 0;
@@ -42,7 +49,7 @@ lv_obj_t* CreatePage(lv_obj_t* parent) {
     return page;
 }
 
-// The display sized its objects to the whole screen; fit them to tab 0's page instead.
+// The display sized its objects to the whole screen; fit them to the hidden page instead.
 void FitToPage(lv_obj_t* child) {
     if (lv_obj_get_style_width(child, LV_PART_MAIN) == LV_HOR_RES) {
         lv_obj_set_width(child, LV_PCT(100));
@@ -54,6 +61,9 @@ void FitToPage(lv_obj_t* child) {
 
 // The rail and every tab button take the palette of the tab on screen.
 void PaintRail() {
+    if (tabs_.empty()) {
+        return;
+    }
     const BellyTabPalette& palette = tabs_[current_].palette;
     lv_obj_set_style_bg_color(rail_, palette.rail, 0);
     lv_obj_set_style_border_color(rail_, palette.border, 0);
@@ -76,7 +86,7 @@ void OnTabClicked(lv_event_t* event) {
 void AddButton(Tab& tab, const lv_image_dsc_t* icon, int index) {
     tab.button = lv_button_create(rail_);
     lv_obj_set_size(tab.button, kButtonSize, kButtonSize);
-    lv_obj_set_style_radius(tab.button, 8, 0);
+    lv_obj_set_style_radius(tab.button, 16, 0);
     lv_obj_set_style_shadow_width(tab.button, 0, 0);
     lv_obj_set_style_border_width(tab.button, 0, 0);
     lv_obj_set_style_pad_all(tab.button, 0, 0);
@@ -88,7 +98,48 @@ void AddButton(Tab& tab, const lv_image_dsc_t* icon, int index) {
                         reinterpret_cast<void*>(static_cast<intptr_t>(index)));
 }
 
-// Back to the face as soon as the owner talks to Anduril.
+// Anduril's face at the start of the rail, under a rule.
+void AddLogo(const lv_image_dsc_t* logo) {
+    lv_obj_t* image = lv_image_create(rail_);
+    lv_image_set_src(image, logo);
+    lv_obj_t* rule = lv_obj_create(rail_);
+    lv_obj_set_size(rule, landscape_ ? kButtonSize - 20 : 1, landscape_ ? 1 : kButtonSize - 20);
+    lv_obj_set_style_border_width(rule, 0, 0);
+    lv_obj_set_style_radius(rule, 0, 0);
+    lv_obj_set_style_bg_opa(rule, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(rule, lv_color_hex(palette::kLine), 0);
+}
+
+// The voice state at the end of the rail: teal while listening, amber while speaking.
+void AddVoice() {
+    voice_ = lv_obj_create(rail_);
+    lv_obj_add_flag(voice_, LV_OBJ_FLAG_FLOATING);
+    lv_obj_remove_flag(voice_, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_remove_flag(voice_, LV_OBJ_FLAG_SCROLLABLE);
+    lv_obj_set_size(voice_, kVoiceSize, kVoiceSize);
+    lv_obj_align(voice_, landscape_ ? LV_ALIGN_BOTTOM_MID : LV_ALIGN_RIGHT_MID, 0, 0);
+    lv_obj_set_style_radius(voice_, LV_RADIUS_CIRCLE, 0);
+    lv_obj_set_style_pad_all(voice_, 0, 0);
+    lv_obj_set_style_bg_opa(voice_, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(voice_, lv_color_hex(palette::kSurface3), 0);
+    lv_obj_set_style_border_width(voice_, 2, 0);
+    voice_icon_ = lv_image_create(voice_);
+    lv_image_set_src(voice_icon_, &belly_icon_voice);
+    lv_obj_center(voice_icon_);
+    lv_obj_set_style_image_recolor_opa(voice_icon_, LV_OPA_COVER, 0);
+}
+
+void PaintVoice(DeviceState state) {
+    uint32_t color = state == kDeviceStateListening  ? palette::kSuccess
+                     : state == kDeviceStateSpeaking ? palette::kWarning
+                                                     : palette::kText2;
+    uint32_t border =
+        state == kDeviceStateListening || state == kDeviceStateSpeaking ? color : palette::kLine;
+    lv_obj_set_style_border_color(voice_, lv_color_hex(border), 0);
+    lv_obj_set_style_image_recolor(voice_icon_, lv_color_hex(color), 0);
+}
+
+// Home as soon as the owner talks to Anduril, where the strip shows the conversation.
 void OnStatePoll(lv_timer_t*) {
     DeviceState state = Application::GetInstance().GetDeviceState();
     bool talking = state == kDeviceStateListening || state == kDeviceStateSpeaking;
@@ -96,13 +147,15 @@ void OnStatePoll(lv_timer_t*) {
     if (talking && !was_talking && current_ != 0) {
         BellyTabsSelect(0);
     }
+    if (state != last_state_) {
+        PaintVoice(state);
+    }
     last_state_ = state;
 }
 
 }  // namespace
 
-void BellyTabsSetup(lv_obj_t* screen, const lv_image_dsc_t* main_icon,
-                    const BellyTabPalette& main_palette) {
+void BellyTabsSetup(lv_obj_t* screen, const lv_image_dsc_t* logo) {
     if (screen_ != nullptr) {
         return;
     }
@@ -113,11 +166,10 @@ void BellyTabsSetup(lv_obj_t* screen, const lv_image_dsc_t* main_icon,
     for (uint32_t i = 0; i < lv_obj_get_child_count(screen); i++) {
         existing.push_back(lv_obj_get_child(screen, static_cast<int32_t>(i)));
     }
-    Tab main_tab;
-    main_tab.page = CreatePage(screen);
-    main_tab.palette = main_palette;
+    lv_obj_t* hidden = CreatePage(screen);
+    lv_obj_add_flag(hidden, LV_OBJ_FLAG_HIDDEN);
     for (lv_obj_t* child : existing) {
-        lv_obj_set_parent(child, main_tab.page);
+        lv_obj_set_parent(child, hidden);
         FitToPage(child);
     }
 
@@ -139,11 +191,13 @@ void BellyTabsSetup(lv_obj_t* screen, const lv_image_dsc_t* main_icon,
     lv_obj_set_style_pad_gap(rail_, 12, 0);
     lv_obj_set_style_border_width(rail_, 1, 0);
     lv_obj_set_style_bg_opa(rail_, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(rail_, lv_color_hex(palette::kSurface1), 0);
+    lv_obj_set_style_border_color(rail_, lv_color_hex(palette::kLine), 0);
     lv_obj_remove_flag(rail_, LV_OBJ_FLAG_SCROLLABLE);
 
-    tabs_.push_back(main_tab);
-    AddButton(tabs_.back(), main_icon, 0);
-    PaintRail();
+    AddLogo(logo);
+    AddVoice();
+    PaintVoice(kDeviceStateUnknown);
     lv_timer_create(OnStatePoll, kStatePollMs, nullptr);
 }
 
@@ -156,7 +210,9 @@ lv_obj_t* BellyTabsAdd(const lv_image_dsc_t* icon, const BellyTabPalette& palett
     tab.page = CreatePage(screen_);
     tab.palette = palette;
     tab.on_shown = on_shown;
-    lv_obj_add_flag(tab.page, LV_OBJ_FLAG_HIDDEN);
+    if (!tabs_.empty()) {
+        lv_obj_add_flag(tab.page, LV_OBJ_FLAG_HIDDEN);
+    }
     tabs_.push_back(tab);
     AddButton(tabs_.back(), icon, static_cast<int>(tabs_.size()) - 1);
     PaintRail();

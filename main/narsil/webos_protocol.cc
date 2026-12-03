@@ -409,12 +409,13 @@ std::optional<std::string> MatchChoice(const std::vector<Choice>& choices,
 
 std::string ValidateCommand(const Command& command) {
     static constexpr const char* kActions[] = {
-        "on",     "off",      "volume_up", "volume_down",  "set_volume",  "mute",
-        "unmute", "open_app", "input",     "play_youtube", "stop_youtube"};
+        "on",           "off",        "volume_up",     "volume_down", "set_volume",
+        "mute",         "unmute",     "open_app",      "input",       "play_youtube",
+        "stop_youtube", "next_video", "previous_video"};
     if (std::none_of(std::begin(kActions), std::end(kActions),
                      [&](const char* action) { return command.action == action; })) {
         return "action must be one of on, off, volume_up, volume_down, set_volume, mute, unmute, "
-               "open_app, input, play_youtube, stop_youtube";
+               "open_app, input, play_youtube, stop_youtube, next_video, previous_video";
     }
     if (command.action == "play_youtube" && !IsYouTubeVideoId(command.value)) {
         return "play_youtube needs value: an 11-character YouTube video id from search_youtube";
@@ -440,6 +441,22 @@ bool IsYouTubeVideoId(std::string_view id) {
                return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
                       c == '-' || c == '_';
            });
+}
+
+void JobOutcomes::Record(uint32_t job, const std::string& error) {
+    entries_[job % kSize] = Entry{job, error};
+}
+
+JobOutcomes::State JobOutcomes::Find(uint32_t job, bool active, std::string* error) const {
+    const Entry& entry = entries_[job % kSize];
+    if (job != 0 && entry.job == job) {
+        if (entry.error.empty()) {
+            return State::kDone;
+        }
+        *error = entry.error;
+        return State::kFailed;
+    }
+    return active ? State::kPending : State::kUnknown;
 }
 
 }  // namespace webos
