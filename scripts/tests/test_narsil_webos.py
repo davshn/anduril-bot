@@ -162,6 +162,9 @@ int main(void)
     Validate("invalid_play_youtube_short", "play_youtube", "a-B_9cDeFg", -1);
     Validate("invalid_play_youtube_quote", "play_youtube", "a-B_9cDeF\"H", -1);
     Validate("valid_stop_youtube", "stop_youtube", "", -1);
+    Validate("valid_next_video", "next_video", "", -1);
+    Validate("valid_previous_video", "previous_video", "", -1);
+    Validate("invalid_skip", "skip_video", "", -1);
     std::printf("youtube_app=%s\n", kYouTubeAppId);
     return 0;
 }
@@ -253,6 +256,9 @@ EXPECTED = {
     "invalid_play_youtube_short": "error",
     "invalid_play_youtube_quote": "error",
     "valid_stop_youtube": "ok",
+    "valid_next_video": "ok",
+    "valid_previous_video": "ok",
+    "invalid_skip": "error",
     "youtube_app": "youtube.leanback.v4",
 }
 

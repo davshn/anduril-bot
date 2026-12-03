@@ -34,24 +34,9 @@ ToolResult SetLight(const PropertyList& properties) {
     ESP_LOGI(TAG, "Tool self.light.set: power \"%s\", color \"%s\", brightness %d, change %d",
              request.power.c_str(), request.color.c_str(), request.brightness,
              request.brightness_change);
-    {
-        std::lock_guard<std::mutex> lock(status_mutex);
-        request = head_light::ResolveBrightness(request, status);
-    }
-    head_light::Plan plan = head_light::PlanRequest(request);
-    if (!plan.error.empty()) {
-        return std::unexpected(plan.error);
-    }
-    for (const std::string& line : plan.lines) {
-        if (!HeadLinkSendLight(line)) {
-            return std::unexpected(
-                std::string("La cabeza está ocupada con otras órdenes de luz; inténtalo en un "
-                            "momento."));
-        }
-    }
-    {
-        std::lock_guard<std::mutex> lock(status_mutex);
-        status = head_light::Apply(status, request);
+    std::string error = HeadLightSet(request);
+    if (!error.empty()) {
+        return std::unexpected(error);
     }
     return std::string("Listo.");
 }
@@ -76,6 +61,31 @@ ToolResult GetStatus(const PropertyList&) {
 }
 
 }  // namespace
+
+std::string HeadLightSet(const head_light::Request& asked) {
+    head_light::Request request;
+    {
+        std::lock_guard<std::mutex> lock(status_mutex);
+        request = head_light::ResolveBrightness(asked, status);
+    }
+    head_light::Plan plan = head_light::PlanRequest(request);
+    if (!plan.error.empty()) {
+        return plan.error;
+    }
+    for (const std::string& line : plan.lines) {
+        if (!HeadLinkSendLight(line)) {
+            return "La cabeza está ocupada con otras órdenes de luz; inténtalo en un momento.";
+        }
+    }
+    std::lock_guard<std::mutex> lock(status_mutex);
+    status = head_light::Apply(status, request);
+    return "";
+}
+
+head_light::Status HeadLightStatus() {
+    std::lock_guard<std::mutex> lock(status_mutex);
+    return status;
+}
 
 void StartHeadLight() {
     auto& server = McpServer::GetInstance();

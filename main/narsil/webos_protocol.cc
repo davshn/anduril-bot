@@ -409,12 +409,13 @@ std::optional<std::string> MatchChoice(const std::vector<Choice>& choices,
 
 std::string ValidateCommand(const Command& command) {
     static constexpr const char* kActions[] = {
-        "on",     "off",      "volume_up", "volume_down",  "set_volume",  "mute",
-        "unmute", "open_app", "input",     "play_youtube", "stop_youtube"};
+        "on",           "off",        "volume_up",     "volume_down", "set_volume",
+        "mute",         "unmute",     "open_app",      "input",       "play_youtube",
+        "stop_youtube", "next_video", "previous_video"};
     if (std::none_of(std::begin(kActions), std::end(kActions),
                      [&](const char* action) { return command.action == action; })) {
         return "action must be one of on, off, volume_up, volume_down, set_volume, mute, unmute, "
-               "open_app, input, play_youtube, stop_youtube";
+               "open_app, input, play_youtube, stop_youtube, next_video, previous_video";
     }
     if (command.action == "play_youtube" && !IsYouTubeVideoId(command.value)) {
         return "play_youtube needs value: an 11-character YouTube video id from search_youtube";
