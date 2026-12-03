@@ -24,6 +24,10 @@ from build_default_assets import (  # noqa: E402
 )
 
 PROJECT_DIR = SCRIPTS_DIR.parent
+DEFAULT_BASE = PROJECT_DIR / "build" / "generated_assets.bin"
+DEFAULT_MODEL_PATH = PROJECT_DIR / "managed_components" / "espressif__esp-sr" / "model"
+DEFAULT_IDF_TARGET = "esp32p4"
+BUILD_ONLY_OPTIONS = ("base", "esp_sr_model_path", "idf_target", "candidate")
 ASSETS_PARTITION_SIZE = 8 * 1024 * 1024
 LISTEN_WINDOW_MS = 3000
 RESTORE_IMAGE = "hiesp"
@@ -107,11 +111,11 @@ def threshold_value(text):
 
 def parse_args(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("--base", type=Path, default=PROJECT_DIR / "build" / "generated_assets.bin",
-                        help="Stock assets image produced by the normal build")
+    parser.add_argument("--base", type=Path,
+                        help="Stock assets image produced by the normal build "
+                             "(default build/generated_assets.bin)")
     parser.add_argument("--esp-sr-model-path", type=Path,
-                        default=PROJECT_DIR / "managed_components" / "espressif__esp-sr" / "model",
-                        help="ESP-SR model directory")
+                        help="ESP-SR model directory (default managed_components/espressif__esp-sr/model)")
     parser.add_argument("--out-dir", type=Path, default=PROJECT_DIR / "build" / "anduril",
                         help="Directory for the generated images")
     parser.add_argument("--threshold", type=threshold_value, default=0.10,
@@ -119,12 +123,20 @@ def parse_args(argv):
     parser.add_argument("--patch", type=Path, metavar="IMAGE",
                         help="Change only the threshold of this existing assets image, such as "
                              "a backup read from the board, keeping every other byte")
-    parser.add_argument("--idf-target", default="esp32p4")
+    parser.add_argument("--idf-target", help=f"Target chip of the speech models (default {DEFAULT_IDF_TARGET})")
     parser.add_argument("--name-length", type=int, default=32,
                         help="Assets filename field length of the base image")
     parser.add_argument("--candidate", choices=sorted(CANDIDATES), action="append",
                         help="Build only this candidate (repeatable)")
-    return parser.parse_args(argv)
+    args = parser.parse_args(argv)
+    if args.patch is not None:
+        for name in BUILD_ONLY_OPTIONS:
+            if getattr(args, name) is not None:
+                parser.error(f"--patch cannot be combined with --{name.replace('_', '-')}")
+    args.base = args.base or DEFAULT_BASE
+    args.esp_sr_model_path = args.esp_sr_model_path or DEFAULT_MODEL_PATH
+    args.idf_target = args.idf_target or DEFAULT_IDF_TARGET
+    return args
 
 
 def main(argv=None):

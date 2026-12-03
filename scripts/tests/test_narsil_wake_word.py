@@ -118,6 +118,23 @@ class NarsilWakeWordTest(unittest.TestCase):
     def test_default_threshold_is_the_measured_belly_value(self):
         self.assertEqual(WAKE.parse_args([]).threshold, 0.10)
 
+    def test_build_options_keep_their_defaults(self):
+        args = WAKE.parse_args([])
+        self.assertEqual(args.base, ROOT / "build" / "generated_assets.bin")
+        self.assertEqual(args.esp_sr_model_path, ROOT / "managed_components" / "espressif__esp-sr" / "model")
+        self.assertEqual(args.idf_target, "esp32p4")
+
+    def test_patch_rejects_options_it_would_ignore(self):
+        for option in (["--base", "x.bin"], ["--esp-sr-model-path", "model"], ["--idf-target", "esp32s3"],
+                       ["--candidate", "anduril-cn"]):
+            with self.subTest(option=option[0]), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / "out"
+                with contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as exit:
+                    WAKE.main(["--patch", "board.bin", "--out-dir", str(out), *option])
+                self.assertEqual(exit.exception.code, 2)
+                self.assertIn(f"--patch cannot be combined with {option[0]}", stderr.getvalue())
+                self.assertFalse(out.exists())
+
     def test_patch_changes_only_the_threshold_of_an_existing_image(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
