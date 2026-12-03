@@ -4,14 +4,15 @@
 #include "narsil/anduril_palette.h"
 #include "narsil/belly_tab_icons.h"
 #include "narsil/belly_tabs.h"
+#include "narsil/conversation_strip.h"
 #include "narsil/github_screen.h"
 #include "narsil/home_screen.h"
 
 // A display whose screen is split into tabs, in the dark palette of anduril-proxy: home with
 // the room light, the TV and YouTube controls, then GitHub. The face, chat and status bars the
 // display builds stay hidden (the face shows on the head); the conversation's last line and the
-// voice state reach home's strip. With CONFIG_NARSIL_BELLY_LANDSCAPE the whole UI is rotated to
-// landscape.
+// voice state reach the strip above every tab. With CONFIG_NARSIL_BELLY_LANDSCAPE the whole UI is
+// rotated to landscape.
 template <typename BaseDisplay>
 class TabbedDisplay : public BaseDisplay {
 public:
@@ -40,21 +41,31 @@ public:
                                 lv_color_hex(dark::kLine), lv_color_hex(dark::kText0)};
         DisplayLockGuard lock(this);
         BellyTabsSetup(lv_screen_active(), &belly_icon_anduril);
-        HomeScreenCreate(BellyTabsAdd(&belly_icon_home, palette, HomeScreenShown));
+        lv_obj_t* home = BellyTabsAdd(&belly_icon_home, palette, HomeScreenShown);
+        HomeScreenCreate(home);
         GitHubScreenCreate(BellyTabsAdd(&belly_icon_github, palette, GitHubScreenShown));
+        if (home != nullptr) {
+            // Created after the pages, so it draws over every tab.
+            lv_obj_update_layout(home);
+            ConversationStripCreate(lv_screen_active(), lv_obj_get_x(home) + kStripMargin,
+                                    lv_obj_get_width(home) - 2 * kStripMargin);
+        }
     }
 
     void SetChatMessage(const char* role, const char* content) override {
         BaseDisplay::SetChatMessage(role, content);
         DisplayLockGuard lock(this);
-        HomeScreenSetChat(role, content);
+        ConversationStripSetChat(role, content);
     }
 
     void SetStatus(const char* status) override {
         BaseDisplay::SetStatus(status);
         DisplayLockGuard lock(this);
-        HomeScreenSetStatus(status);
+        ConversationStripSetStatus(status);
     }
+
+private:
+    static constexpr int kStripMargin = 12;
 };
 
 #endif  // NARSIL_TABBED_DISPLAY_H_
