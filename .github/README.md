@@ -515,7 +515,7 @@ The belly's clock is the one in the top strip. At boot the voice server's OTA an
 - **The server must answer.** She needs the voice server to carry out the request. If the belly cannot start a conversation, it tries three times, 30 seconds apart, then shows the alarm on the screen with a sound. If you are talking to her when it rings, it waits for the conversation to end, up to five minutes.
 - **Her own words.** At alarm time Claude reads your request again, so "pon algo tranquilo" may pick a different song than it would now. When she sets the alarm she writes names as they are spelled, not as the microphone heard them ("Su Da Estéreo" is saved as "Soda Stereo"), and at alarm time she never asks: if a song is not found, she plays the closest one.
 
-The belly's log prints `Alarms: Alarm 1 fires: …`, `Text invoke: Alarma: …`, and `Alarm 1 skipped: … s late` for one it missed. `CONFIG_NARSIL_ALARMS` turns alarms on; the bell in the strip needs `CONFIG_NARSIL_GITHUB` too.
+The belly's log prints `Alarms: Alarm 1 fires: …`, `Text invoke waits for the tool list` while the server reads her tools, `Text invoke: Alarma: …`, and `Alarm 1 skipped: … s late` for one it missed. `CONFIG_NARSIL_ALARMS` turns alarms on; the bell in the strip needs `CONFIG_NARSIL_GITHUB` too.
 
 ## Home screen
 

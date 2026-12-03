@@ -22,6 +22,11 @@
 
 #define TAG "Application"
 
+namespace {
+// Upstream answers initialize, waits a second, then reads the tools page by page.
+constexpr int64_t kToolsListWaitUs = 8 * 1000 * 1000;
+}  // namespace
+
 Application::Application() : notify_player_(audio_service_) {
     event_group_ = xEventGroupCreate();
 
@@ -57,6 +62,10 @@ Application::~Application() {
     if (startup_wake_word_hint_timer_ != nullptr) {
         esp_timer_stop(startup_wake_word_hint_timer_);
         esp_timer_delete(startup_wake_word_hint_timer_);
+    }
+    if (pending_text_timer_ != nullptr) {
+        esp_timer_stop(pending_text_timer_);
+        esp_timer_delete(pending_text_timer_);
     }
     vEventGroupDelete(event_group_);
 }
@@ -609,6 +618,8 @@ void Application::InitializeProtocol() {
     protocol_->OnAudioChannelClosed([this, &board]() {
         board.SetPowerSaveLevel(PowerSaveLevel::LOW_POWER);
         Schedule([this]() {
+            tools_listed_ = false;
+            pending_text_.clear();
             auto display = Board::GetInstance().GetDisplay();
             display->SetChatMessage("system", "");
             SetDeviceState(kDeviceStateIdle);
@@ -1421,11 +1432,60 @@ void Application::ContinueTextInvoke(const std::string& text) {
         return;
     }
     Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
-    if (!protocol_->IsAudioChannelOpened() && !protocol_->OpenAudioChannel()) {
-        SetDeviceState(kDeviceStateIdle);
+    if (!protocol_->IsAudioChannelOpened()) {
+        // Cleared before opening: the server lists the tools right after the channel opens.
+        tools_listed_ = false;
+        if (!protocol_->OpenAudioChannel()) {
+            SetDeviceState(kDeviceStateIdle);
+            return;
+        }
+    }
+    pending_text_ = text;
+    if (tools_listed_) {
+        SendPendingText();
         return;
     }
-    ESP_LOGI(TAG, "Text invoke: %s", text.c_str());
+    // A text sent before the server has the belly's tools gets "tool not found" for them.
+    ESP_LOGI(TAG, "Text invoke waits for the tool list");
+    if (pending_text_timer_ == nullptr) {
+        esp_timer_create_args_t timer_args = {
+            .callback =
+                [](void* arg) {
+                    auto app = static_cast<Application*>(arg);
+                    app->Schedule([app]() { app->SendPendingText(); });
+                },
+            .arg = this,
+            .dispatch_method = ESP_TIMER_TASK,
+            .name = "pending_text",
+            .skip_unhandled_events = false,
+        };
+        ESP_ERROR_CHECK(esp_timer_create(&timer_args, &pending_text_timer_));
+    }
+    esp_timer_stop(pending_text_timer_);
+    ESP_ERROR_CHECK(esp_timer_start_once(pending_text_timer_, kToolsListWaitUs));
+}
+
+void Application::OnToolsListed() {
+    Schedule([this]() {
+        tools_listed_ = true;
+        SendPendingText();
+    });
+}
+
+void Application::SendPendingText() {
+    if (pending_text_.empty()) {
+        return;
+    }
+    std::string text = std::move(pending_text_);
+    pending_text_.clear();
+    if (pending_text_timer_ != nullptr) {
+        esp_timer_stop(pending_text_timer_);
+    }
+    if (GetDeviceState() != kDeviceStateConnecting || !protocol_->IsAudioChannelOpened()) {
+        ESP_LOGW(TAG, "Text invoke dropped: the conversation ended first");
+        return;
+    }
+    ESP_LOGI(TAG, "Text invoke%s: %s", tools_listed_ ? "" : " without the tool list", text.c_str());
     protocol_->SendWakeWordDetected(text);
     SetListeningMode(GetDefaultListeningMode());
 }

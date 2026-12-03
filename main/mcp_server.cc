@@ -401,6 +401,9 @@ void McpServer::GetToolsList(const McpRequestContext& context, const std::string
     }
     json += "}";
     ReplyResult(context, json, response_sender);
+    if (next_cursor.empty() && !response_sender) {
+        Application::GetInstance().OnToolsListed();
+    }
 }
 
 void McpServer::DoToolCall(McpRequestContext context, std::shared_ptr<McpTool> tool,
