@@ -14,6 +14,8 @@ Build, flash, wiring and checks are in the repository [README](../.github/README
 | `$N1,V,<voice>*`        | `idle`, `listening` (blue dot) or `speaking` (green dot)                   |
 | `$N1,E,<emotion>*`      | The emotion the belly shows: 1-15 characters of `a-z`, `0-9` and `_`      |
 | `$N1,H*1B`              | Sent by the head once at boot, so the belly answers at once                |
+| `$N1,S,on*` / `$N1,S,off*` | The belly lights the head or turns it dark: no backlight and no frames. An older head ignores it |
+| `$N1,W*04`              | Sent by the head when its **BOOT** is pressed while it is dark: the belly lights both screens |
 | `$N1,L,<command>*`      | A room-light command: `on`, `off`, `bri,<0-100>`, `rgb,<rrggbb>` or `white,<0-255>,<0-255>` |
 | `$N1,Y,<seq>,<k><n>,<text>*` | Part `k` of the `n` parts (1-4) of lyric view `seq` (`0-9`, `a-z`): up to 50 bytes of UTF-8, commas included. One empty part is the music note |
 | `$N1,Y,off*`            | No lyrics: Anduril's face again                                            |
@@ -38,7 +40,7 @@ The head validates and logs the pose and stage but does not draw them yet. The b
 
 The voice dot sits above her head, at the height of the red alignment square, because the bottom rows of the screen fall outside what the cube shows.
 
-The head drives its TX pin only while it sends the hello, then releases it, so it does not feed an unpowered belly through the wire.
+The head drives its TX pin only while it sends the hello or a wake, then releases it, so it does not feed an unpowered belly through the wire. It sends a wake only while the belly is talking to it.
 
 The parser runs on the PC too, in `scripts/tests/test_narsil_head_link.py` with the belly's side:
 

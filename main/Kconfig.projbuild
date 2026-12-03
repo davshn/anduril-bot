@@ -1312,6 +1312,23 @@ menu "Narsil"
             bool "270 degrees (the other way up)"
     endchoice
 
+    config NARSIL_SCREEN_SLEEP
+        bool "Turn the screens off when Anduril is not in use"
+        default n
+        help
+            Turn the belly's backlight off and stop redrawing after a while
+            without a touch, a conversation or sound, and tell the head to go
+            dark too unless it shows lyrics. A touch, the wake word or the
+            head's BOOT button lights both again; the touch that lights the
+            screen presses nothing. The Wi-Fi portal's sleep minutes, when
+            set, win over the value below.
+
+    config NARSIL_SCREEN_SLEEP_MINUTES
+        int "Minutes without use before the screens turn off"
+        depends on NARSIL_SCREEN_SLEEP
+        range 1 1440
+        default 15
+
     config NARSIL_WEBOS_TV
         bool "LG webOS TV over the home network"
         default n

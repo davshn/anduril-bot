@@ -51,6 +51,9 @@ using BellyDisplay = HeadMirroredDisplay<BellyTabs<Base>>;
 template <typename Base>
 using BellyDisplay = BellyTabs<Base>;
 #endif
+#ifdef CONFIG_NARSIL_SCREEN_SLEEP
+#include "narsil/screen_sleep.h"
+#endif
 #define TAG "WaveshareEsp32p4"
 
 #if CUSTOM_LCDDISPLAY
@@ -478,6 +481,9 @@ private:
         };
         lvgl_port_add_touch(&touch_cfg);
         ESP_LOGI(TAG, "Touch panel initialized successfully");
+#ifdef CONFIG_NARSIL_SCREEN_SLEEP
+        StartScreenSleep(display_, GetBacklight());
+#endif
     }
     void InitializeCamera() {
         esp_video_init_csi_config_t base_csi_config = {
@@ -551,6 +557,15 @@ public:
         static PwmBacklight backlight(DISPLAY_BACKLIGHT_PIN, DISPLAY_BACKLIGHT_OUTPUT_INVERT);
         return &backlight;
     }
+
+#ifdef CONFIG_NARSIL_SCREEN_SLEEP
+    virtual void SetPowerSaveLevel(PowerSaveLevel level) override {
+        if (level != PowerSaveLevel::LOW_POWER) {
+            ScreenSleepWakeUp();
+        }
+        WifiBoard::SetPowerSaveLevel(level);
+    }
+#endif
 
 };
 

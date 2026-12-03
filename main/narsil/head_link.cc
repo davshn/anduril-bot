@@ -6,7 +6,9 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <atomic>
 #include <deque>
+#include <functional>
 #include <mutex>
 #include <string>
 
@@ -44,6 +46,22 @@ struct Lyrics {
 
 std::mutex lyrics_mutex;
 Lyrics lyrics;
+
+std::atomic<bool> screen_on{true};
+
+std::mutex wake_mutex;
+std::function<void()> on_wake;
+
+void RequestWake() {
+    std::function<void()> callback;
+    {
+        std::lock_guard<std::mutex> lock(wake_mutex);
+        callback = on_wake;
+    }
+    if (callback) {
+        callback();
+    }
+}
 
 std::string CurrentEmotion() {
     std::lock_guard<std::mutex> lock(emotion_mutex);
@@ -84,11 +102,12 @@ void SendLightLines() {
 }
 
 void HeadLinkTask(void*) {
-    HeadHelloDetector hello;
+    HeadLineDetector from_head;
     std::string sent_pose;
     std::string sent_voice;
     std::string sent_emotion;
     Lyrics sent_lyrics;
+    bool sent_screen = true;
     char lyrics_seq = '0';
     TickType_t last_sent = 0;
     bool send_now = true;
@@ -97,9 +116,17 @@ void HeadLinkTask(void*) {
         int count;
         while ((count = uart_read_bytes(kUart, buffer, sizeof(buffer), 0)) > 0) {
             for (int i = 0; i < count; i++) {
-                if (hello.Feed(buffer[i])) {
-                    ESP_LOGI(TAG, "Hello from the head");
-                    send_now = true;
+                switch (from_head.Feed(buffer[i])) {
+                    case HeadRequest::kHello:
+                        ESP_LOGI(TAG, "Hello from the head");
+                        send_now = true;
+                        break;
+                    case HeadRequest::kWake:
+                        ESP_LOGI(TAG, "The head's BOOT button asks for the screens");
+                        RequestWake();
+                        break;
+                    case HeadRequest::kNone:
+                        break;
                 }
             }
         }
@@ -119,6 +146,12 @@ void HeadLinkTask(void*) {
             SendLyrics(shown, lyrics_seq);
             sent_lyrics = shown;
         }
+        const bool screen = screen_on.load() || shown.view != HeadLyricsView::kOff;
+        if (screen != sent_screen) {
+            ESP_LOGI(TAG, "Head: screen %s", screen ? "on" : "off");
+            Send(HeadScreenLine(screen));
+            sent_screen = screen;
+        }
         if (send_now || sent_pose != pose || sent_voice != voice || sent_emotion != face ||
             now - last_sent >= kRepeatPeriod) {
             SendLyrics(sent_lyrics, lyrics_seq);
@@ -128,6 +161,7 @@ void HeadLinkTask(void*) {
             Send(HeadPoseLine(pose, kBaseStage));
             Send(HeadVoiceLine(voice));
             Send(HeadEmotionLine(face.c_str()));
+            Send(HeadScreenLine(sent_screen));
             sent_pose = pose;
             sent_voice = voice;
             sent_emotion = face;
@@ -160,6 +194,13 @@ void HeadLinkShowLyrics(HeadLyricsView view, const std::string& text, const std:
     lyrics.view = view;
     lyrics.text = view == HeadLyricsView::kLine ? text : "";
     lyrics.next = view == HeadLyricsView::kOff ? "" : next;
+}
+
+void HeadLinkSetScreen(bool on) { screen_on.store(on); }
+
+void HeadLinkOnWake(std::function<void()> callback) {
+    std::lock_guard<std::mutex> lock(wake_mutex);
+    on_wake = std::move(callback);
 }
 
 void StartHeadLink() {
