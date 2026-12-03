@@ -1,9 +1,11 @@
-"""Generate the belly's tab icons as LVGL 9 images: main/narsil/belly_tab_icons.c.
+"""Generate the belly's rail and home icons as LVGL 9 images: main/narsil/belly_tab_icons.c.
 
 - Anduril: her neutral face from head/art/anduril-neutral.png, cropped to the hood,
   the black background made transparent, as RGB565A8.
 - GitHub: the Octicons GitHub mark (main/narsil/icons/mark-github-24.svg, MIT), as an
   A8 alpha mask that the tab bar tints.
+- Home, voice, previous and next: simple shapes drawn here, as A8 masks that the screen
+  tints.
 
 Needs Pillow and CairoSVG (and the cairo library). From the repository root:
 
@@ -26,6 +28,28 @@ MARK = ROOT / "main" / "narsil" / "icons" / "mark-github-24.svg"
 OUTPUT = ROOT / "main" / "narsil" / "belly_tab_icons.c"
 BLACK_CUTOFF = 18
 
+SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24">{}</svg>'
+STROKE = 'fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"'
+# name, size in pixels, shape on a 24 x 24 grid
+SHAPES = [
+    (
+        "belly_icon_home",
+        SIZE,
+        f'<g {STROKE}><rect x="3.5" y="3.5" width="7" height="7" rx="2"/>'
+        '<rect x="13.5" y="3.5" width="7" height="7" rx="2"/>'
+        '<rect x="3.5" y="13.5" width="7" height="7" rx="2"/>'
+        '<rect x="13.5" y="13.5" width="7" height="7" rx="2"/></g>',
+    ),
+    (
+        "belly_icon_voice",
+        28,
+        f'<g {STROKE}><rect x="9" y="3" width="6" height="11" rx="3"/>'
+        '<path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></g>',
+    ),
+    ("belly_icon_previous", 32, '<path d="M5 5h2.5v14H5zM19.5 5v14L8.5 12z"/>'),
+    ("belly_icon_next", 32, '<path d="M16.5 5H19v14h-2.5zM4.5 5v14l11-7z"/>'),
+]
+
 
 def face_rgba():
     image = Image.open(FACE).convert("RGB")
@@ -40,9 +64,17 @@ def face_rgba():
     return square.resize((SIZE, SIZE), Image.LANCZOS)
 
 
-def mark_alpha():
-    png = cairosvg.svg2png(url=str(MARK), output_width=SIZE, output_height=SIZE)
+def svg_alpha(size, url=None, source=None):
+    png = cairosvg.svg2png(url=url, bytestring=source, output_width=size, output_height=size)
     return Image.open(io.BytesIO(png)).convert("RGBA").getchannel("A")
+
+
+def mark_alpha():
+    return svg_alpha(SIZE, url=str(MARK))
+
+
+def shape_alpha(size, shape):
+    return svg_alpha(size, source=SVG.format(shape).encode())
 
 
 def rgb565a8(image):
@@ -64,11 +96,11 @@ def c_array(name, data):
     return f"static const uint8_t {name}_map[] = {{\n" + "\n".join(lines) + "\n};\n"
 
 
-def descriptor(name, color_format, stride, data_size):
+def descriptor(name, color_format, size, stride, data_size):
     return (
         f"const lv_image_dsc_t {name} = {{\n"
         f"    .header = {{.magic = LV_IMAGE_HEADER_MAGIC, .cf = {color_format}, .flags = 0, "
-        f".w = {SIZE}, .h = {SIZE}, .stride = {stride}}},\n"
+        f".w = {size}, .h = {size}, .stride = {stride}}},\n"
         f"    .data_size = {data_size},\n"
         f"    .data = {name}_map,\n"
         "};\n"
@@ -84,20 +116,29 @@ def main():
         '#include "narsil/belly_tab_icons.h"\n\n'
         + c_array("belly_icon_anduril", face)
         + "\n"
-        + descriptor("belly_icon_anduril", "LV_COLOR_FORMAT_RGB565A8", SIZE * 2, len(face))
+        + descriptor("belly_icon_anduril", "LV_COLOR_FORMAT_RGB565A8", SIZE, SIZE * 2, len(face))
         + "\n"
         + c_array("belly_icon_github", mark)
         + "\n"
-        + descriptor("belly_icon_github", "LV_COLOR_FORMAT_A8", SIZE, len(mark))
+        + descriptor("belly_icon_github", "LV_COLOR_FORMAT_A8", SIZE, SIZE, len(mark))
     )
+    for name, size, shape in SHAPES:
+        alpha = shape_alpha(size, shape).tobytes()
+        source += "\n" + c_array(name, alpha) + "\n" + descriptor(name, "LV_COLOR_FORMAT_A8", size, size, len(alpha))
     OUTPUT.write_text(source, encoding="utf-8", newline="\n")
-    print(f"wrote {OUTPUT.relative_to(ROOT)}: anduril {len(face)} bytes, github {len(mark)} bytes")
+    print(f"wrote {OUTPUT.relative_to(ROOT)}: anduril {len(face)} bytes, github {len(mark)} bytes, "
+          f"{len(SHAPES)} shapes")
     if len(sys.argv) > 1:
-        preview = Image.new("RGBA", (SIZE * 2 + 8, SIZE), (235, 240, 222, 255))
-        preview.alpha_composite(face_rgba(), (0, 0))
-        tinted = Image.new("RGBA", (SIZE, SIZE), (31, 42, 23, 255))
-        tinted.putalpha(mark_alpha())
-        preview.alpha_composite(tinted, (SIZE + 8, 0))
+        icons = [face_rgba()]
+        for alpha in [mark_alpha()] + [shape_alpha(size, shape) for _, size, shape in SHAPES]:
+            tinted = Image.new("RGBA", alpha.size, (230, 236, 217, 255))
+            tinted.putalpha(alpha)
+            icons.append(tinted)
+        preview = Image.new("RGBA", (sum(i.width + 8 for i in icons), SIZE), (20, 26, 18, 255))
+        x = 0
+        for icon in icons:
+            preview.alpha_composite(icon, (x, (SIZE - icon.height) // 2))
+            x += icon.width + 8
         preview.resize((preview.width * 4, preview.height * 4), Image.NEAREST).save(sys.argv[1])
     return 0
 

@@ -1279,11 +1279,14 @@ menu "Narsil"
             the bulbs over Bluetooth.
 
     config NARSIL_GITHUB
-        bool "GitHub tab on the belly's touchscreen"
+        bool "Home and GitHub tabs on the belly's touchscreen"
         default n
+        select LV_FONT_MONTSERRAT_48
         help
-            Split the belly's screen into tabs, with the face first and a GitHub
-            tab that lists the owner's open pull requests and their CI, shows a
+            Split the belly's screen into tabs. Home holds the room light, the
+            TV's power and volume, and YouTube's previous and next on the TV, with
+            the conversation's last line above them; the face shows on the head.
+            The GitHub tab lists the owner's open pull requests and their CI, shows a
             pull request's checks and comments, and merges or reviews it after a
             confirmation on the touchscreen. Also offers a read-only MCP tool for
             the pull requests' status. The GitHub token is stored over the USB
