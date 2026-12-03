@@ -465,11 +465,12 @@ What the head shows:
 | The connection to YouTube dropped                     | The note while she rejoins, then the lines again |
 | The last video ends, YouTube closes                   | Anduril again                              |
 
-The blue and green dots still show while she listens and speaks, and you can talk to her during the song; the lyrics stay. Lines too long for two rows of large letters show in smaller ones.
+Once the song starts, she confirms it in one short sentence and stops listening, as after a goodbye, so the microphone cannot take the music for your voice. The song and its lyrics go on. To change or stop the music, say "Anduril" again; the blue and green dots show while she listens and speaks, and the lyrics stay. If the song is not found, or the belly cannot send it to the TV (not set up, pairing, busy), she keeps listening and says what went wrong. Lines too long for two rows of large letters show in smaller ones.
 
 ### Limits
 
 - **Only the song you asked for.** If no video on YouTube is the song or artist she heard, nothing plays: she says she did not find it, names what YouTube offered, and asks what you meant. Asking twice in a row, or Claude calling twice, plays it once. A song without lyrics keeps playing: she says so and does not look for another version.
+- **A TV that is off still ends the conversation.** The belly hands the song to the TV and the conversation ends at once; if the TV is off or its YouTube screen dropped the link, nothing plays even though she said it would. Call her again.
 - **Only songs with time-synced lyrics on LRCLIB.** Without them the song plays anyway and the head keeps Anduril's face; for a song she put on, she also tells you there are none. Plain lyrics are never shown, because nothing keeps them in step.
 - **The video must be the song.** The server prefers the video whose length matches the lyrics, but a music video with a long intro or a different cut can still drift; the official audio usually matches. For the videos after it, the belly cannot choose the video: YouTube did. If no version of the lyrics is within 4 seconds of the video's length, the head keeps Anduril's face.
 - **The next video's title must name the song.** The belly reads "Artist - Song (Official Video)" or a channel named after the artist; a title such as "Live at Wembley 1986" finds nothing.
