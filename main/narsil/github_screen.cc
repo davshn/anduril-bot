@@ -415,9 +415,6 @@ void RenderList(const Snapshot& s) {
 
     lv_obj_clean(grid_);
     tiles_.clear();
-    for (const auto& pr : s.prs) {
-        AddTile(pr);
-    }
     std::string message = s.phase == Phase::kNoToken ? "Falta el token de GitHub."
                           : s.phase == Phase::kError ? s.message
                                                      : "";
@@ -427,12 +424,16 @@ void RenderList(const Snapshot& s) {
     if (s.prs.empty() && message.empty() && s.phase == Phase::kReady) {
         message = "No hay pull requests abiertos.";
     }
+    // Above the cards, where a notice such as "Merge hecho" stays in view.
     if (!message.empty()) {
         lv_obj_t* note = Card(grid_, 20);
         lv_obj_set_size(note, LV_PCT(100), LV_SIZE_CONTENT);
         lv_obj_set_style_pad_all(note, kInset, 0);
         Wraps(SmallLabel(note, message,
                          s.phase == Phase::kError ? palette::kWarning : palette::kText1));
+    }
+    for (const auto& pr : s.prs) {
+        AddTile(pr);
     }
 }
 
