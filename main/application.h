@@ -112,6 +112,12 @@ public:
 
     void Reboot();
     void WakeWordInvoke(const std::string& wake_word);
+
+    /**
+     * Start a conversation with `text` as the owner's first sentence (thread-safe).
+     * Does nothing unless the device is idle; the server answers it like speech.
+     */
+    void InvokeText(const std::string& text);
     bool UpgradeFirmware(const std::string& url, const std::string& version = "");
     bool CanEnterSleepMode();
     void SendMcpMessage(const std::string& payload);
@@ -173,6 +179,7 @@ private:
     void ContinueOpenAudioChannel(ListeningMode mode);
     void BeginWakeWordInvoke(const std::string& wake_word);
     void ContinueWakeWordInvoke(const std::string& wake_word);
+    void ContinueTextInvoke(const std::string& text);
     void StartListeningAudio();
     void ConfigureWakeWordForListening();
     void ShowStartupWakeWordHint();

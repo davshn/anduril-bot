@@ -29,6 +29,7 @@ It is **open source** firmware, released under the [MIT](#license) license, and 
 - [Room light](#room-light)
 - [TV](#tv)
 - [Music mode](#music-mode)
+- [Alarms](#alarms)
 - [Home screen](#home-screen)
 - [Screens off](#screens-off)
 - [GitHub tab](#github-tab)
@@ -59,7 +60,8 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 - **She shows your pull requests.** The belly's second tab is GitHub, with your open pull requests and their CI. From the touchscreen you can open one, see its checks and comments, and merge it after a confirmation. By voice, "¿cómo van mis PRs?" gets a summary. See [GitHub tab](#github-tab).
 - **She runs the TV.** "Apaga el televisor", "sube el volumen", "abre YouTube", "pon el HDMI 2": the belly talks to your LG webOS TV on the home network. See [TV](#tv).
 - **She plays songs with their lyrics.** "Pon Despacito": the song plays on the TV and the head shows the line being sung instead of her face. See [Music mode](#music-mode).
-- **She stops listening once she has done what you asked.** After she runs the light, the TV, its volume, the lyrics or a song, she confirms it in one short sentence and goes back to waiting for her name, as after a goodbye. If the command fails she keeps listening so you can try again, and questions such as "¿cómo está la luz?" or "¿cómo van mis PRs?" keep the conversation open. On your own server; see [Ending a conversation](../server/README.md#ending-a-conversation).
+- **She keeps alarms.** "Despiértame a las 7 con música de Carlos Vives", "a las 6 prende la luz", "en 20 minutos apaga la tele": at that time on the belly's own clock she does it, with the same tools as when you ask. See [Alarms](#alarms).
+- **She stops listening once she has done what you asked.** After she runs the light, the TV, its volume, the lyrics, a song or an alarm, she confirms it in one short sentence and goes back to waiting for her name, as after a goodbye. If the command fails she keeps listening so you can try again, and questions such as "¿cómo está la luz?" or "¿cómo van mis PRs?" keep the conversation open. On your own server; see [Ending a conversation](../server/README.md#ending-a-conversation).
 - **Her screens rest.** After 15 minutes without use both screens turn off; her name or a touch lights them again. See [Screens off](#screens-off).
 
 ### What she will do
@@ -486,13 +488,41 @@ Once the song starts, she confirms it in one short sentence and stops listening,
 
 The belly's log prints `Lyrics armed: N lines` when the server sends them, `Following the song for its lyrics` after the cast, `Head: lyrics line` or `note` as the view changes (never the text), and `Song over: the head shows Anduril again` at the end. For the videos after it, it prints `YouTube moved to another video: looking for its lyrics`, the `Lyrics lookup:` steps with their HTTP codes and counts, and `Lyrics lookup done: N line(s)`. The head's log prints `belly says lyrics on`, `between lines` or `off`.
 
+## Alarms
+
+An alarm is something you would ask her, saved for later: at its time, the belly starts a conversation by itself with your words as the first sentence, and she carries them out as if you had just said them.
+
+### Use it
+
+- **Set one.** "Pon una alarma a las 7 que prenda la tele y ponga música de Carlos Vives", "despiértame a las 6 y media con la luz", "en 20 minutos apaga la tele", "todos los días de lunes a viernes a las 6 prende la luz". She answers when it will ring by the belly's clock, for example "Alarma 1: mañana a las 07:00 (en 8 h 12 min)", and the conversation ends, as after any command.
+- **Repeat.** Once (the default), every day, Monday to Friday, or on weekends.
+- **List them.** "¿Qué alarmas tengo?" She says the belly's time first, then each alarm.
+- **Cancel.** "Cancela la alarma de las 7" or "cancela todas las alarmas". On the belly, the bell in the top strip shows the next alarm; tap it and choose **Cancelar alarma**. Alarms are set by voice only.
+
+When one rings, the belly sends the server "Alarma: " and your words, and she does it with the usual tools: the light, the TV, a song with its lyrics. She says what she did in one short sentence and stops listening. An alarm that uses the TV first turns the TV on (Wake-on-LAN, as "Encender" does) and waits up to a minute for it to answer, so a song has a TV to play on.
+
+### The time she uses
+
+Alarms never use the time Claude believes it is. Claude passes what you said (the hour and minutes, "de la mañana" or "de la tarde" if you said it, a day such as "mañana" or "el sábado", or "en 20 minutos"), and the belly works out the moment with its own clock: "a las 7" said at 08:00 is 19:00 today, said at 20:00 it is 07:00 tomorrow.
+
+The belly's clock is the one in the top strip. At boot the voice server's OTA answer gives it the UTC time plus the server's `timezone_offset` (-5 for Colombia), and the belly keeps that local time; it has no time zone of its own. "¿Qué alarmas tengo?" starts with "Son las …", read from that clock, so you can compare it with your phone. Your own server also gives Claude's prompt the same local time; see [The time Claude sees](../server/README.md#the-time-claude-sees).
+
+### Limits
+
+- **Eight alarms**, each with a request of up to 160 characters. They are kept in the belly's NVS, so they survive a restart; a restart of the server or its VM does not touch them.
+- **The belly must be on.** If it was off or had no clock yet at an alarm's time, the alarm still rings up to 10 minutes late, and is skipped after that (a repeating alarm then waits for its next day).
+- **The server must answer.** She needs the voice server to carry out the request. If the belly cannot start a conversation, it tries three times, 30 seconds apart, then shows the alarm on the screen with a sound. If you are talking to her when it rings, it waits for the conversation to end, up to five minutes.
+- **Her own words.** At alarm time Claude reads your request again, so "pon algo tranquilo" may pick a different song than it would now.
+
+The belly's log prints `Alarms: Alarm 1 fires: …`, `Text invoke: Alarma: …`, and `Alarm 1 skipped: … s late` for one it missed. `CONFIG_NARSIL_ALARMS` turns alarms on; the bell in the strip needs `CONFIG_NARSIL_GITHUB` too.
+
 ## Home screen
 
 The belly's screen is in landscape (800 × 480), with a rail on its left: Anduril's face on top, then the home and GitHub tabs, and at the bottom a microphone that turns teal while she listens and amber while she speaks. Both tabs use the dark forest palette of the owner's anduril-proxy app, with the amber of Anduril's gems for the light. Her face lives on the head now, so the belly no longer shows it.
 
 Home is a touch remote, in large rounded cards:
 
-- **A strip on top** with the last line of the conversation ("Tú: …" or "Anduril: …") and her state (listening, speaking, idle). When you say "Andúril", the screen comes back home.
+- **A strip on top** with the last line of the conversation ("Tú: …" or "Anduril: …") and her state (listening, speaking, idle). When you say "Andúril", the screen comes back home. When there is an alarm, an amber bell shows when the next one fires; see [Alarms](#alarms).
 - **Luz del cuarto:** a switch to turn it on and off, an arc to drag for the brightness (sent when you lift your finger), − and + in steps of 25 like "baja el brillo", and six colors: blanco cálido, blanco frío (the bulbs' own white channels), rojo, verde, azul and aguamarina. It shows the last command sent, as "¿cómo está la luz?" does: the bulbs never report back, and a change made with the bulbs' own app does not show.
 - **Televisor:** Encender (Wake-on-LAN) and Apagar, the volume with − and + in steps of 5, and mute (lit while the TV is muted). The volume and power are what the belly last read from the TV; it reads them again when you come back home, at most every 30 seconds, and after each volume command.
 - **YouTube en la TV:** previous and next on the TV's YouTube. They use the remote-control session the lyrics already follow; with none, the first tap joins the open YouTube app once, like "pon la letra de lo que está sonando", so the head also starts showing the lyrics. They never open the app, and a tap that fails is not retried.
@@ -687,7 +717,7 @@ The head's animation tests, its art pipeline, and a way to render the animation 
 
 - `head/`: the head's firmware. `main/anduril.c` composes each frame from the layers in `main/anduril.bin`; `main/link_proto.c` parses the belly's lines and `main/head_link.c` reads them from UART1; `main/main.c` drives the panel; `main/fastcon.c` encodes the bulbs' frames and `main/light.c` sends them over Bluetooth; `main/lyrics_view.c` draws the lyrics with the font in `main/lyrics_font.bin`, which `tools/make-lyrics-font.py` packs.
 - `head/art/` and `head/tools/make-anduril.py`: Anduril's two drawings and the script that turns them into `anduril.bin`.
-- `main/narsil/`: the belly's side of the head link, the room light (`light_protocol.cc` turns a request into head link lines; `head_light.cc` offers the MCP tools), and the TV (`webos_tv.cc`), with YouTube casting in `youtube_lounge.cc` and the song's lyrics timeline in `lyrics.cc`.
+- `main/narsil/`: the belly's side of the head link, the room light (`light_protocol.cc` turns a request into head link lines; `head_light.cc` offers the MCP tools), and the TV (`webos_tv.cc`), with YouTube casting in `youtube_lounge.cc` and the song's lyrics timeline in `lyrics.cc`, and the alarms (`alarm_schedule.cc` resolves times on the belly's clock and keeps the list; `alarms.cc` offers the MCP tools and fires them; `alarm_chip.cc` is the bell in the strip).
 - `main/boards/waveshare/esp32-p4-wifi6-touch-lcd/narsil.json`: the belly's build variants.
 - `scripts/narsil_wake_word.py`: the "Anduril" wake word images.
 - `server/`: the voice server's deploy, its Claude provider, and its tests.

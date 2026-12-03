@@ -1337,6 +1337,17 @@ menu "Narsil"
             network and control its power, volume, apps and inputs over the
             SSAP WebSocket protocol, with Wake-on-LAN to turn it on.
 
+    config NARSIL_ALARMS
+        bool "Alarms that run a spoken request at a time"
+        default n
+        help
+            Offer MCP tools that set, list and cancel alarms on the belly. At
+            the alarm's time, on the belly's own clock, the belly starts a
+            conversation with the owner's stored request as the first sentence,
+            so the server carries it out with the usual tools. Alarms are kept
+            in NVS. With the touchscreen tabs, the conversation strip shows the
+            next alarm and lets the owner cancel it.
+
     choice NARSIL_BELLY_MIC_GAIN
         prompt "Belly voice microphone gain"
         depends on BOARD_TYPE_WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4_3

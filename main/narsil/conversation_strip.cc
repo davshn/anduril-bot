@@ -3,6 +3,9 @@
 #include <cstring>
 
 #include "narsil/anduril_palette.h"
+#if defined(CONFIG_NARSIL_ALARMS) && defined(CONFIG_NARSIL_GITHUB)
+#include "narsil/alarm_chip.h"
+#endif
 
 namespace {
 
@@ -45,6 +48,9 @@ void ConversationStripCreate(lv_obj_t* screen, int x, int width) {
     lv_obj_set_flex_grow(text_, 1);
     lv_obj_set_height(text_, LV_PCT(100));
     lv_label_set_long_mode(text_, LV_LABEL_LONG_MODE_DOTS);
+#if defined(CONFIG_NARSIL_ALARMS) && defined(CONFIG_NARSIL_GITHUB)
+    AlarmChipCreate(strip);
+#endif
     status_ = Label(strip, "", palette::kText2);
 }
 

@@ -13,6 +13,8 @@ services:
     container_name: xiaozhi-esp32-server
     restart: unless-stopped
     logging: *logging
+    environment:
+      TZ: "<-05>5"
     volumes:
       - ./data:/opt/xiaozhi-esp32-server/data
       - ./models/vosk:/opt/xiaozhi-esp32-server/models/vosk:ro

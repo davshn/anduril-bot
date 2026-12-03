@@ -22,8 +22,9 @@ class PromptRulesTest(unittest.TestCase):
     def test_a_command_carried_out_ends_the_conversation_without_a_question(self):
         text = read_dockerfile()
         self.assertIn(
-            "When a command is carried out (the light, the TV, its volume, the lyrics, the screen, or "
-            "play_song playing a song), the conversation ends after your answer, as after a goodbye: "
+            "When a command is carried out (the light, the TV, its volume, the lyrics, the screen, an "
+            "alarm set or cancelled, or play_song playing a song), the conversation ends after your "
+            "answer, as after a goodbye: "
             "confirm it in one short sentence, say what is playing for a song, and never ask anything. "
             "Questions, status reads, searches and pairing the TV keep the conversation open.",
             text,
@@ -33,6 +34,32 @@ class PromptRulesTest(unittest.TestCase):
             text,
         )
         self.assertNotIn("When play_song plays a song, the conversation ends", text)
+
+    def test_alarms_go_to_the_belly_with_the_owner_words(self):
+        text = read_dockerfile()
+        self.assertIn("an alarm at a time (to do something then) → self_alarm_set", text)
+        self.assertIn(
+            '"Pon una alarma", "despiértame a las 7 con música" or "a las 6 prende la luz" → call '
+            "self_alarm_set with the time as the owner said it and the request in their words; never "
+            "work out the time or the date yourself, the belly does it with its own clock. A sentence "
+            'that starts with "Alarma:" comes from the belly when an alarm fires: carry out the rest '
+            "at once with the usual tools, greet the owner briefly and never ask anything.",
+            text,
+        )
+        self.assertIn("grep -q '→ self_alarm_set' narsil-prompt.txt", text)
+        self.assertIn(
+            "grep -q 'A sentence that starts with \"Alarma:\" comes from the belly' narsil-prompt.txt",
+            text,
+        )
+
+    def test_setting_or_cancelling_an_alarm_is_a_command_that_ends_the_conversation(self):
+        text = read_dockerfile()
+        self.assertIn(
+            "When a command is carried out (the light, the TV, its volume, the lyrics, the screen, an "
+            "alarm set or cancelled, or play_song playing a song), the conversation ends after your "
+            "answer",
+            text,
+        )
 
     def test_the_earlier_play_song_rules_are_still_checked(self):
         text = read_dockerfile()
