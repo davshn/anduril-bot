@@ -98,7 +98,7 @@ The video in [`concepts/anduril/`](../concepts/anduril/) shows the animation as 
 
 - 1 × Waveshare ESP32-P4-WIFI6-Touch-LCD-4.3 (the belly).
 - 1 × ESP32-S3-LCD-1.3-C, with its case and prism cube (the head).
-- 3 × female-female Dupont wires.
+- 3 × male-male Dupont wires. Both boards have female socket headers, so female-female wires do not plug in; they work only with male header pins as adapters.
 - 1 × speaker with a GH1.25 2-pin plug, 8 Ω 2 W. The microphones are already on the belly.
 - 2 × USB-C **data** cables, one per board. Charge-only cables have no data lines.
 
@@ -284,7 +284,7 @@ The belly tells the head what to draw over a serial link (UART1, 115200 baud, 8N
 
 #### Wiring
 
-Unplug both USB cables first, then connect three female-female Dupont wires between the belly's 40-pin header and the head's pins:
+Unplug both USB cables first. Both boards have female socket headers, so use three male-male Dupont wires (or female-female wires with male header pins as adapters) between the belly's 40-pin header and the head's pins:
 
 | Wire   | Belly (ESP32-P4) | Head (ESP32-S3) |
 | ------ | ---------------- | --------------- |
@@ -293,6 +293,11 @@ Unplug both USB cables first, then connect three female-female Dupont wires betw
 | Ground | GND              | GND             |
 
 Never connect the 3V3 pins: each board is powered by its own USB cable. TX goes to RX on the other side.
+
+Where the pins are:
+
+- **Belly:** the 40-pin header has two rows. Start at the end with the 3V3 and 5V pins and count columns. GPIO4 is in the 7th column, on the inner row (the one farther from the board edge). GND is right below it, on the edge row. GPIO5 is on the edge row too, one column closer to the 3V3/5V end, diagonal to GPIO4. The header shares the Raspberry Pi layout only for power and ground; the GPIO numbers are the ESP32-P4's own, so go by the labels printed on the board.
+- **Head:** GPIO13 and GPIO14 are the last two pins of the side strip that runs from GPIO7 to GPIO14. GND is on the other strip, directly above 5V.
 
 Keep both boards powered while the wires are in place. The head releases its TX wire after its boot message, but the belly drives its TX wire all the time, and a powered pin wired to an unpowered chip can feed it through its protection diodes.
 
