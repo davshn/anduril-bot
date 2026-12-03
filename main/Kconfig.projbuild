@@ -1281,6 +1281,7 @@ menu "Narsil"
     config NARSIL_GITHUB
         bool "Home and GitHub tabs on the belly's touchscreen"
         default n
+        select LV_FONT_MONTSERRAT_24
         select LV_FONT_MONTSERRAT_48
         help
             Split the belly's screen into tabs. Home holds the room light, the

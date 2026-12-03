@@ -484,13 +484,13 @@ The belly's screen is in landscape (800 × 480), with a rail on its left: Anduri
 Home is a touch remote, in large rounded cards:
 
 - **A strip on top** with the last line of the conversation ("Tú: …" or "Anduril: …") and her state (listening, speaking, idle). When you say "Andúril", the screen comes back home.
-- **Luz del cuarto:** a switch to turn it on and off, an arc to drag for the brightness (sent when you lift your finger), − and + in steps of 25 like "baja el brillo", and six colors. It shows the last command sent, as "¿cómo está la luz?" does: the bulbs never report back, and a change made with the bulbs' own app does not show.
-- **Televisor:** Encender (Wake-on-LAN) and Apagar, the volume with − and + in steps of 5, and Silencio. The volume and power are what the belly last read from the TV; it reads them again when you come back home, at most every 30 seconds, and after each volume command.
+- **Luz del cuarto:** a switch to turn it on and off, an arc to drag for the brightness (sent when you lift your finger), − and + in steps of 25 like "baja el brillo", and six colors: blanco cálido, blanco frío (the bulbs' own white channels), rojo, verde, azul and aguamarina. It shows the last command sent, as "¿cómo está la luz?" does: the bulbs never report back, and a change made with the bulbs' own app does not show.
+- **Televisor:** Encender (Wake-on-LAN) and Apagar, the volume with − and + in steps of 5, and mute (lit while the TV is muted). The volume and power are what the belly last read from the TV; it reads them again when you come back home, at most every 30 seconds, and after each volume command.
 - **YouTube en la TV:** previous and next on the TV's YouTube. They use the remote-control session the lyrics already follow; with none, the first tap joins the open YouTube app once, like "pon la letra de lo que está sonando", so the head also starts showing the lyrics. They never open the app, and a tap that fails is not retried.
 
 Every control calls the same code as its voice tool (`self.light.set`, `self.tv.control`), and the line under its card says how it went: amber "Enviando...", teal "Hecho", or coral "No se pudo:" with the reason, which fades after four seconds. TV buttons wait for the TV to answer, and are greyed out meanwhile.
 
-The big numbers use LVGL's built-in Montserrat 48, which `CONFIG_NARSIL_GITHUB` selects. The home, microphone, previous and next icons are drawn by `scripts/narsil_tab_icons.py` along with the tab icons.
+The cards' text uses the built-in Noto Sans 20 rather than the theme's 30 px font, the big numbers LVGL's built-in Montserrat 48, and the −, + and volume buttons LVGL's symbols in Montserrat 24; `CONFIG_NARSIL_GITHUB` selects both Montserrat sizes. The home, microphone, previous and next icons are drawn by `scripts/narsil_tab_icons.py` along with the tab icons.
 
 ## GitHub tab
 

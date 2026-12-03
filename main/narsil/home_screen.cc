@@ -13,6 +13,8 @@
 #include "narsil/webos_tv.h"
 #endif
 
+LV_FONT_DECLARE(font_noto_sans_basic_20_4);
+
 namespace {
 
 namespace palette = anduril_palette::dark;
@@ -26,17 +28,20 @@ constexpr uint32_t kCardBorder = 0x2E3A2A;
 constexpr uint32_t kTickMs = 250;
 constexpr uint32_t kNoticeMs = 4000;
 constexpr int kPad = 12;
-constexpr int kGap = 14;
-constexpr int kStripHeight = 36;
-constexpr int kLightWidth = 330;
-constexpr int kTvHeight = 204;
+constexpr int kGap = 12;
+constexpr int kStripHeight = 46;
+constexpr int kLightWidth = 320;
+constexpr int kYouTubeHeight = 126;
 constexpr int kCardRadius = 24;
 constexpr int kInset = 16;
 constexpr int kButtonRadius = 16;
-constexpr int kBigButton = 52;
+constexpr int kButtonHeight = 52;
+constexpr int kPillHeight = 40;
 constexpr int kRoundButton = 64;
-constexpr int kArcSize = 236;
+constexpr int kArcSize = 216;
+constexpr int kArcTop = 64;
 constexpr int kArcWidth = 16;
+constexpr int kSmallLine = 28;
 constexpr int kBrightnessStep = 25;
 constexpr int kVolumeBars = 10;
 
@@ -123,11 +128,25 @@ lv_obj_t* Label(lv_obj_t* parent, const char* text, uint32_t color) {
     return label;
 }
 
-// A big readout in LVGL's built-in Montserrat 48, which lives in flash and is never freed (the
-// Kconfig selects it), unlike the theme's text font.
+// The cards' text is smaller than the theme's 30 px font. These fonts are compiled into flash and
+// never freed, unlike the theme's text font, which the assets replace.
+lv_obj_t* SmallLabel(lv_obj_t* parent, const char* text, uint32_t color) {
+    lv_obj_t* label = Label(parent, text, color);
+    lv_obj_set_style_text_font(label, &font_noto_sans_basic_20_4, 0);
+    return label;
+}
+
+// LVGL's built-in Montserrat 48 for the big readouts (the Kconfig selects it).
 lv_obj_t* BigLabel(lv_obj_t* parent, const char* text) {
     lv_obj_t* label = Label(parent, text, palette::kText0);
     lv_obj_set_style_text_font(label, &lv_font_montserrat_48, 0);
+    return label;
+}
+
+// One of LVGL's symbols, which only its built-in Montserrat fonts carry.
+lv_obj_t* IconLabel(lv_obj_t* parent, const char* symbol, uint32_t color) {
+    lv_obj_t* label = Label(parent, symbol, color);
+    lv_obj_set_style_text_font(label, &lv_font_montserrat_24, 0);
     return label;
 }
 
@@ -144,24 +163,37 @@ lv_obj_t* Button(lv_obj_t* parent, const char* text, int width, int height, lv_e
     lv_obj_set_style_border_color(button, Color(palette::kLine), 0);
     lv_obj_set_style_pad_all(button, 0, 0);
     if (text != nullptr) {
-        lv_obj_t* label = Label(button, text, palette::kText0);
+        lv_obj_t* label = SmallLabel(button, text, palette::kText0);
         lv_obj_center(label);
     }
     lv_obj_add_event_cb(button, on_click, LV_EVENT_CLICKED, data);
     return button;
 }
 
-Notice MakeNotice(lv_obj_t* card, int y, int card_width) {
+lv_obj_t* IconButton(lv_obj_t* parent, const char* symbol, int width, lv_event_cb_t on_click,
+                     void* data) {
+    lv_obj_t* button = Button(parent, nullptr, width, kButtonHeight, on_click, data);
+    lv_obj_center(IconLabel(button, symbol, palette::kText0));
+    return button;
+}
+
+lv_obj_t* CardTitle(lv_obj_t* card, const char* text, int y) {
+    lv_obj_t* title = SmallLabel(card, text, palette::kText0);
+    lv_obj_set_pos(title, kInset + 4, y);
+    return title;
+}
+
+Notice MakeNotice(lv_obj_t* card, int x, int y, int width) {
     Notice notice;
     notice.dot = Plain(card);
     lv_obj_set_size(notice.dot, 8, 8);
     lv_obj_set_style_radius(notice.dot, LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(notice.dot, LV_OPA_COVER, 0);
-    lv_obj_set_pos(notice.dot, kInset, y + 6);
-    notice.label = Label(card, "", palette::kText2);
-    lv_obj_set_width(notice.label, card_width - 2 * kInset - 14);
+    lv_obj_set_pos(notice.dot, x, y + (kSmallLine - 8) / 2);
+    notice.label = SmallLabel(card, "", palette::kText2);
+    lv_obj_set_size(notice.label, width - 14, kSmallLine);
     lv_label_set_long_mode(notice.label, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_set_pos(notice.label, kInset + 14, y);
+    lv_obj_set_pos(notice.label, x + 14, y);
     ShowNotice(notice, Feedback::kIdle);
     return notice;
 }
@@ -191,6 +223,7 @@ void CreateStrip(int width) {
     strip_who_ = Label(strip, "Anduril", palette::kAccent);
     strip_text_ = Label(strip, "", palette::kText1);
     lv_obj_set_flex_grow(strip_text_, 1);
+    lv_obj_set_height(strip_text_, LV_PCT(100));
     lv_label_set_long_mode(strip_text_, LV_LABEL_LONG_MODE_DOTS);
     strip_status_ = Label(strip, "", palette::kText2);
 }
@@ -203,11 +236,11 @@ struct Swatch {
 
 // Names self.light.set knows.
 constexpr Swatch kSwatches[] = {
-    {"blanco cálido", 0xFFE7C2}, {"ámbar", kAmber},  {"rojo", 0xE0473D},
-    {"verde", 0x7BC04A},         {"azul", 0x3F7EE8}, {"morado", 0x9A5CE0},
+    {"blanco cálido", 0xFFE7C2}, {"blanco frío", 0xE4F0FF}, {"rojo", 0xE0473D},
+    {"verde", 0x7BC04A},         {"azul", 0x3F7EE8},        {"aguamarina", 0x3CE0B4},
 };
 constexpr int kSwatchCount = sizeof(kSwatches) / sizeof(kSwatches[0]);
-constexpr int kSwatchSize = 40;
+constexpr int kSwatchSize = 42;
 
 struct LightCard {
     lv_obj_t* power = nullptr;
@@ -299,8 +332,7 @@ void OnSwatch(lv_event_t* event) {
 
 void CreateLightCard(int x, int y, int height) {
     lv_obj_t* card = Card(page_, x, y, kLightWidth, height);
-    lv_obj_t* title = Label(card, "Luz del cuarto", palette::kText0);
-    lv_obj_set_pos(title, kInset + 4, kInset + 4);
+    CardTitle(card, "Luz del cuarto", kInset + 4);
 
     light_.power = lv_switch_create(card);
     lv_obj_set_size(light_.power, 64, 34);
@@ -314,7 +346,7 @@ void CreateLightCard(int x, int y, int height) {
 
     light_.arc = lv_arc_create(card);
     lv_obj_set_size(light_.arc, kArcSize, kArcSize);
-    lv_obj_align(light_.arc, LV_ALIGN_TOP_MID, 0, 56);
+    lv_obj_align(light_.arc, LV_ALIGN_TOP_MID, 0, kArcTop);
     lv_arc_set_rotation(light_.arc, 180);
     lv_arc_set_bg_angles(light_.arc, 0, 180);
     lv_arc_set_range(light_.arc, 1, 100);
@@ -329,32 +361,41 @@ void CreateLightCard(int x, int y, int height) {
     lv_obj_set_style_pad_all(light_.arc, 6, LV_PART_KNOB);
     lv_obj_add_event_cb(light_.arc, OnArc, LV_EVENT_ALL, nullptr);
 
+    int arc_middle = kArcTop + kArcSize / 2;
     lv_obj_t* readout = Plain(card);
     lv_obj_set_size(readout, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
     lv_obj_set_flex_flow(readout, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(readout, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     lv_obj_set_style_pad_gap(readout, 4, 0);
-    lv_obj_align(readout, LV_ALIGN_TOP_MID, 0, 56 + kArcSize / 2 - 64);
+    lv_obj_align(readout, LV_ALIGN_TOP_MID, 0,
+                 arc_middle - lv_font_get_line_height(&lv_font_montserrat_48));
     light_.value = BigLabel(readout, "--");
-    light_.unit = Label(readout, "%", palette::kText2);
+    light_.unit = SmallLabel(readout, "%", palette::kText2);
     lv_obj_set_style_pad_bottom(light_.unit, 8, 0);
 
-    light_.caption = Label(card, "", palette::kText2);
-    lv_obj_align(light_.caption, LV_ALIGN_TOP_MID, 0, 56 + kArcSize / 2 + 6);
+    int inner_width = kLightWidth - 2 * kInset;
+    light_.caption = SmallLabel(card, "", palette::kText2);
+    lv_obj_set_size(light_.caption, inner_width, kSmallLine);
+    lv_obj_set_style_text_align(light_.caption, LV_TEXT_ALIGN_CENTER, 0);
+    lv_label_set_long_mode(light_.caption, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_pos(light_.caption, kInset, arc_middle + 6);
 
-    int step_y = 56 + kArcSize / 2 + 30;
-    lv_obj_t* down = Button(card, "-", kBigButton, kBigButton, OnStep,
-                            reinterpret_cast<void*>(static_cast<intptr_t>(-kBrightnessStep)));
-    lv_obj_set_pos(down, kInset + 4, step_y);
-    lv_obj_t* up = Button(card, "+", kBigButton, kBigButton, OnStep,
-                          reinterpret_cast<void*>(static_cast<intptr_t>(kBrightnessStep)));
-    lv_obj_set_pos(up, kLightWidth - kInset - 4 - kBigButton, step_y);
+    int step_y = arc_middle + 6 + kSmallLine + 10;
+    int step_width = (inner_width - 12) / 2;
+    lv_obj_t* down = IconButton(card, LV_SYMBOL_MINUS, step_width, OnStep,
+                                reinterpret_cast<void*>(static_cast<intptr_t>(-kBrightnessStep)));
+    lv_obj_set_pos(down, kInset, step_y);
+    lv_obj_t* up = IconButton(card, LV_SYMBOL_PLUS, step_width, OnStep,
+                              reinterpret_cast<void*>(static_cast<intptr_t>(kBrightnessStep)));
+    lv_obj_set_pos(up, kLightWidth - kInset - step_width, step_y);
 
-    light_.notice = MakeNotice(card, step_y + kBigButton + 16, kLightWidth);
+    light_.notice = MakeNotice(card, kInset + 4, step_y + kButtonHeight + 12, inner_width - 4);
 
     lv_obj_t* row = Plain(card);
     lv_obj_set_size(row, kLightWidth - 2 * kInset, kSwatchSize + 10);
     lv_obj_align(row, LV_ALIGN_BOTTOM_MID, 0, -kInset);
+    lv_obj_set_style_pad_column(row, 0, 0);
+    lv_obj_add_flag(row, LV_OBJ_FLAG_OVERFLOW_VISIBLE);
     lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER,
                           LV_FLEX_ALIGN_CENTER);
@@ -384,7 +425,6 @@ struct TvCard {
     lv_obj_t* down = nullptr;
     lv_obj_t* up = nullptr;
     lv_obj_t* mute = nullptr;
-    lv_obj_t* mute_label = nullptr;
     Notice notice;
     uint32_t job = 0;
 };
@@ -436,7 +476,7 @@ void RenderTv(bool force) {
     for (int i = 0; i < kVolumeBars; i++) {
         lv_obj_set_style_bg_color(tv_.bars[i], Color(i < lit ? palette::kAccent : 0x3A4733), 0);
     }
-    lv_label_set_text(tv_.mute_label, tv.muted ? "Con sonido" : "Silencio");
+    StylePill(tv_.mute, tv.muted);
     bool idle = tv_.job == 0 && tv.paired;
     for (lv_obj_t* button : {tv_.on, tv_.off, tv_.down, tv_.up, tv_.mute}) {
         SetEnabled(button, idle);
@@ -502,36 +542,39 @@ bool FollowJob(uint32_t* job, Notice& notice) {
 }
 
 lv_obj_t* Pill(lv_obj_t* card, const char* text, const char* action) {
-    lv_obj_t* pill = Button(card, text, 96, 36, OnTvAction, const_cast<char*>(action));
-    lv_obj_set_style_radius(pill, 18, 0);
+    lv_obj_t* pill =
+        Button(card, text, LV_SIZE_CONTENT, kPillHeight, OnTvAction, const_cast<char*>(action));
+    lv_obj_set_style_radius(pill, kPillHeight / 2, 0);
+    lv_obj_set_style_pad_hor(pill, 18, 0);
     return pill;
 }
 
-void CreateTvCard(int x, int y, int width) {
-    lv_obj_t* card = Card(page_, x, y, width, kTvHeight);
-    lv_obj_t* title = Label(card, "Televisor", palette::kText0);
-    lv_obj_set_pos(title, kInset + 4, kInset + 8);
-    tv_.state = Label(card, "", palette::kText2);
-    lv_obj_align_to(tv_.state, title, LV_ALIGN_OUT_RIGHT_MID, 8, 0);
+void CreateTvCard(int x, int y, int width, int height) {
+    lv_obj_t* card = Card(page_, x, y, width, height);
+    int row_y = kInset;
+    CardTitle(card, "Televisor", row_y + (kPillHeight - kSmallLine) / 2);
+    tv_.state = SmallLabel(card, "", palette::kText2);
+    lv_obj_set_pos(tv_.state, kInset + 4, row_y + kPillHeight + 4);
 
     tv_.off = Pill(card, "Apagar", "off");
-    lv_obj_align(tv_.off, LV_ALIGN_TOP_RIGHT, -kInset, kInset);
+    lv_obj_align(tv_.off, LV_ALIGN_TOP_RIGHT, -kInset, row_y);
     tv_.on = Pill(card, "Encender", "on");
     lv_obj_align_to(tv_.on, tv_.off, LV_ALIGN_OUT_LEFT_MID, -8, 0);
 
+    int readout_y = row_y + kPillHeight + 4 + kSmallLine + 4;
     lv_obj_t* readout = Plain(card);
     lv_obj_set_size(readout, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_pos(readout, kInset + 4, 54);
+    lv_obj_set_pos(readout, kInset + 4, readout_y);
     lv_obj_set_flex_flow(readout, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(readout, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     lv_obj_set_style_pad_gap(readout, 6, 0);
     tv_.volume = BigLabel(readout, "--");
-    lv_obj_t* unit = Label(readout, "vol", palette::kText2);
+    lv_obj_t* unit = SmallLabel(readout, "vol", palette::kText2);
     lv_obj_set_style_pad_bottom(unit, 8, 0);
     lv_obj_t* bars = Plain(readout);
     lv_obj_set_size(bars, LV_SIZE_CONTENT, 46);
     lv_obj_set_style_pad_left(bars, 12, 0);
-    lv_obj_set_style_pad_bottom(bars, 8, 0);
+    lv_obj_set_style_pad_bottom(bars, 10, 0);
     lv_obj_set_flex_flow(bars, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(bars, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_END, LV_FLEX_ALIGN_END);
     lv_obj_set_style_pad_gap(bars, 5, 0);
@@ -543,19 +586,21 @@ void CreateTvCard(int x, int y, int width) {
         tv_.bars[i] = bar;
     }
 
-    int button_width = (width - 2 * kInset - 2 * 10) / 3;
-    int buttons_y = 120;
-    tv_.down =
-        Button(card, "- Volumen", button_width, 44, OnTvAction, const_cast<char*>("volume_down"));
+    int gap = 10;
+    int button_width = (width - 2 * kInset - 2 * gap) / 3;
+    int buttons_y = readout_y + lv_font_get_line_height(&lv_font_montserrat_48) + 6;
+    tv_.down = IconButton(card, LV_SYMBOL_VOLUME_MID " " LV_SYMBOL_MINUS, button_width, OnTvAction,
+                          const_cast<char*>("volume_down"));
     lv_obj_set_pos(tv_.down, kInset, buttons_y);
-    tv_.up =
-        Button(card, "+ Volumen", button_width, 44, OnTvAction, const_cast<char*>("volume_up"));
-    lv_obj_set_pos(tv_.up, kInset + button_width + 10, buttons_y);
-    tv_.mute = Button(card, "Silencio", button_width, 44, OnTvAction, const_cast<char*>("mute"));
-    lv_obj_set_pos(tv_.mute, kInset + 2 * (button_width + 10), buttons_y);
-    tv_.mute_label = lv_obj_get_child(tv_.mute, 0);
+    tv_.up = IconButton(card, LV_SYMBOL_VOLUME_MAX " " LV_SYMBOL_PLUS, button_width, OnTvAction,
+                        const_cast<char*>("volume_up"));
+    lv_obj_set_pos(tv_.up, kInset + button_width + gap, buttons_y);
+    tv_.mute = IconButton(card, LV_SYMBOL_MUTE " " LV_SYMBOL_CLOSE, button_width, OnTvAction,
+                          const_cast<char*>("mute"));
+    lv_obj_set_pos(tv_.mute, kInset + 2 * (button_width + gap), buttons_y);
 
-    tv_.notice = MakeNotice(card, buttons_y + 44 + 12, width);
+    tv_.notice =
+        MakeNotice(card, kInset + 4, buttons_y + kButtonHeight + 10, width - 2 * kInset - 4);
 }
 
 lv_obj_t* RoundButton(lv_obj_t* card, const lv_image_dsc_t* icon, const char* action) {
@@ -572,17 +617,15 @@ lv_obj_t* RoundButton(lv_obj_t* card, const lv_image_dsc_t* icon, const char* ac
 
 void CreateYouTubeCard(int x, int y, int width, int height) {
     lv_obj_t* card = Card(page_, x, y, width, height);
-    lv_obj_t* title = Label(card, "YouTube en la TV", palette::kText0);
-    lv_obj_set_pos(title, kInset + 4, kInset + 4);
-    lv_obj_t* hint = Label(card, "Anterior y siguiente de lo que suena", palette::kText2);
-    lv_obj_set_pos(hint, kInset + 4, kInset + 30);
+    CardTitle(card, "YouTube en la TV", kInset + (kRoundButton - kSmallLine) / 2);
 
-    youtube_.previous = RoundButton(card, &belly_icon_previous, "previous_video");
-    lv_obj_align(youtube_.previous, LV_ALIGN_TOP_MID, -(kRoundButton / 2 + 16), 74);
     youtube_.next = RoundButton(card, &belly_icon_next, "next_video");
-    lv_obj_align(youtube_.next, LV_ALIGN_TOP_MID, kRoundButton / 2 + 16, 74);
+    lv_obj_align(youtube_.next, LV_ALIGN_TOP_RIGHT, -kInset - 4, kInset);
+    youtube_.previous = RoundButton(card, &belly_icon_previous, "previous_video");
+    lv_obj_align_to(youtube_.previous, youtube_.next, LV_ALIGN_OUT_LEFT_MID, -16, 0);
 
-    youtube_.notice = MakeNotice(card, 74 + kRoundButton + 14, width);
+    youtube_.notice =
+        MakeNotice(card, kInset + 4, kInset + kRoundButton + 8, width - 2 * kInset - 4);
 }
 
 void TickTv() {
@@ -620,7 +663,7 @@ void HomeScreenCreate(lv_obj_t* page) {
     int width = lv_obj_get_width(page) - 2 * kPad;
     int height = lv_obj_get_height(page);
     CreateStrip(width);
-    int top = kPad + kStripHeight + kPad;
+    int top = kPad + kStripHeight + kGap;
     int cards_height = height - top - kPad;
 #ifdef CONFIG_NARSIL_HEAD_LIGHT
     CreateLightCard(kPad, top, cards_height);
@@ -628,9 +671,9 @@ void HomeScreenCreate(lv_obj_t* page) {
 #ifdef CONFIG_NARSIL_WEBOS_TV
     int right_x = kPad + kLightWidth + kGap;
     int right_width = kPad + width - right_x;
-    CreateTvCard(right_x, top, right_width);
-    CreateYouTubeCard(right_x, top + kTvHeight + kGap, right_width,
-                      cards_height - kTvHeight - kGap);
+    int tv_height = cards_height - kYouTubeHeight - kGap;
+    CreateTvCard(right_x, top, right_width, tv_height);
+    CreateYouTubeCard(right_x, top + tv_height + kGap, right_width, kYouTubeHeight);
     RenderTv(true);
 #endif
     timer_ = lv_timer_create(OnTick, kTickMs, nullptr);
