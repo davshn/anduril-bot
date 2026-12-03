@@ -20,6 +20,9 @@
 #ifdef CONFIG_NARSIL_GITHUB
 #include "narsil/github_client.h"
 #endif
+#ifdef CONFIG_NARSIL_ALARMS
+#include "narsil/alarms.h"
+#endif
 
 #define TAG "main"
 
@@ -47,6 +50,9 @@ extern "C" void app_main(void)
 #endif
 #ifdef CONFIG_NARSIL_GITHUB
     github_tab::StartGitHub();
+#endif
+#ifdef CONFIG_NARSIL_ALARMS
+    StartAlarms();
 #endif
     app.Initialize();
     app.Run();  // This function runs the main event loop and never returns

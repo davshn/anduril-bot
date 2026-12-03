@@ -1403,6 +1403,33 @@ void Application::WakeWordInvoke(const std::string& wake_word) {
     }
 }
 
+void Application::InvokeText(const std::string& text) {
+    if (!protocol_) {
+        return;
+    }
+    Schedule([this, text]() {
+        if (GetDeviceState() != kDeviceStateIdle || !SetDeviceState(kDeviceStateConnecting)) {
+            return;
+        }
+        // Let the state change reach the UI before OpenAudioChannel blocks.
+        Schedule([this, text]() { ContinueTextInvoke(text); });
+    });
+}
+
+void Application::ContinueTextInvoke(const std::string& text) {
+    if (GetDeviceState() != kDeviceStateConnecting) {
+        return;
+    }
+    Board::GetInstance().SetPowerSaveLevel(PowerSaveLevel::PERFORMANCE);
+    if (!protocol_->IsAudioChannelOpened() && !protocol_->OpenAudioChannel()) {
+        SetDeviceState(kDeviceStateIdle);
+        return;
+    }
+    ESP_LOGI(TAG, "Text invoke: %s", text.c_str());
+    protocol_->SendWakeWordDetected(text);
+    SetListeningMode(GetDefaultListeningMode());
+}
+
 bool Application::CanEnterSleepMode() {
     if (GetDeviceState() != kDeviceStateIdle) {
         return false;

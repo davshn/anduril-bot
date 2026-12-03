@@ -26,6 +26,7 @@
                 "CONFIG_NARSIL_GITHUB=y",
                 "CONFIG_NARSIL_BELLY_LANDSCAPE=y",
                 "CONFIG_NARSIL_SCREEN_SLEEP=y",
+                "CONFIG_NARSIL_ALARMS=y",
                 "CONFIG_NARSIL_BELLY_MIC_GAIN_36=y"
             ]
         },
@@ -48,6 +49,7 @@
                 "CONFIG_NARSIL_GITHUB=y",
                 "CONFIG_NARSIL_BELLY_LANDSCAPE=y",
                 "CONFIG_NARSIL_SCREEN_SLEEP=y",
+                "CONFIG_NARSIL_ALARMS=y",
                 "CONFIG_NARSIL_BELLY_MIC_GAIN_36=y"
             ]
         }
