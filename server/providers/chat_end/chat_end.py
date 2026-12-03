@@ -79,8 +79,9 @@ def _apply(conn, tool, arguments, response):
 def after_device_tool(conn, tool, arguments, response):
     """Ends the chat after a device command that succeeded, as a goodbye does.
 
-    A failure in the same turn keeps listening, so the owner can retry; a goodbye already
-    requested is never cancelled."""
+    A failure in the same turn keeps listening, so the owner can retry. A goodbye requested
+    before the command is never cancelled; one requested after it, in a turn where a later
+    command fails, is."""
     try:
         _apply(conn, tool, arguments, response)
     except Exception as error:
