@@ -462,12 +462,25 @@ void OnTvAction(lv_event_t* event) {
     SendTv(&tv_.job, tv_.notice, action, -1);
 }
 
+void MarkPressed(lv_obj_t* button) {
+    if (youtube_.pressed != nullptr) {
+        lv_obj_set_style_border_color(youtube_.pressed, Color(palette::kLine), 0);
+        lv_obj_set_style_border_width(youtube_.pressed, 1, 0);
+    }
+    youtube_.pressed = button;
+    if (button != nullptr) {
+        lv_obj_set_style_border_color(button, Color(palette::kWarning), 0);
+        lv_obj_set_style_border_width(button, 3, 0);
+    }
+}
+
 void OnYouTube(lv_event_t* event) {
-    youtube_.pressed = static_cast<lv_obj_t*>(lv_event_get_target(event));
-    lv_obj_set_style_border_color(youtube_.pressed, Color(palette::kWarning), 0);
-    lv_obj_set_style_border_width(youtube_.pressed, 3, 0);
+    MarkPressed(static_cast<lv_obj_t*>(lv_event_get_target(event)));
     SendTv(&youtube_.job, youtube_.notice, static_cast<const char*>(lv_event_get_user_data(event)),
            -1);
+    if (youtube_.job == 0) {
+        MarkPressed(nullptr);
+    }
 }
 
 // Moves a pending job's notice on once the TV task finished it.
@@ -481,7 +494,10 @@ bool FollowJob(uint32_t* job, Notice& notice) {
         return false;
     }
     *job = 0;
-    ShowNotice(notice, state == TvJobState::kDone ? Feedback::kDone : Feedback::kFailed, error);
+    Feedback feedback = state == TvJobState::kDone     ? Feedback::kDone
+                        : state == TvJobState::kFailed ? Feedback::kFailed
+                                                       : Feedback::kIdle;
+    ShowNotice(notice, feedback, error);
     return true;
 }
 
@@ -573,11 +589,7 @@ void TickTv() {
     bool ended = FollowJob(&tv_.job, tv_.notice);
     if (FollowJob(&youtube_.job, youtube_.notice)) {
         ended = true;
-        if (youtube_.pressed != nullptr) {
-            lv_obj_set_style_border_color(youtube_.pressed, Color(palette::kLine), 0);
-            lv_obj_set_style_border_width(youtube_.pressed, 1, 0);
-            youtube_.pressed = nullptr;
-        }
+        MarkPressed(nullptr);
     }
     RenderTv(ended);
     AgeNotice(tv_.notice);

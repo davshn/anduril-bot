@@ -97,20 +97,12 @@ struct Job {
     uint32_t id = 0;
 };
 
-// How a command job ended, kept for the last few so the belly's screen can show it.
-struct Outcome {
-    uint32_t job = 0;
-    std::string error;
-};
-
-constexpr size_t kOutcomes = 8;
-
 struct Shared {
     std::mutex mutex;
     std::deque<Job> jobs;
     uint32_t last_job = 0;
     uint32_t running_job = 0;
-    std::array<Outcome, kOutcomes> outcomes;
+    webos::JobOutcomes outcomes;
     TickType_t last_refresh = 0;
     std::vector<Tv> candidates;
     std::string usn;
@@ -511,7 +503,7 @@ uint32_t Enqueue(Job job) {
 
 // With shared.mutex held.
 void RecordOutcomeLocked(uint32_t job, const std::string& error) {
-    shared.outcomes[job % kOutcomes] = Outcome{job, error};
+    shared.outcomes.Record(job, error);
 }
 
 std::optional<Job> NextJob() {
@@ -1841,7 +1833,6 @@ void MusicLookupTask(void* arg) {
     vTaskDelete(nullptr);
 }
 
-// On the TV task: asks the TV where the song is. The answer arrives on the event stream.
 // With music.mutex held: a command on the session failed with `status`. Only the session it used
 // is lost, and the poll task rejoins it within its caps; one already rejoined has a new token.
 void NoteSessionLostLocked(int status, uint32_t generation, const std::string& token) {
@@ -1854,6 +1845,7 @@ void NoteSessionLostLocked(int status, uint32_t generation, const std::string& t
     }
 }
 
+// On the TV task: asks the TV where the song is. The answer arrives on the event stream.
 void RunMusicAsk() {
     std::string url;
     std::string body;
@@ -2060,10 +2052,11 @@ void RunMusicFollow(uint32_t requested) {
     }
 }
 
-enum class SessionSend { kNoSession, kRejoining, kSent };
+enum class SessionSend { kNoSession, kRejoining, kSent, kFailed };
 
-// Sends `name` (next or previous) on the session music follows, like getNowPlaying. A refusal that
-// shows the session is gone leaves the rejoin to the poll task and its caps.
+// Sends `name` (next or previous) on the session music follows, like getNowPlaying; kFailed comes
+// with `error` set. A refusal that shows the session is gone leaves the rejoin to the poll task
+// and its caps.
 SessionSend SendOnMusicSession(const char* name, std::string* error) {
     std::string url;
     std::string body;
@@ -2094,7 +2087,7 @@ SessionSend SendOnMusicSession(const char* name, std::string* error) {
     }
     std::lock_guard<std::mutex> lock(music.mutex);
     NoteSessionLostLocked(status, generation, token);
-    return SessionSend::kSent;
+    return SessionSend::kFailed;
 }
 
 // The previous or next video on the TV's YouTube, on the session music follows. With none, it
@@ -2107,7 +2100,7 @@ void SkipYouTube(const Command& command, std::string* error) {
         *error = "the YouTube session is reconnecting; try again in a moment";
         return;
     }
-    if (sent == SessionSend::kSent) {
+    if (sent == SessionSend::kSent || sent == SessionSend::kFailed) {
         return;
     }
     uint32_t generation;
@@ -2124,7 +2117,9 @@ void SkipYouTube(const Command& command, std::string* error) {
         return;
     }
     StartFollowOnly(token, session, generation);
-    if (SendOnMusicSession(name, error) != SessionSend::kSent && error->empty()) {
+    SessionSend retried = SendOnMusicSession(name, error);
+    if ((retried == SessionSend::kNoSession || retried == SessionSend::kRejoining) &&
+        error->empty()) {
         *error = "the YouTube session ended before the command was sent";
     }
 }
@@ -2663,21 +2658,19 @@ TvCommandResult WebOsTvControl(const std::string& action, const std::string& val
 
 TvJobState WebOsTvJobState(uint32_t job, std::string* error) {
     std::lock_guard<std::mutex> lock(shared.mutex);
-    const Outcome& outcome = shared.outcomes[job % kOutcomes];
-    if (outcome.job == job) {
-        if (outcome.error.empty()) {
+    bool active = job == shared.running_job ||
+                  std::any_of(shared.jobs.begin(), shared.jobs.end(),
+                              [job](const Job& queued) { return queued.id == job; });
+    switch (shared.outcomes.Find(job, active, error)) {
+        case webos::JobOutcomes::State::kPending:
+            return TvJobState::kPending;
+        case webos::JobOutcomes::State::kDone:
             return TvJobState::kDone;
-        }
-        *error = outcome.error;
-        return TvJobState::kFailed;
+        case webos::JobOutcomes::State::kFailed:
+            return TvJobState::kFailed;
+        default:
+            return TvJobState::kUnknown;
     }
-    if (job == shared.running_job ||
-        std::any_of(shared.jobs.begin(), shared.jobs.end(),
-                    [job](const Job& queued) { return queued.id == job; })) {
-        return TvJobState::kPending;
-    }
-    *error = "the outcome is no longer known";
-    return TvJobState::kFailed;
 }
 
 TvSnapshot WebOsTvSnapshot() {

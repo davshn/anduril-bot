@@ -19,7 +19,8 @@ struct TvCommandResult {
 // any task: it only locks and queues.
 TvCommandResult WebOsTvControl(const std::string& action, const std::string& value, int level);
 
-enum class TvJobState { kPending, kDone, kFailed };
+// kUnknown: the job ended long enough ago that later jobs replaced its outcome.
+enum class TvJobState { kPending, kDone, kFailed, kUnknown };
 
 // The state of a job WebOsTvControl queued; `error` gets the reason when it failed.
 TvJobState WebOsTvJobState(uint32_t job, std::string* error);

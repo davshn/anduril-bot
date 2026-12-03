@@ -89,6 +89,26 @@ struct Command {
 // "" when the command is well formed, else what is wrong with it.
 std::string ValidateCommand(const Command& command);
 
+// How the TV's command jobs ended, for the last kSize of them, so the belly's screen can follow
+// its own commands. Not thread-safe: the TV code holds its lock around it.
+class JobOutcomes {
+public:
+    static constexpr size_t kSize = 8;
+    enum class State { kPending, kDone, kFailed, kUnknown };
+
+    void Record(uint32_t job, const std::string& error);
+    // `active` says whether the job is still queued or running. kUnknown means its outcome was
+    // overwritten by later jobs.
+    State Find(uint32_t job, bool active, std::string* error) const;
+
+private:
+    struct Entry {
+        uint32_t job = 0;
+        std::string error;
+    };
+    std::array<Entry, kSize> entries_;
+};
+
 inline constexpr const char* kYouTubeAppId = "youtube.leanback.v4";
 
 // True for an 11-character YouTube video id: letters, digits, '-' and '_'.

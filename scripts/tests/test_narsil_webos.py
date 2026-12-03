@@ -71,6 +71,14 @@ static void Validate(const char* name, const char* action, const char* value, in
     std::printf("%s=%s\n", name, ValidateCommand(command).empty() ? "ok" : "error");
 }
 
+static void Outcome(const char* name, const JobOutcomes& outcomes, uint32_t job, bool active)
+{
+    static const char* kStates[] = {"pending", "done", "failed", "unknown"};
+    std::string error;
+    auto state = outcomes.Find(job, active, &error);
+    std::printf("%s=%s|%s\n", name, kStates[static_cast<int>(state)], error.c_str());
+}
+
 int main(void)
 {
     std::printf("search=%s\n", HexText(SsdpSearch()).c_str());
@@ -166,6 +174,19 @@ int main(void)
     Validate("valid_previous_video", "previous_video", "", -1);
     Validate("invalid_skip", "skip_video", "", -1);
     std::printf("youtube_app=%s\n", kYouTubeAppId);
+    JobOutcomes outcomes;
+    outcomes.Record(1, "");
+    outcomes.Record(2, "the TV is off");
+    Outcome("job_done", outcomes, 1, false);
+    Outcome("job_failed", outcomes, 2, false);
+    Outcome("job_pending", outcomes, 3, true);
+    Outcome("job_lost", outcomes, 3, false);
+    for (uint32_t job = 3; job <= 10; job++) {
+        outcomes.Record(job, "");
+    }
+    Outcome("job_replaced", outcomes, 2, false);
+    Outcome("job_replacing", outcomes, 10, false);
+    Outcome("job_none", outcomes, 0, false);
     return 0;
 }
 '''
@@ -260,6 +281,13 @@ EXPECTED = {
     "valid_previous_video": "ok",
     "invalid_skip": "error",
     "youtube_app": "youtube.leanback.v4",
+    "job_done": "done|",
+    "job_failed": "failed|the TV is off",
+    "job_pending": "pending|",
+    "job_lost": "unknown|",
+    "job_replaced": "unknown|",
+    "job_replacing": "done|",
+    "job_none": "unknown|",
 }
 
 JSON_KEYS = (

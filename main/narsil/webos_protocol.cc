@@ -443,4 +443,20 @@ bool IsYouTubeVideoId(std::string_view id) {
            });
 }
 
+void JobOutcomes::Record(uint32_t job, const std::string& error) {
+    entries_[job % kSize] = Entry{job, error};
+}
+
+JobOutcomes::State JobOutcomes::Find(uint32_t job, bool active, std::string* error) const {
+    const Entry& entry = entries_[job % kSize];
+    if (job != 0 && entry.job == job) {
+        if (entry.error.empty()) {
+            return State::kDone;
+        }
+        *error = entry.error;
+        return State::kFailed;
+    }
+    return active ? State::kPending : State::kUnknown;
+}
+
 }  // namespace webos
