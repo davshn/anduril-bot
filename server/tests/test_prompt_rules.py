@@ -19,17 +19,20 @@ class PromptRulesTest(unittest.TestCase):
         # The image build fails if the upstream prompt no longer takes the rule.
         self.assertIn("grep -q 'Call play_song once per turn' narsil-prompt.txt", text)
 
-    def test_a_song_that_plays_ends_the_conversation_without_a_question(self):
+    def test_a_command_carried_out_ends_the_conversation_without_a_question(self):
         text = read_dockerfile()
         self.assertIn(
-            "When play_song plays a song, the conversation ends after your answer, as after a goodbye: "
-            "confirm what is playing in one short sentence and never ask anything.",
+            "When a command is carried out (the light, the TV, its volume, the lyrics, the screen, or "
+            "play_song playing a song), the conversation ends after your answer, as after a goodbye: "
+            "confirm it in one short sentence, say what is playing for a song, and never ask anything. "
+            "Questions, status reads, searches and pairing the TV keep the conversation open.",
             text,
         )
         self.assertIn(
-            "grep -q 'When play_song plays a song, the conversation ends after your answer' narsil-prompt.txt",
+            "grep -q 'When a command is carried out (the light, the TV' narsil-prompt.txt",
             text,
         )
+        self.assertNotIn("When play_song plays a song, the conversation ends", text)
 
     def test_the_earlier_play_song_rules_are_still_checked(self):
         text = read_dockerfile()

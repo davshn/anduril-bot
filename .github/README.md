@@ -59,6 +59,7 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 - **She shows your pull requests.** The belly's second tab is GitHub, with your open pull requests and their CI. From the touchscreen you can open one, see its checks and comments, and merge it after a confirmation. By voice, "¿cómo van mis PRs?" gets a summary. See [GitHub tab](#github-tab).
 - **She runs the TV.** "Apaga el televisor", "sube el volumen", "abre YouTube", "pon el HDMI 2": the belly talks to your LG webOS TV on the home network. See [TV](#tv).
 - **She plays songs with their lyrics.** "Pon Despacito": the song plays on the TV and the head shows the line being sung instead of her face. See [Music mode](#music-mode).
+- **She stops listening once she has done what you asked.** After she runs the light, the TV, its volume, the lyrics or a song, she confirms it in one short sentence and goes back to waiting for her name, as after a goodbye. If the command fails she keeps listening so you can try again, and questions such as "¿cómo está la luz?" or "¿cómo van mis PRs?" keep the conversation open. On your own server; see [Ending a conversation](../server/README.md#ending-a-conversation).
 - **Her screens rest.** After 15 minutes without use both screens turn off; her name or a touch lights them again. See [Screens off](#screens-off).
 
 ### What she will do
