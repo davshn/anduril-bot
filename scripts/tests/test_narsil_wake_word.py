@@ -115,6 +115,71 @@ class NarsilWakeWordTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             WAKE.parse_args(["--threshold", "20"])
 
+    def test_default_threshold_is_the_measured_belly_value(self):
+        self.assertEqual(WAKE.parse_args([]).threshold, 0.10)
+
+    def test_build_options_keep_their_defaults(self):
+        args = WAKE.parse_args([])
+        self.assertEqual(args.base, ROOT / "build" / "generated_assets.bin")
+        self.assertEqual(args.esp_sr_model_path, ROOT / "managed_components" / "espressif__esp-sr" / "model")
+        self.assertEqual(args.idf_target, "esp32p4")
+
+    def test_patch_rejects_options_it_would_ignore(self):
+        for option in (["--base", "x.bin"], ["--esp-sr-model-path", "model"], ["--idf-target", "esp32s3"],
+                       ["--candidate", "anduril-cn"]):
+            with self.subTest(option=option[0]), tempfile.TemporaryDirectory() as directory:
+                out = Path(directory) / "out"
+                with contextlib.redirect_stderr(io.StringIO()) as stderr, self.assertRaises(SystemExit) as exit:
+                    WAKE.main(["--patch", "board.bin", "--out-dir", str(out), *option])
+                self.assertEqual(exit.exception.code, 2)
+                self.assertIn(f"--patch cannot be combined with {option[0]}", stderr.getvalue())
+                self.assertFalse(out.exists())
+
+    def test_patch_changes_only_the_threshold_of_an_existing_image(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            board = root / "assets-device-before.bin"
+            index = {"version": 1, "srmodels": "srmodels.bin", "text_font": "font.bin",
+                     "multinet_model": {"language": "cn", "duration": 3000, "threshold": 0.2,
+                                        "commands": [{"command": "an du li", "text": "Anduril",
+                                                      "action": "wake"}]}}
+            board.write_bytes(BUILD.pack_assets_entries({
+                "font.bin": (b"font-data", 0, 0),
+                "index.json": (json.dumps(index, ensure_ascii=False).encode("utf-8"), 0, 0),
+                "happy.png": (b"png-data", 64, 48),
+                "srmodels.bin": (b"multinet", 0, 0),
+            }))
+            out = root / "out"
+
+            code = self.run_main("--patch", str(board), "--out-dir", str(out), "--threshold", "0.10")
+
+            self.assertEqual(code, 0)
+            patched = out / "assets-device-before-threshold-0.10.bin"
+            self.assertEqual(sorted(p.name for p in out.iterdir()), [patched.name])
+            before = board.read_bytes()
+            after = patched.read_bytes()
+            self.assertEqual(len(after), len(before))
+            changed = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
+            self.assertTrue(changed and all(i < 12 for i in changed[:-1]))
+            self.assertEqual(after[changed[-1]:changed[-1] + 1], b"1")
+            original = BUILD.read_assets_entries(str(board))
+            files = BUILD.read_assets_entries(str(patched))
+            self.assertEqual(list(files), list(original))
+            for name in ("font.bin", "happy.png", "srmodels.bin"):
+                self.assertEqual(files[name], original[name])
+            index["multinet_model"]["threshold"] = 0.1
+            self.assertEqual(json.loads(files["index.json"][0]), index)
+
+    def test_patch_refuses_an_image_without_multinet(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            base = root / "generated_assets.bin"
+            write_base_assets(base)
+            out = root / "out"
+            code = self.run_main("--patch", str(base), "--out-dir", str(out))
+            self.assertEqual(code, 1)
+            self.assertFalse(out.exists() and any(out.iterdir()))
+
 
 if __name__ == "__main__":
     unittest.main()

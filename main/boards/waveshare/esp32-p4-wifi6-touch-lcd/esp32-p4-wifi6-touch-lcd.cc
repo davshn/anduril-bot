@@ -539,7 +539,7 @@ public:
             AUDIO_CODEC_ES8311_ADDR, 
             AUDIO_CODEC_ES7210_ADDR, 
             AUDIO_INPUT_REFERENCE
-            , 30.0f  // Keep default input_gain (30.0f)
+            , AUDIO_INPUT_GAIN
             , 2      // Playback reference channel: physical MIC3 (0:MIC1, 1:MIC2, 2:MIC3, 3:MIC4), default 0.0f gain
         );
         return &audio_codec;
