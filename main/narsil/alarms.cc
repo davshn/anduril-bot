@@ -195,6 +195,11 @@ ToolResult SetTool(const PropertyList& properties) {
     ESP_LOGI(TAG, "Tool self.alarm.set: %d:%02d, in %d min, period \"%s\", day \"%s\", %s, tv %d",
              request.hour, request.minute, request.in_minutes, request.period.c_str(),
              request.day.c_str(), request.repeat.c_str(), request.tv ? 1 : 0);
+#ifndef CONFIG_NARSIL_WEBOS_TV
+    if (request.tv) {
+        return std::unexpected(std::string("Este belly no controla la TV."));
+    }
+#endif
     std::lock_guard<std::mutex> lock(mutex);
     alarms::AddResult result = alarms::Add(list, request, Now());
     if (!result.error.empty()) {
