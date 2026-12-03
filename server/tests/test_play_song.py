@@ -192,6 +192,7 @@ def conn(tools=("self_tv_lyrics", "self_tv_control"), config=None):
     return types.SimpleNamespace(
         config={"plugins": {"search_youtube": {"api_key": API_KEY} if config is None else config}},
         mcp_client=FakeMcpClient(tools),
+        close_after_chat=False,
     )
 
 
@@ -547,6 +548,74 @@ class DuplicateGuardTest(RoutedTest):
         run(conn())
         run(conn())
         self.assertEqual(len(casts()), 2)
+
+
+class ConversationCloseTest(RoutedTest):
+    def assert_closes(self, connection, closes):
+        self.assertIs(connection.close_after_chat, closes)
+
+    def test_a_song_the_belly_accepts_ends_the_conversation_after_the_answer(self):
+        connection = conn()
+        answer = json.loads(run(connection).result)
+        self.assertEqual(answer["video_id"], "vidAudio001")
+        self.assert_closes(connection, True)
+
+    def test_a_song_without_lyrics_or_with_lyrics_off_also_ends_it(self):
+        FakeClient.routes[LRCLIB_SEARCH] = FakeResponse(200, [])
+        connection = conn()
+        self.assertEqual(json.loads(run(connection).result)["lyrics"], "none")
+        self.assert_closes(connection, True)
+        connection = conn()
+        self.assertEqual(json.loads(run(connection, query="banda inventada", lyrics=False).result)["lyrics"], "off")
+        self.assert_closes(connection, True)
+
+    def test_a_head_that_cannot_take_the_lyrics_still_ends_it_once_the_song_plays(self):
+        DEVICE_ERRORS["self_tv_lyrics"] = TimeoutError("late")
+        connection = conn()
+        self.assertIn("could not get the lyrics", run(connection).result)
+        self.assert_closes(connection, True)
+
+    def test_a_song_not_found_keeps_listening(self):
+        connection = conn()
+        self.assertEqual(json.loads(run(connection, query="Pandorid").result)["found"], False)
+        self.assert_closes(connection, False)
+
+    def test_youtube_problems_keep_listening(self):
+        connection = conn(config={})
+        self.assertIn("No YouTube API key", run(connection).result)
+        self.assert_closes(connection, False)
+        FakeClient.routes[YOUTUBE_SEARCH] = FakeResponse(403, {"error": {"errors": [{"reason": "quotaExceeded"}]}})
+        connection = conn()
+        self.assertIn("quota is used up", run(connection).result)
+        self.assert_closes(connection, False)
+        FakeClient.routes[YOUTUBE_SEARCH] = HTTPError("down")
+        connection = conn()
+        self.assertIn("YouTube did not answer", run(connection).result)
+        self.assert_closes(connection, False)
+
+    def test_a_belly_that_refuses_the_cast_keeps_listening(self):
+        DEVICE_ERRORS["self_tv_control"] = RuntimeError("The TV is not set up yet: use self.tv.setup first.")
+        connection = conn()
+        self.assertIn("did not start the song", run(connection).result)
+        self.assert_closes(connection, False)
+        DEVICE_ERRORS.clear()
+        connection = conn(tools=("self_tv_lyrics",))
+        self.assertIn("no self.tv.control", run(connection).result)
+        self.assert_closes(connection, False)
+
+    def test_a_goodbye_already_asked_for_is_never_cancelled(self):
+        connection = conn()
+        connection.close_after_chat = True
+        run(connection, query="Pandorid")
+        self.assert_closes(connection, True)
+
+    def test_a_repeated_request_still_ends_the_conversation(self):
+        connection = conn()
+        run(connection)
+        connection.close_after_chat = False
+        run(connection, query="PON CANCION DE PRUEBA")
+        self.assertEqual(len(casts()), 1)
+        self.assert_closes(connection, True)
 
 
 class RelevanceTest(RoutedTest):

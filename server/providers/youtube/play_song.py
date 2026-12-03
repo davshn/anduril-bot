@@ -44,7 +44,8 @@ PLAY_SONG_FUNCTION_DESC = {
             "lyrics on Anduril's head. Use it for \"pon <canción>\", \"pon música de <artista>\" "
             "and any request for a song; use search_youtube for other videos. Give artist and "
             "track when you know them. Returns what is playing and whether lyrics were found; "
-            "it never returns the lyrics. Turn the lyrics off with self_tv_lyrics action off, "
+            "it never returns the lyrics. Once a song plays, the conversation ends after your "
+            "answer, so do not ask anything. Turn the lyrics off with self_tv_lyrics action off, "
             "stop the music with self_tv_control action stop_youtube."
         ),
         "parameters": {
@@ -419,6 +420,15 @@ async def play(conn, config, query, artist="", track="", lyrics=True, client_fac
     return _answer(json.dumps(answer, ensure_ascii=False))
 
 
+def is_playing(response):
+    """True when the belly accepted the cast: the answer names what is playing."""
+    try:
+        answer = json.loads(response.result)
+    except (TypeError, ValueError):
+        return False
+    return isinstance(answer, dict) and "playing" in answer
+
+
 @register_function("play_song", PLAY_SONG_FUNCTION_DESC, ToolType.SYSTEM_CTL)
 async def play_song(conn, query=None, artist="", track="", lyrics=True):
     config = conn.config.get("plugins", {}).get("search_youtube", {}) or {}
@@ -433,10 +443,13 @@ async def play_song(conn, query=None, artist="", track="", lyrics=True):
     async with guard["lock"]:
         recent = guard["answer"] is not None and time.monotonic() - guard["at"] <= REPEAT_SECONDS
         if recent and (waited or guard["key"] == key):
-            return guard["answer"]
-        response = await play(conn, config, query, artist, track, bool(lyrics))
-        if str(response.result).startswith("{"):
-            guard.update(key=key, at=time.monotonic(), answer=response)
+            response = guard["answer"]
         else:
-            guard.update(key=None, answer=None)
+            response = await play(conn, config, query, artist, track, bool(lyrics))
+            if str(response.result).startswith("{"):
+                guard.update(key=key, at=time.monotonic(), answer=response)
+            else:
+                guard.update(key=None, answer=None)
+        if is_playing(response):
+            conn.close_after_chat = True
         return response
