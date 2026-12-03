@@ -573,19 +573,30 @@ The app is the same for every wake word: the detector, its phrases, and its thre
 | `build/anduril/anduril-cn.bin` | MultiNet7 Chinese | `an du li er`, `an du li` |
 | `build/anduril/hiesp.bin` | WakeNet (stock) | Hi ESP |
 
-After a [belly build](#build-the-belly), run the script in the same container. It writes the three images with threshold 0.20:
+After a [belly build](#build-the-belly), run the script in the same container. It writes the three images with threshold 0.10, the value measured on the belly at 36 dB of microphone gain:
 
 ```powershell
 docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
   python scripts/narsil_wake_word.py
 ```
 
-A lower threshold hears more and wakes by mistake more; a higher one is stricter. `--threshold` and `--out-dir` write another set, for example at 0.10:
+A lower threshold hears more and wakes by mistake more; a higher one is stricter. `--threshold` and `--out-dir` write another set, for example at 0.20:
 
 ```powershell
 docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
-  python scripts/narsil_wake_word.py --threshold 0.10 --out-dir build/anduril/threshold-0.10
+  python scripts/narsil_wake_word.py --threshold 0.20 --out-dir build/anduril/threshold-0.20
 ```
+
+A rebuilt image is not byte-identical to the one on the board: the speech models and the emoji order can differ. To change only the threshold, read the board's partition and patch that copy. The patched image differs from the copy in the threshold and the header checksum, and the copy stays as the way back:
+
+```powershell
+& $esptool --port COM5 read-flash 0x1000000 0x520591 build/anduril/assets-board.bin
+docker run --rm -v ${PWD}:/project -w /project espressif/idf:release-v6.1 `
+  python scripts/narsil_wake_word.py --patch build/anduril/assets-board.bin --threshold 0.10
+& $esptool --port COM5 write-flash 0x1000000 build/anduril/assets-board-threshold-0.10.bin
+```
+
+`0x520591` is the size of the `anduril-cn` image: the first 12 bytes of the partition hold the entry count, a checksum and the payload length, and the image is 12 bytes plus that length.
 
 The script reads the models from `managed_components/espressif__esp-sr/model`, which the build downloads. Pass `--esp-sr-model-path` when they are somewhere else.
 

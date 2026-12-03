@@ -3,10 +3,13 @@
 
 The app binary is the same for WakeNet and MultiNet: the detector, its language,
 threshold and phrases come from the assets partition. Each candidate is a copy of
-the stock build/generated_assets.bin whose speech models are replaced.
+the stock build/generated_assets.bin whose speech models are replaced. With
+--patch, only the threshold of an existing image changes, such as a copy read
+back from the board.
 """
 
 import argparse
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -14,7 +17,11 @@ from pathlib import Path
 SCRIPTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPTS_DIR))
 
-from build_default_assets import configure_assets_models  # noqa: E402
+from build_default_assets import (  # noqa: E402
+    configure_assets_models,
+    pack_assets_entries,
+    read_assets_entries,
+)
 
 PROJECT_DIR = SCRIPTS_DIR.parent
 ASSETS_PARTITION_SIZE = 8 * 1024 * 1024
@@ -76,6 +83,21 @@ def build_candidate(name, base_assets, output, model_path, threshold, idf_target
     )
 
 
+def patch_threshold(image, output, threshold, name_length):
+    files = read_assets_entries(str(image), name_length)
+    if "index.json" not in files:
+        raise ValueError("The image has no index.json")
+    data, width, height = files["index.json"]
+    index = json.loads(data)
+    model = index.get("multinet_model") if isinstance(index, dict) else None
+    if not isinstance(model, dict):
+        raise ValueError("The image has no MultiNet wake word to adjust")
+    model["threshold"] = threshold
+    files["index.json"] = (json.dumps(index, ensure_ascii=False).encode("utf-8"), width, height)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_bytes(pack_assets_entries(files, name_length))
+
+
 def threshold_value(text):
     value = float(text)
     if not 0 < value < 1:
@@ -92,8 +114,11 @@ def parse_args(argv):
                         help="ESP-SR model directory")
     parser.add_argument("--out-dir", type=Path, default=PROJECT_DIR / "build" / "anduril",
                         help="Directory for the generated images")
-    parser.add_argument("--threshold", type=threshold_value, default=0.20,
-                        help="MultiNet detection threshold (default 0.20)")
+    parser.add_argument("--threshold", type=threshold_value, default=0.10,
+                        help="MultiNet detection threshold (default 0.10)")
+    parser.add_argument("--patch", type=Path, metavar="IMAGE",
+                        help="Change only the threshold of this existing assets image, such as "
+                             "a backup read from the board, keeping every other byte")
     parser.add_argument("--idf-target", default="esp32p4")
     parser.add_argument("--name-length", type=int, default=32,
                         help="Assets filename field length of the base image")
@@ -104,6 +129,17 @@ def parse_args(argv):
 
 def main(argv=None):
     args = parse_args(argv)
+    if args.patch is not None:
+        output = args.out_dir / f"{args.patch.stem}-threshold-{args.threshold:.2f}.bin"
+        try:
+            patch_threshold(args.patch, output, args.threshold, args.name_length)
+        except (ValueError, OSError) as error:
+            output.unlink(missing_ok=True)
+            print(f"{args.patch}: {error}", file=sys.stderr)
+            return 1
+        print(f"{output} ({output.stat().st_size} bytes): {args.patch.name} "
+              f"with threshold {args.threshold:.2f}")
+        return 0
     if not args.base.is_file():
         print(f"Base assets not found: {args.base}. Run scripts/build.py first.", file=sys.stderr)
         return 1
