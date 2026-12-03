@@ -292,7 +292,22 @@ static bool apply(char *body, link_reader_t *reader, head_state_t *state)
     if (strcmp(fields[1], "L") == 0 && count >= 3) {
         return parse_light(fields, count, &state->light);
     }
+    if (strcmp(fields[1], "S") == 0 && count == 3) {
+        if (strcmp(fields[2], "on") == 0 || strcmp(fields[2], "off") == 0) {
+            state->screen_off = strcmp(fields[2], "off") == 0;
+            return true;
+        }
+        return false;
+    }
     return false;
+}
+
+int link_backlight_percent(bool screen_off, bool belly_silent)
+{
+    if (belly_silent) {
+        return LINK_DIM_PERCENT;
+    }
+    return screen_off ? 0 : 100;
 }
 
 static bool parse_line(char *line, size_t len, link_reader_t *reader, head_state_t *state)

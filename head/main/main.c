@@ -33,7 +33,7 @@
 #define LISTENING    0x3B8BFF
 #define SPEAKING     0x22B573
 #define DIM_AFTER_US (15 * 1000 * 1000)
-#define DIM_PERCENT  20
+#define DARK_POLL_MS 20
 #define SQUARE_US    (10 * 1000 * 1000)
 
 static const char *TAG = "head";
@@ -260,6 +260,8 @@ void app_main(void)
     int64_t last_line = start;
     int64_t square_until = start + SQUARE_US;
     bool dim = false;
+    bool dark = false;
+    int level = 100;
     bool was_pressed = false;
     for (;;) {
         bool got_line = false;
@@ -273,19 +275,20 @@ void app_main(void)
         int64_t now = esp_timer_get_time();
         bool pressed = gpio_get_level(PIN_BOOT) == 0;
         if (pressed && !was_pressed) {
+            if (!dim) {
+                head_link_send_wake();
+                ESP_LOGI(TAG, "BOOT pressed: asking the belly to light both screens");
+            }
+            state.screen_off = false;
             square_until = now + SQUARE_US;
             last_line = now;
-            if (dim) {
-                backlight(100);
-                dim = false;
-            }
+            dim = false;
             ESP_LOGI(TAG, "BOOT pressed: showing the alignment square");
         }
         was_pressed = pressed;
         if (got_line) {
             last_line = now;
             if (dim) {
-                backlight(100);
                 dim = false;
                 ESP_LOGI(TAG, "belly is back: full brightness");
             }
@@ -300,11 +303,23 @@ void app_main(void)
             }
             shown = state;
         } else if (!dim && now - last_line > DIM_AFTER_US) {
-            backlight(DIM_PERCENT);
             dim = true;
-            ESP_LOGW(TAG, "no line from the belly for 15 s: dimmed to %d%%%s", DIM_PERCENT,
+            ESP_LOGW(TAG, "no line from the belly for 15 s: dimmed to %d%%%s", LINK_DIM_PERCENT,
                      state.lyrics != LYRICS_OFF ? ", Anduril instead of lyrics" : "");
             state.lyrics = LYRICS_OFF;
+        }
+        int want_level = link_backlight_percent(state.screen_off, dim);
+        if ((want_level == 0) != dark) {
+            dark = want_level == 0;
+            ESP_LOGI(TAG, "belly says screens %s", dark ? "off: no frames until they come back" : "on");
+        }
+        if (want_level != level) {
+            backlight(want_level);
+            level = want_level;
+        }
+        if (dark) {
+            vTaskDelay(pdMS_TO_TICKS(DARK_POLL_MS));
+            continue;
         }
         sync_lyrics(&state, now);
         draw(&art, &state, now, (uint32_t)((now - start) / 1000), now < square_until);

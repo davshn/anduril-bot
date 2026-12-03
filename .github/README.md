@@ -30,6 +30,7 @@ It is **open source** firmware, released under the [MIT](#license) license, and 
 - [TV](#tv)
 - [Music mode](#music-mode)
 - [Home screen](#home-screen)
+- [Screens off](#screens-off)
 - [GitHub tab](#github-tab)
 - [Logs](#logs)
 - [Wake word "Anduril" (test)](#wake-word-anduril-test)
@@ -58,6 +59,7 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 - **She shows your pull requests.** The belly's second tab is GitHub, with your open pull requests and their CI. From the touchscreen you can open one, see its checks and comments, and merge it after a confirmation. By voice, "¿cómo van mis PRs?" gets a summary. See [GitHub tab](#github-tab).
 - **She runs the TV.** "Apaga el televisor", "sube el volumen", "abre YouTube", "pon el HDMI 2": the belly talks to your LG webOS TV on the home network. See [TV](#tv).
 - **She plays songs with their lyrics.** "Pon Despacito": the song plays on the TV and the head shows the line being sung instead of her face. See [Music mode](#music-mode).
+- **Her screens rest.** After 15 minutes without use both screens turn off; her name or a touch lights them again. See [Screens off](#screens-off).
 
 ### What she will do
 
@@ -491,6 +493,19 @@ Home is a touch remote, in large rounded cards:
 Every control calls the same code as its voice tool (`self.light.set`, `self.tv.control`), and the line under its card says how it went: amber "Enviando...", teal "Hecho", or coral "No se pudo:" with the reason, which fades after four seconds. TV buttons wait for the TV to answer, and are greyed out meanwhile.
 
 The cards' text uses the built-in Noto Sans 20 rather than the theme's 30 px font, the big numbers LVGL's built-in Montserrat 48, and the −, + and volume buttons LVGL's symbols in Montserrat 24; `CONFIG_NARSIL_GITHUB` selects both Montserrat sizes. The home, microphone, previous and next icons are drawn by `scripts/narsil_tab_icons.py` along with the tab icons.
+
+## Screens off
+
+After 15 minutes without use the belly turns its backlight off and LVGL stops redrawing; the head goes dark too and stops drawing frames. Wi-Fi, the wake word and the touch keep working.
+
+- **Use** is a touch on the belly, a conversation (connecting, listening or speaking, from the wake word or the belly's **BOOT**), sound the belly is still playing, or a firmware update. Each one starts the 15 minutes again.
+- **Lights both screens:** the wake word, a touch on the belly, the belly's **BOOT**, a spoken notification from the server, or the head's **BOOT**. The touch that lights the screen presses nothing: a clear layer takes it until the finger lifts, so the light or TV button under it does not fire.
+- **Lyrics** keep the head lit while a song plays on the TV; the belly turns off on its own schedule. When the lyrics end with the belly off, the head goes dark too.
+- **Not use:** the GitHub tab refreshing, a new emotion, the TV's or the light's state.
+
+The belly sends the head `$N1,S,off` or `$N1,S,on` on the head link; the head's **BOOT** sends back `$N1,W` (see the [head's README](../head/README.md#uart-link)). If the belly goes quiet while the head is dark, the head comes back dimmed to 20 %, as it does whenever the belly is gone.
+
+`CONFIG_NARSIL_SCREEN_SLEEP` turns this on and `CONFIG_NARSIL_SCREEN_SLEEP_MINUTES` (15) sets the time. The Wi-Fi setup page's sleep group, when set, wins: "dim" there is the minutes before the screens turn off, and the power-off step does nothing on this board. The belly's log prints `ScreenSleep: Screens off` and `Screens on`; the head's prints `belly says screens off` and `belly says screens on`.
 
 ## GitHub tab
 

@@ -28,6 +28,12 @@ std::string HeadEmotionLine(const char* emotion) {
     return HeadLine(std::string("N1,E,") + HeadEmotionToSend(emotion));
 }
 
+std::string HeadScreenLine(bool on) { return HeadLine(on ? "N1,S,on" : "N1,S,off"); }
+
+bool HeadScreenLit(bool belly_screen_on, bool lyrics_shown) {
+    return belly_screen_on || lyrics_shown;
+}
+
 std::string HeadLyricsOffLine() { return HeadLine("N1,Y,off"); }
 
 namespace {
@@ -131,13 +137,13 @@ const char* HeadVoiceForState(DeviceState state) {
     }
 }
 
-bool HeadHelloDetector::Feed(uint8_t byte) {
+HeadRequest HeadLineDetector::Feed(uint8_t byte) {
     if (byte == '$') {
         line_.clear();
         overflow_ = false;
     }
     if (byte == '\r') {
-        return false;
+        return HeadRequest::kNone;
     }
     if (byte != '\n') {
         if (line_.size() < kMaxLine) {
@@ -145,10 +151,15 @@ bool HeadHelloDetector::Feed(uint8_t byte) {
         } else {
             overflow_ = true;
         }
-        return false;
+        return HeadRequest::kNone;
     }
-    bool hello = !overflow_ && line_ == "$N1,H*1B";
+    HeadRequest request = HeadRequest::kNone;
+    if (!overflow_ && line_ == "$N1,H*1B") {
+        request = HeadRequest::kHello;
+    } else if (!overflow_ && line_ == "$N1,W*04") {
+        request = HeadRequest::kWake;
+    }
     line_.clear();
     overflow_ = false;
-    return hello;
+    return request;
 }

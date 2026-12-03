@@ -1,9 +1,18 @@
 #ifndef NARSIL_HEAD_LINK_H_
 #define NARSIL_HEAD_LINK_H_
 
+#include <functional>
 #include <string>
 
 void StartHeadLink();
+
+// Whether the belly's screen is on. The head stays lit while it is, or while it shows lyrics.
+// Safe to call from any task.
+void HeadLinkSetScreen(bool on);
+
+// Runs `callback` on the head link task when the head's BOOT button asks for both screens.
+// Safe to call from any task.
+void HeadLinkOnWake(std::function<void()> callback);
 
 // Records the emotion the belly's display shows, so the head can show it too.
 // Safe to call from any task.

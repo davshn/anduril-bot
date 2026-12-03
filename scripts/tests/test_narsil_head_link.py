@@ -65,6 +65,11 @@ static void show_next(const char *name, int valid)
     printf("%s=%d,%d,%s,%s\n", name, valid, (int)state.lyrics, state.lyrics_text, state.lyrics_next);
 }
 
+static void show_screen(const char *name, int valid)
+{
+    printf("%s=%d,%s,%s\n", name, valid, state.screen_off ? "off" : "on", state.emotion);
+}
+
 static void show_light(const char *name, int valid)
 {
     const light_cmd_t *l = &state.light;
@@ -142,6 +147,21 @@ int main(void)
     show_light("light_wrong_checksum", feed("$N1,L,off*00\n"));
     show("light_keeps_pose_and_voice", feed(line("N1,L,on")));
     show_emotion("light_keeps_emotion", 0);
+    show_screen("screen_starts_on", 0);
+    show_screen("screen_off", feed(line("N1,S,off")));
+    show_screen("screen_off_again", feed(line("N1,S,off")));
+    show_screen("screen_unknown_value", feed(line("N1,S,dim")));
+    show_screen("screen_extra_field", feed(line("N1,S,on,1")));
+    show_screen("screen_missing_value", feed(line("N1,S")));
+    show_screen("screen_uppercase", feed(line("N1,S,ON")));
+    show_screen("screen_wrong_checksum", feed("$N1,S,on*00\n"));
+    show_screen("screen_on", feed(line("N1,S,on")));
+    show("screen_keeps_pose_and_voice", feed(line("N1,S,off")) + feed(line("N1,S,on")));
+    printf("wake_line=%.*s\\n\n", (int)strlen(LINK_WAKE) - 1, LINK_WAKE);
+    printf("backlight_on=%d\n", link_backlight_percent(false, false));
+    printf("backlight_off=%d\n", link_backlight_percent(true, false));
+    printf("backlight_silent_belly=%d\n", link_backlight_percent(false, true));
+    printf("backlight_silent_belly_after_off=%d\n", link_backlight_percent(true, true));
     show_lyrics("lyrics_initial", 0);
     show_lyrics("lyrics_line", feed(line("N1,Y,1,11,Hola")));
     show_lyrics("lyrics_note", feed(line("N1,Y,2,11,")));
@@ -242,14 +262,18 @@ static void LyricNext(const char* name, char seq, const std::string& text) {
     std::printf("%s=%s\n", name, joined.c_str());
 }
 
-static int Feed(HeadHelloDetector& detector, const std::string& bytes) {
-    int hellos = 0;
+static int Count(HeadLineDetector& detector, const std::string& bytes, HeadRequest wanted) {
+    int found = 0;
     for (char c : bytes) {
-        if (detector.Feed(static_cast<uint8_t>(c))) {
-            hellos++;
+        if (detector.Feed(static_cast<uint8_t>(c)) == wanted) {
+            found++;
         }
     }
-    return hellos;
+    return found;
+}
+
+static int Feed(HeadLineDetector& detector, const std::string& bytes) {
+    return Count(detector, bytes, HeadRequest::kHello);
 }
 
 int main() {
@@ -290,7 +314,7 @@ int main() {
                     HeadVoiceForState(entry.state));
     }
 
-    HeadHelloDetector detector;
+    HeadLineDetector detector;
     std::printf("hello=%d\n", Feed(detector, "$N1,H*1B\n"));
     std::printf("hello_crlf=%d\n", Feed(detector, "$N1,H*1B\r\n"));
     std::printf("hello_after_garbage=%d\n", Feed(detector, "\x01\xff$N1,H*1B\n"));
@@ -299,6 +323,19 @@ int main() {
     std::printf("hello_after_long_garbage=%d\n", Feed(detector, std::string(200, 'z') + "$N1,H*1B\n"));
     std::printf("hello_too_long=%d\n", Feed(detector, "$N1,H*1B" + std::string(70, ' ') + "\n"));
     std::printf("hello_with_nul=%d\n", Feed(detector, std::string("$N1,H\0*1B\n", 10)));
+    std::printf("wake=%d\n", Count(detector, "$N1,W*04\n", HeadRequest::kWake));
+    std::printf("wake_crlf=%d\n", Count(detector, "$N1,W*04\r\n", HeadRequest::kWake));
+    std::printf("wake_after_garbage=%d\n", Count(detector, "\x01$N1,W*04\n", HeadRequest::kWake));
+    std::printf("wake_wrong_checksum=%d\n", Count(detector, "$N1,W*05\n", HeadRequest::kWake));
+    std::printf("wake_with_field=%d\n", Count(detector, "$N1,W,1*19\n", HeadRequest::kWake));
+    std::printf("wake_is_not_hello=%d\n", Count(detector, "$N1,W*04\n", HeadRequest::kHello));
+    std::printf("hello_is_not_wake=%d\n", Count(detector, "$N1,H*1B\n", HeadRequest::kWake));
+    std::printf("screen_on=%s\n", Escape(HeadScreenLine(true)).c_str());
+    std::printf("screen_off=%s\n", Escape(HeadScreenLine(false)).c_str());
+    std::printf("lit_belly_on=%d\n", HeadScreenLit(true, false));
+    std::printf("lit_belly_off=%d\n", HeadScreenLit(false, false));
+    std::printf("lit_belly_off_lyrics=%d\n", HeadScreenLit(false, true));
+    std::printf("lit_belly_on_lyrics=%d\n", HeadScreenLit(true, true));
     std::printf("lyrics_off=%s\n", Escape(HeadLyricsOffLine()).c_str());
     Lyric("lyric_short", '3', "Primera l\xc3\xadnea inventada");
     Lyric("lyric_note", '4', "");
@@ -388,6 +425,20 @@ HEAD_EXPECTED = {
     "light_wrong_checksum": "0,0,0,000000,0,0",
     "light_keeps_pose_and_voice": "1,error,3,idle",
     "light_keeps_emotion": "0,abcdefghijklmno",
+    "screen_starts_on": "0,on,abcdefghijklmno",
+    "screen_off": "1,off,abcdefghijklmno",
+    "screen_off_again": "1,off,abcdefghijklmno",
+    "screen_unknown_value": "0,off,abcdefghijklmno",
+    "screen_extra_field": "0,off,abcdefghijklmno",
+    "screen_missing_value": "0,off,abcdefghijklmno",
+    "screen_uppercase": "0,off,abcdefghijklmno",
+    "screen_wrong_checksum": "0,off,abcdefghijklmno",
+    "screen_on": "1,on,abcdefghijklmno",
+    "screen_keeps_pose_and_voice": "2,error,3,idle",
+    "backlight_on": "100",
+    "backlight_off": "0",
+    "backlight_silent_belly": "20",
+    "backlight_silent_belly_after_off": "20",
     "lyrics_initial": "0,0,",
     "lyrics_line": "1,2,Hola",
     "lyrics_note": "1,1,",
@@ -487,6 +538,17 @@ BELLY_EXPECTED = {
     "hello_after_long_garbage": "1",
     "hello_too_long": "0",
     "hello_with_nul": "0",
+    "wake": "1",
+    "wake_crlf": "1",
+    "wake_after_garbage": "1",
+    "wake_wrong_checksum": "0",
+    "wake_with_field": "0",
+    "wake_is_not_hello": "0",
+    "hello_is_not_wake": "0",
+    "lit_belly_on": "1",
+    "lit_belly_off": "0",
+    "lit_belly_off_lyrics": "1",
+    "lit_belly_on_lyrics": "1",
 }
 
 
@@ -516,6 +578,8 @@ def framed(body):
 
 BELLY_EXPECTED.update(
     {
+        "screen_on": framed("N1,S,on"),
+        "screen_off": framed("N1,S,off"),
         "lyrics_off": framed("N1,Y,off"),
         "lyric_short": framed("N1,Y,3,11,Primera línea inventada"),
         "lyric_note": framed("N1,Y,4,11,"),
@@ -531,6 +595,7 @@ BELLY_EXPECTED.update(
         "seq_after_other": "0",
     }
 )
+HEAD_EXPECTED["wake_line"] = framed("N1,W")
 
 
 def lyric_parts(value, kind="Y"):
@@ -561,6 +626,10 @@ int main(int argc, char **argv) {
     }
     if (argc > 1 && argv[1][0] == 'n') {
         printf("%s", state.lyrics_next);
+        return 0;
+    }
+    if (argc > 1 && argv[1][0] == 's') {
+        printf("%d,%s", valid, state.screen_off ? "off" : "on");
         return 0;
     }
     printf("%d,%d,%s", valid, (int)state.lyrics, state.lyrics_text);
@@ -687,6 +756,10 @@ class HeadLinkProtocolTest(unittest.TestCase):
             self.assertEqual(head_after("lyric_short"), "1,2,Primera línea inventada")
             self.assertEqual(head_after("lyric_note"), "1,1,")
             self.assertEqual(head_after("lyric_short", "lyrics_off"), "2,0,")
+            # The belly turns the head dark and lights it again; lyrics are left as they are.
+            self.assertEqual(head_after("screen_off", field="screen"), "1,off")
+            self.assertEqual(head_after("screen_off", "screen_on", field="screen"), "2,on")
+            self.assertEqual(head_after("lyric_short", "screen_off"), "2,2,Primera línea inventada")
             for name in ("split_words", "split_no_space", "split_spaced"):
                 with self.subTest(name=name):
                     parts = len(lyric_parts(results[name]))

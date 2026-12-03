@@ -17,6 +17,11 @@ std::string HeadEmotionLine(const char* emotion);
 inline constexpr size_t kHeadLyricPart = 50;
 inline constexpr int kHeadLyricMaxParts = 4;
 
+// "N1,S,on" or "N1,S,off": the head lights its screen or turns it dark.
+std::string HeadScreenLine(bool on);
+// Whether the head's screen is lit: while the belly's is, or while the head shows lyrics.
+bool HeadScreenLit(bool belly_screen_on, bool lyrics_shown);
+
 // "N1,Y,off": the head shows Anduril's face again.
 std::string HeadLyricsOffLine();
 // The lines that show `text` on the head as view `seq` (0-9, a-z): "N1,Y,<seq>,<k><n>,<part>"
@@ -38,9 +43,13 @@ const char* HeadVoiceForState(DeviceState state);
 // 0-9 and _), otherwise "neutral".
 const char* HeadEmotionToSend(const char* emotion);
 
-class HeadHelloDetector {
+// What a line from the head asks for: "N1,H" says it booted, "N1,W" that its BOOT button was
+// pressed and both screens should light.
+enum class HeadRequest { kNone, kHello, kWake };
+
+class HeadLineDetector {
 public:
-    bool Feed(uint8_t byte);
+    HeadRequest Feed(uint8_t byte);
 
 private:
     static constexpr size_t kMaxLine = 64;
