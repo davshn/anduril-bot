@@ -2,6 +2,7 @@
 
 #include <string>
 
+#include "application.h"
 #include "narsil/alarms.h"
 #include "narsil/anduril_palette.h"
 
@@ -74,9 +75,10 @@ void Render() {
 }
 
 void OnCancel(lv_event_t*) {
-    AlarmsCancel(dialog_id_);
+    int id = dialog_id_;
+    // The NVS write runs on the main task, like the voice tools, not on the LVGL task.
+    Application::GetInstance().Schedule([id]() { AlarmsCancel(id); });
     CloseDialog();
-    Render();
 }
 
 void OnClose(lv_event_t*) { CloseDialog(); }

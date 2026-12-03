@@ -28,7 +28,7 @@ constexpr char kKey[] = "list";
 constexpr int kTickMs = 200;
 constexpr int kTvWaitSeconds = 60;
 constexpr int kIdleWaitSeconds = 5 * 60;
-constexpr int kStartWaitSeconds = 20;
+constexpr int kStartWaitSeconds = 60;
 constexpr int kAttempts = 3;
 constexpr int kRetrySeconds = 30;
 
@@ -62,6 +62,8 @@ void Check() {
             ESP_LOGI(TAG, "Alarm %d fires: %s", it->id, it->request.c_str());
             if (fired.size() < alarms::kMaxAlarms) {
                 fired.push_back(*it);
+            } else {
+                ESP_LOGW(TAG, "Alarm %d dropped: too many alarms waiting to fire", it->id);
             }
         } else {
             ESP_LOGW(TAG, "Alarm %d skipped: %lld s late", it->id,
@@ -135,10 +137,15 @@ void Fire(const alarms::Alarm& alarm) {
             break;
         }
         app.InvokeText(text);
-        bool started = WaitFor(
-            [&app] {
+        // A slow connection stays in Connecting; only a return to Idle means it failed.
+        bool started = false;
+        bool left_idle = false;
+        WaitFor(
+            [&app, &started, &left_idle] {
                 DeviceState state = app.GetDeviceState();
-                return state == kDeviceStateListening || state == kDeviceStateSpeaking;
+                left_idle = left_idle || state != kDeviceStateIdle;
+                started = state == kDeviceStateListening || state == kDeviceStateSpeaking;
+                return started || (left_idle && state == kDeviceStateIdle);
             },
             kStartWaitSeconds);
         if (started) {
