@@ -146,7 +146,7 @@ After each answer Anduril keeps listening until one of these happens:
 - **You press BOOT.** While she listens, one press ends the conversation. While she speaks, the first press interrupts her and a second one ends it.
 - **Nobody speaks for 45 seconds.** `close_connection_no_voice_time` counts from the last time the server heard your voice, so the time she spends thinking and answering counts too. When it runs out she says goodbye, as `end_prompt` asks, and the conversation ends.
 - **She puts on a song.** Once the belly accepts the song's cast, she confirms what is playing in one short sentence and the conversation ends, as after a goodbye, so the microphone cannot take the music for your voice. The song and its lyrics go on. See [Songs with lyrics](#songs-with-lyrics).
-- **She carries out a command.** When one of the belly's tools changes something and the belly answers without an error, she confirms it in one short sentence and the conversation ends the same way: the light (`self_light_set`, steps such as "sube el brillo" included), every `self_tv_control` action (power, volume, mute, apps, inputs, a video, stop, next and previous), the lyrics off or following (`self_tv_lyrics` `off` and `follow`), forgetting the TV (`self_tv_setup` `forget`), and the belly's own speaker volume, screen brightness and theme. Reads and questions keep her listening: the light's, the TV's and the belly's status, GitHub, a YouTube search, a photo or a web search, and listing or pairing the TV, which needs your answer or the TV's remote. A command the belly refuses keeps her listening so you can try again, and so does a turn where one command works and another fails. A goodbye said before the commands is never cancelled; in the rare turn where a command works, then a goodbye or a song comes, then another command fails, she keeps listening until the 45 seconds run out. Like songs, TV commands end the conversation once the belly queues them, before the TV answers, so a TV that is off still ends it; call her again.
+- **She carries out a command.** When one of the belly's tools changes something and the belly answers without an error, she confirms it in one short sentence and the conversation ends the same way: the light (`self_light_set`, steps such as "sube el brillo" included), every `self_tv_control` action (power, volume, mute, apps, inputs, a video, stop, next and previous), the lyrics off or following (`self_tv_lyrics` `off` and `follow`), forgetting the TV (`self_tv_setup` `forget`), setting or cancelling an alarm (`self_alarm_set`, `self_alarm_cancel`), and the belly's own speaker volume, screen brightness and theme. Reads and questions keep her listening: the light's, the TV's and the belly's status, the list of alarms, GitHub, a YouTube search, a photo or a web search, and listing or pairing the TV, which needs your answer or the TV's remote. A command the belly refuses keeps her listening so you can try again, and so does a turn where one command works and another fails. A goodbye said before the commands is never cancelled; in the rare turn where a command works, then a goodbye or a song comes, then another command fails, she keeps listening until the 45 seconds run out. Like songs, TV commands end the conversation once the belly queues them, before the TV answers, so a TV that is off still ends it; call her again.
 
 Then the belly goes back to waiting for the wake word.
 
@@ -246,6 +246,20 @@ When no video fits (a misheard name), nothing plays and Claude gets `{"found": f
 Claude gets back only what is playing and whether lyrics were found, never the lyrics themselves. Without synced lyrics, the head shows Anduril's face and she says there are none; plain lyrics are never shown, because nothing can keep them in step with the song. The plugin logs only counts and times, for example `Song: 5 video(s), 3 synced lyric(s), lyrics synced, 1450 ms`. For the videos YouTube plays after the song, the belly asks LRCLIB itself with the same rules; the server is not involved (see [Music mode](../.github/README.md#music-mode)).
 
 A server set up before this needs `play_song` under `Intent.function_call.functions`, below `search_youtube`. A song costs 101 quota units (a search and a length lookup), so about 99 songs a day.
+
+### Alarms
+
+The alarms live on the belly, not here (see [Alarms](../.github/README.md#alarms)): the server cannot reach the belly between conversations, and the light and the TV are on the home network. The belly offers `self.alarm.set`, `self.alarm.list` and `self.alarm.cancel` like its other tools, and the `Dockerfile`'s prompt maps "pon una alarma", "despiértame a las 7…" and "a las 6 prende la luz" to `self_alarm_set`, with the time as the owner said it, never one Claude works out.
+
+When an alarm rings, the belly opens a conversation and sends `{"type": "listen", "state": "detect", "text": "Alarma: <request>"}`, the message a wake word sends. Text that is not one of the server's `wakeup_words` goes to `startToChat` as the owner's sentence (`core/handle/textHandler/listenMessageHandler.py` in the image), so Claude answers it with the usual tools: `play_song`, `self_tv_control`, `self_light_set`. The prompt tells Claude that a sentence starting with "Alarma:" comes from the belly, to carry it out at once, greet the owner briefly and ask nothing; after the command, `chat_end` closes the conversation as usual. Nothing else changes on the server, and `data/.config.yaml` needs nothing new: pull and `docker compose up -d --build`.
+
+To see alarms in the server's log, without the lines that carry tokens:
+
+```sh
+docker compose logs xiaozhi-esp32-server 2>&1 | grep -E "Claude calls self_alarm|Alarma:"
+```
+
+`Claude calls self_alarm_set` is an alarm being set; `大模型收到用户消息: Alarma: …` ("the model received the user's message") is one ringing.
 
 ### The time Claude sees
 
