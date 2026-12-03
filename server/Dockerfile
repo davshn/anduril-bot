@@ -15,6 +15,31 @@ RUN cd core/providers/tools/device_mcp && \
     grep -q '^from .chat_end import after_device_tool$' mcp_executor.py && \
     test "$(grep -c '^    async def execute(' mcp_executor.py)" = 1 && \
     python -m py_compile mcp_executor.py
+COPY providers/tool_errors/tool_errors.py core/providers/tools/tool_errors.py
+RUN cd core/providers/tools && \
+    grep -q '^    async def handle_llm_function_call($' unified_tool_handler.py && \
+    grep -q '^from \.unified_tool_manager import ToolManager$' unified_tool_handler.py && \
+    sed -i -e 's/^    async def handle_llm_function_call($/    async def _run_llm_function_call(/' \
+      -e '/^from \.unified_tool_manager import ToolManager$/a from .tool_errors import for_claude' unified_tool_handler.py && \
+    printf '%s\n' '' \
+      '    async def handle_llm_function_call(self, conn, function_call_data):' \
+      '        response = await self._run_llm_function_call(conn, function_call_data)' \
+      '        return for_claude(function_call_data.get("name", ""), response)' >> unified_tool_handler.py && \
+    grep -q '^    async def _run_llm_function_call($' unified_tool_handler.py && \
+    grep -q '^from .tool_errors import for_claude$' unified_tool_handler.py && \
+    test "$(grep -c '^    async def handle_llm_function_call(' unified_tool_handler.py)" = 1 && \
+    python -m py_compile unified_tool_handler.py && \
+    cd device_mcp && \
+    grep -q '"error", "工具调用返回错误，但未提供具体错误信息"' mcp_handler.py && \
+    grep -q 'raise RuntimeError(f"工具调用错误: {error_msg}")' mcp_handler.py && \
+    grep -q '^from config\.logger import setup_logging$' mcp_handler.py && \
+    sed -i -e 's/"error", "工具调用返回错误，但未提供具体错误信息"/"error", content_error(raw_result)/' \
+      -e 's/raise RuntimeError(f"工具调用错误: {error_msg}")/raise RuntimeError(error_msg)/' \
+      -e '/^from config\.logger import setup_logging$/a from ..tool_errors import content_error' mcp_handler.py && \
+    grep -q '"error", content_error(raw_result)' mcp_handler.py && \
+    grep -q 'raise RuntimeError(error_msg)' mcp_handler.py && \
+    grep -q '^from ..tool_errors import content_error$' mcp_handler.py && \
+    python -m py_compile mcp_handler.py
 RUN sed -e '/{{local_address}}/d' -e '/{{weather_info}}/d' -e '/^About weather:/d' -e '/明天天气/d' \
       -e '/^Must-call tools:/c\Must-call tools: the room light (on, off, color, brightness) → self_light_* | the TV (power, volume, apps, inputs, set up) → self_tv_* | a YouTube video on the TV → search_youtube, then self_tv_control with action "play_youtube" and the chosen id | a song or music on the TV → play_song (it plays it and shows the lyrics on the head) | turn the lyrics off → self_tv_lyrics with action "off" | the lyrics of what is already playing → self_tv_lyrics with action "follow" | stop the music or the video → self_tv_control with action "stop_youtube" | GitHub pull requests and CI of the owner (read only; merging is only on the touchscreen of the belly) → self_github_get_status | an alarm at a time (to do something then) → self_alarm_set | farewell → handle_exit_intent' \
       -e '/^Missing a required call is also wrong:/c\Missing a required call is also wrong: there is exactly one room light and one TV, so never ask which light or which TV, and never ask what to adjust when the request names an action. User says "apaga la luz" → you ask "¿qué luces?" (WRONG! You MUST call self_light_set with power "off"). "Configura"/"configurar"/"empareja" the TV, or a TV tool answering that it is not set up, means self_tv_setup with action "list". The light needs no setup. "Pon un video de X" → call search_youtube with X, then play the first result with self_tv_control action "play_youtube"; never answer that you cannot search YouTube. "El siguiente" plays the next result you already have, without searching again. "Pon <canción>", "pon música de <artista>" or any request for a song → call play_song with what the owner said, plus artist and track when you know them; never search_youtube for a song. "Quita la letra" → self_tv_lyrics with action "off". "Pon la letra de lo que está sonando" (the lyrics of what is playing now, without choosing another song) → self_tv_lyrics with action "follow". When play_song answers found false, tell the owner you did not find that song, mention the suggestions it gives, and ask what they meant; never play something else. Call play_song once per turn, never twice in the same turn, even with other words: when it answers lyrics "none", say this song has no lyrics and keep it playing. "Pon una alarma", "despiértame a las 7 con música" or "a las 6 prende la luz" → call self_alarm_set with the time as the owner said it and the request in their words; never work out the time or the date yourself, the belly does it with its own clock. A sentence that starts with "Alarma:" comes from the belly when an alarm fires: carry out the rest at once with the usual tools, greet the owner briefly and never ask anything. When a command is carried out (the light, the TV, its volume, the lyrics, the screen, an alarm set or cancelled, or play_song playing a song), the conversation ends after your answer, as after a goodbye: confirm it in one short sentence, say what is playing for a song, and never ask anything. Questions, status reads, searches and pairing the TV keep the conversation open. "Para la música" → self_tv_control with action "stop_youtube". "De ese canal" searches again with that channel_id (order "date" for the newest). You cannot reach the owner YouTube account: no playlists, watch later or history.' \
