@@ -6,6 +6,7 @@
 
 #include "narsil/anduril_palette.h"
 #include "narsil/belly_tab_icons.h"
+#include "narsil/conversation_strip.h"
 #ifdef CONFIG_NARSIL_HEAD_LIGHT
 #include "narsil/head_light.h"
 #endif
@@ -29,7 +30,6 @@ constexpr uint32_t kTickMs = 250;
 constexpr uint32_t kNoticeMs = 4000;
 constexpr int kPad = 12;
 constexpr int kGap = 12;
-constexpr int kStripHeight = 46;
 constexpr int kLightWidth = 320;
 constexpr int kYouTubeHeight = 126;
 constexpr int kCardRadius = 24;
@@ -48,9 +48,6 @@ constexpr int kVolumeBars = 10;
 lv_color_t Color(uint32_t hex) { return lv_color_hex(hex); }
 
 lv_obj_t* page_ = nullptr;
-lv_obj_t* strip_who_ = nullptr;
-lv_obj_t* strip_text_ = nullptr;
-lv_obj_t* strip_status_ = nullptr;
 lv_timer_t* timer_ = nullptr;
 
 // The line under a card that tells how the last command went.
@@ -204,28 +201,6 @@ void SetEnabled(lv_obj_t* obj, bool enabled) {
     } else {
         lv_obj_add_state(obj, LV_STATE_DISABLED);
     }
-}
-
-// The strip above the cards: the last line of the conversation and the voice state.
-void CreateStrip(int width) {
-    lv_obj_t* strip = Plain(page_);
-    lv_obj_set_pos(strip, kPad, kPad);
-    lv_obj_set_size(strip, width, kStripHeight);
-    lv_obj_set_style_radius(strip, 14, 0);
-    lv_obj_set_style_bg_opa(strip, LV_OPA_COVER, 0);
-    lv_obj_set_style_bg_color(strip, Color(palette::kSurface1), 0);
-    lv_obj_set_style_border_width(strip, 1, 0);
-    lv_obj_set_style_border_color(strip, Color(palette::kLine), 0);
-    lv_obj_set_style_pad_hor(strip, 14, 0);
-    lv_obj_set_style_pad_gap(strip, 10, 0);
-    lv_obj_set_flex_flow(strip, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(strip, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    strip_who_ = Label(strip, "Anduril", palette::kAccent);
-    strip_text_ = Label(strip, "", palette::kText1);
-    lv_obj_set_flex_grow(strip_text_, 1);
-    lv_obj_set_height(strip_text_, LV_PCT(100));
-    lv_label_set_long_mode(strip_text_, LV_LABEL_LONG_MODE_DOTS);
-    strip_status_ = Label(strip, "", palette::kText2);
 }
 
 #ifdef CONFIG_NARSIL_HEAD_LIGHT
@@ -662,8 +637,7 @@ void HomeScreenCreate(lv_obj_t* page) {
     lv_obj_update_layout(page);
     int width = lv_obj_get_width(page) - 2 * kPad;
     int height = lv_obj_get_height(page);
-    CreateStrip(width);
-    int top = kPad + kStripHeight + kGap;
+    int top = kConversationStripBottom;
     int cards_height = height - top - kPad;
 #ifdef CONFIG_NARSIL_HEAD_LIGHT
     CreateLightCard(kPad, top, cards_height);
@@ -692,25 +666,4 @@ void HomeScreenShown(bool shown) {
     } else {
         lv_timer_pause(timer_);
     }
-}
-
-void HomeScreenSetChat(const char* role, const char* content) {
-    if (page_ == nullptr || content == nullptr || content[0] == '\0') {
-        return;
-    }
-    bool user = std::strcmp(role, "user") == 0;
-    bool assistant = std::strcmp(role, "assistant") == 0;
-    if (!user && !assistant) {
-        return;
-    }
-    lv_label_set_text(strip_who_, user ? "Tú" : "Anduril");
-    lv_obj_set_style_text_color(strip_who_, Color(user ? palette::kText0 : palette::kAccent), 0);
-    lv_label_set_text(strip_text_, content);
-}
-
-void HomeScreenSetStatus(const char* status) {
-    if (page_ == nullptr || status == nullptr) {
-        return;
-    }
-    lv_label_set_text(strip_status_, status);
 }

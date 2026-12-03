@@ -7,8 +7,8 @@
 // portrait, with one icon per tab, Anduril's face as the logo at its start and the voice
 // state at its end. What the display built before (the face, chat and status bars) moves
 // to a page that stays hidden: the display keeps drawing to it, and the face shows on the
-// head instead. The first tab added is home; the belly goes back to it when the device
-// starts listening or speaking.
+// head instead. The first tab added is home. Talking to Anduril never changes the tab: the
+// conversation shows on the strip above every tab.
 //
 // Every function here must run with the LVGL lock held (DisplayLockGuard), as display
 // setup and LVGL event callbacks do. Tabs never set the theme's font: they inherit the

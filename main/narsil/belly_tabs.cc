@@ -139,14 +139,8 @@ void PaintVoice(DeviceState state) {
     lv_obj_set_style_image_recolor(voice_icon_, lv_color_hex(color), 0);
 }
 
-// Home as soon as the owner talks to Anduril, where the strip shows the conversation.
 void OnStatePoll(lv_timer_t*) {
     DeviceState state = Application::GetInstance().GetDeviceState();
-    bool talking = state == kDeviceStateListening || state == kDeviceStateSpeaking;
-    bool was_talking = last_state_ == kDeviceStateListening || last_state_ == kDeviceStateSpeaking;
-    if (talking && !was_talking && current_ != 0) {
-        BellyTabsSelect(0);
-    }
     if (state != last_state_) {
         PaintVoice(state);
     }
