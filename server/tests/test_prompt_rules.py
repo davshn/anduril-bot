@@ -12,8 +12,9 @@ class PromptRulesTest(unittest.TestCase):
     def test_play_song_is_called_once_per_turn_and_kept_without_lyrics(self):
         text = read_dockerfile()
         self.assertIn(
-            'Call play_song once per turn, never twice in the same turn, even with other words: '
-            'when it answers lyrics "none", say this song has no lyrics and keep it playing.',
+            'Call play_song once per turn, never twice in the same turn, even with other words '
+            '(the one exception is an "Alarma:" sentence, below): when it answers lyrics "none", '
+            'say this song has no lyrics and keep it playing.',
             text,
         )
         # The image build fails if the upstream prompt no longer takes the rule.
@@ -40,15 +41,33 @@ class PromptRulesTest(unittest.TestCase):
         self.assertIn("an alarm at a time (to do something then) → self_alarm_set", text)
         self.assertIn(
             '"Pon una alarma", "despiértame a las 7 con música" or "a las 6 prende la luz" → call '
-            "self_alarm_set with the time as the owner said it and the request in their words; never "
-            "work out the time or the date yourself, the belly does it with its own clock. A sentence "
-            'that starts with "Alarma:" comes from the belly when an alarm fires: carry out the rest '
-            "at once with the usual tools, greet the owner briefly and never ask anything.",
+            "self_alarm_set with the time as the owner said it and the request in their words, with "
+            'names spelled right: fix what speech recognition got wrong, such as "Su Da Estéreo" → '
+            '"Soda Stereo"; never work out the time or the date yourself, the belly does it with its '
+            'own clock. A sentence that starts with "Alarma:" comes from the belly when an alarm '
+            "fires, and nobody may be there to answer: carry out the rest at once with the usual "
+            "tools, greet the owner as fits the current time in this prompt, and never ask anything; "
+            "when play_song answers found false, call play_song once more with its closest "
+            "suggestion.",
             text,
         )
+        self.assertNotIn("greet the owner briefly", text)
         self.assertIn("grep -q '→ self_alarm_set' narsil-prompt.txt", text)
-        self.assertIn(
+        for check in (
             "grep -q 'A sentence that starts with \"Alarma:\" comes from the belly' narsil-prompt.txt",
+            "grep -q 'fix what speech recognition got wrong' narsil-prompt.txt",
+            "grep -q 'call play_song once more with its closest suggestion' narsil-prompt.txt",
+            "grep -q 'greet the owner as fits the current time in this prompt' narsil-prompt.txt",
+        ):
+            with self.subTest(check=check):
+                self.assertIn(check, text)
+
+    def test_a_missed_song_asks_the_owner_except_for_an_alarm(self):
+        text = read_dockerfile()
+        self.assertIn(
+            "When play_song answers found false, tell the owner you did not find that song, mention "
+            "the suggestions it gives, and ask what they meant; never play something else, except "
+            'after an "Alarma:" sentence (below).',
             text,
         )
 
