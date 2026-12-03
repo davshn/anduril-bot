@@ -25,7 +25,8 @@
                 "CONFIG_NARSIL_WEBOS_TV=y",
                 "CONFIG_NARSIL_GITHUB=y",
                 "CONFIG_NARSIL_BELLY_LANDSCAPE=y",
-                "CONFIG_NARSIL_SCREEN_SLEEP=y"
+                "CONFIG_NARSIL_SCREEN_SLEEP=y",
+                "CONFIG_NARSIL_BELLY_MIC_GAIN_36=y"
             ]
         },
         {
@@ -46,7 +47,8 @@
                 "CONFIG_NARSIL_WEBOS_TV=y",
                 "CONFIG_NARSIL_GITHUB=y",
                 "CONFIG_NARSIL_BELLY_LANDSCAPE=y",
-                "CONFIG_NARSIL_SCREEN_SLEEP=y"
+                "CONFIG_NARSIL_SCREEN_SLEEP=y",
+                "CONFIG_NARSIL_BELLY_MIC_GAIN_36=y"
             ]
         }
     ]

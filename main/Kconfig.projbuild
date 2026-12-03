@@ -1337,6 +1337,24 @@ menu "Narsil"
             network and control its power, volume, apps and inputs over the
             SSAP WebSocket protocol, with Wake-on-LAN to turn it on.
 
+    choice NARSIL_BELLY_MIC_GAIN
+        prompt "Belly voice microphone gain"
+        depends on BOARD_TYPE_WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4_3
+        default NARSIL_BELLY_MIC_GAIN_30
+        help
+            Analog gain of the ES7210 input that carries the voice
+            microphone (MIC1). Only steps the esp_codec_dev ES7210 driver
+            applies exactly are offered: it maps a 33 dB request to 30 dB.
+        config NARSIL_BELLY_MIC_GAIN_30
+            bool "30 dB"
+        config NARSIL_BELLY_MIC_GAIN_34_5
+            bool "34.5 dB"
+        config NARSIL_BELLY_MIC_GAIN_36
+            bool "36 dB"
+        config NARSIL_BELLY_MIC_GAIN_37_5
+            bool "37.5 dB"
+    endchoice
+
     config NARSIL_MIC_LEVEL_LOG
         bool "Log the belly's microphone levels (measurement build)"
         depends on BOARD_TYPE_WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4_3
