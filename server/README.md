@@ -122,7 +122,7 @@ You need a domain or subdomain you control, here the made-up `voice.example.com`
 
 5. **Fill in the rest on the VM.** With `nano`, in `~/anduril-bot/server`:
    - `server.env`: your domain as `BOT_DOMAIN`, and an email for Let's Encrypt as `ACME_EMAIL`.
-   - `data/.config.yaml`: your domain in `server.websocket` (in place of `voice.example.com`), your `timezone_offset`, the Groq key and the Anthropic key.
+   - `data/.config.yaml`: your domain in `server.websocket` (in place of `voice.example.com`), your `timezone_offset`, the Groq key and the Anthropic key. Outside UTC−5, also change `TZ` in `docker-compose.yml` (see [The time Claude sees](#the-time-claude-sees)).
 
 6. **Start it.**
 
@@ -246,6 +246,15 @@ When no video fits (a misheard name), nothing plays and Claude gets `{"found": f
 Claude gets back only what is playing and whether lyrics were found, never the lyrics themselves. Without synced lyrics, the head shows Anduril's face and she says there are none; plain lyrics are never shown, because nothing can keep them in step with the song. The plugin logs only counts and times, for example `Song: 5 video(s), 3 synced lyric(s), lyrics synced, 1450 ms`. For the videos YouTube plays after the song, the belly asks LRCLIB itself with the same rules; the server is not involved (see [Music mode](../.github/README.md#music-mode)).
 
 A server set up before this needs `play_song` under `Intent.function_call.functions`, below `search_youtube`. A song costs 101 quota units (a search and a length lookup), so about 99 songs a day.
+
+### The time Claude sees
+
+Two clocks come from the VM, and both must be in your time zone:
+
+- **The belly's clock.** At boot the OTA answer gives the belly the VM's UTC time plus `server.timezone_offset` (hours), and the belly shows and uses that local time; it has no time zone of its own.
+- **The time in Claude's prompt.** The server fills the prompt's time and date with the container's local time (`core/utils/current_time.py` in the image). A container is in UTC unless told otherwise, so without `TZ` Claude believed it was 5 hours later than it was in Colombia.
+
+So `docker-compose.yml` sets `TZ: "<-05>5"` for the voice server: a fixed UTC−5 offset written as POSIX asks (the name in angle brackets, then the hours *west* of UTC), which needs no time-zone database in the image. It must say the same as `timezone_offset: -5`; `server/tests/test_time_zone.py` checks both. For another place, change both: UTC+1 is `timezone_offset: 1` and `TZ: "<+01>-1"`. The server's log timestamps follow `TZ` too.
 
 ### Updating
 
