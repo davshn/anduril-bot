@@ -15,6 +15,8 @@ COMMANDS = frozenset(
         "self_audio_speaker_set_volume",
         "self_screen_set_brightness",
         "self_screen_set_theme",
+        "self_alarm_set",
+        "self_alarm_cancel",
     }
 )
 COMMAND_ACTIONS = {

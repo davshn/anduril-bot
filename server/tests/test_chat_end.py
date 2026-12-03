@@ -90,6 +90,8 @@ CLOSING = [
     ("self_audio_speaker_set_volume", {"volume": 60}),
     ("self_screen_set_brightness", {"brightness": 40}),
     ("self_screen_set_theme", {"theme": "dark"}),
+    ("self_alarm_set", {"hour": 7, "request": "prende la luz"}),
+    ("self_alarm_cancel", {"id": 1}),
 ]
 
 KEEPS_LISTENING = [
@@ -102,6 +104,7 @@ KEEPS_LISTENING = [
     ("self_github_get_status", {}),
     ("self_camera_take_photo", {"question": "¿Qué ves?"}),
     ("self_tavily_web_search", {"query": "clima"}),
+    ("self_alarm_list", {}),
 ]
 
 
