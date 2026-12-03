@@ -102,9 +102,11 @@ bool TvOn() {
            tv.power.find("Standby") == std::string::npos;
 }
 
+// The snapshot can be minutes old, so the TV is always woken; Wake-on-LAN to a TV that is on
+// does nothing.
 void WakeTv() {
-    TvSnapshot tv = WebOsTvSnapshot();
-    if (!tv.paired || TvOn()) {
+    TvSnapshot before = WebOsTvSnapshot();
+    if (!before.paired) {
         return;
     }
     TvCommandResult result = WebOsTvControl("on", "", -1);
@@ -112,10 +114,11 @@ void WakeTv() {
         ESP_LOGW(TAG, "TV not turned on: %s", result.error.c_str());
         return;
     }
+    ESP_LOGI(TAG, "TV woken; waiting for it to answer");
     bool on = WaitFor(
-        [] {
+        [&before] {
             WebOsTvRefresh();
-            return TvOn();
+            return WebOsTvSnapshot().reads != before.reads && TvOn();
         },
         kTvWaitSeconds);
     ESP_LOGI(TAG, "TV %s", on ? "on" : "still not answering; sending the request anyway");

@@ -104,6 +104,7 @@ struct Shared {
     uint32_t running_job = 0;
     webos::JobOutcomes outcomes;
     TickType_t last_refresh = 0;
+    uint32_t reads = 0;
     std::vector<Tv> candidates;
     std::string usn;
     std::string name;
@@ -676,6 +677,7 @@ void RefreshState(Session& session, bool lists) {
         }
     }
     std::lock_guard<std::mutex> lock(shared.mutex);
+    shared.reads++;
     shared.reachable = true;
     shared.power = power.empty() ? "on" : power;
     shared.volume = volume;
@@ -2698,6 +2700,7 @@ TvSnapshot WebOsTvSnapshot() {
     snapshot.power = shared.power;
     snapshot.volume = shared.volume;
     snapshot.muted = shared.muted;
+    snapshot.reads = shared.reads;
     return snapshot;
 }
 

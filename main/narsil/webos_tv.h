@@ -25,13 +25,15 @@ enum class TvJobState { kPending, kDone, kFailed, kUnknown };
 // The state of a job WebOsTvControl queued; `error` gets the reason when it failed.
 TvJobState WebOsTvJobState(uint32_t job, std::string* error);
 
-// The TV as the belly last saw it. `volume` is -1 when unknown.
+// The TV as the belly last saw it. `volume` is -1 when unknown. `reads` counts the times the TV
+// answered a state read, so a caller can wait for a read newer than the one it saw.
 struct TvSnapshot {
     bool paired = false;
     bool reachable = false;
     std::string power;
     int volume = -1;
     bool muted = false;
+    uint32_t reads = 0;
 };
 
 TvSnapshot WebOsTvSnapshot();
