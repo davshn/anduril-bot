@@ -1336,4 +1336,15 @@ menu "Narsil"
             Offer MCP tools that pair with the owner's LG webOS TV on the local
             network and control its power, volume, apps and inputs over the
             SSAP WebSocket protocol, with Wake-on-LAN to turn it on.
+
+    config NARSIL_MIC_LEVEL_LOG
+        bool "Log the belly's microphone levels (measurement build)"
+        depends on BOARD_TYPE_WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4_3
+        default n
+        help
+            Capture all four ES7210 TDM slots and log, about once a second
+            under the MicLevel tag, each slot's RMS and peak in dBFS: slot 0
+            MIC1 (voice), slot 1 MIC3 (playback reference), slot 2 MIC2 and
+            slot 3 MIC4. MIC2 gets the same gain as MIC1. The audio engine
+            still receives only slots 0 and 1. For measurement builds only.
 endmenu

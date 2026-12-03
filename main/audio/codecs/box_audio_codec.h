@@ -5,7 +5,11 @@
 
 #include <esp_codec_dev.h>
 #include <esp_codec_dev_defaults.h>
+#include <sdkconfig.h>
 #include <mutex>
+#if CONFIG_NARSIL_MIC_LEVEL_LOG
+#include <vector>
+#endif
 
 
 class BoxAudioCodec : public AudioCodec {
@@ -22,6 +26,16 @@ private:
     std::mutex data_if_mutex_;
     int reference_gain_channel_ = -1;
     float reference_gain_ = 0.0f;
+#if CONFIG_NARSIL_MIC_LEVEL_LOG
+    static constexpr int kLevelSlots = 4;
+    std::vector<int16_t> level_buffer_;
+    int64_t level_square_sum_[kLevelSlots] = {};
+    int level_peak_[kLevelSlots] = {};
+    int level_frames_ = 0;
+
+    void ReadAllSlots(int16_t* dest, int samples);
+    void LogSlotLevels();
+#endif
 
     void CreateDuplexChannels(gpio_num_t mclk, gpio_num_t bclk, gpio_num_t ws, gpio_num_t dout,
                               gpio_num_t din);

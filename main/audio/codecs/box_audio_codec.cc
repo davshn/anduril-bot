@@ -4,7 +4,12 @@
 #include <driver/i2c_master.h>
 #include <driver/i2s_tdm.h>
 
+#if CONFIG_NARSIL_MIC_LEVEL_LOG
+#include <math.h>
+#endif
+
 #define TAG "BoxAudioCodec"
+#define LEVEL_TAG "MicLevel"
 
 BoxAudioCodec::BoxAudioCodec(void* i2c_master_handle, int input_sample_rate, int output_sample_rate,
                              gpio_num_t mclk, gpio_num_t bclk, gpio_num_t ws, gpio_num_t dout,
@@ -206,9 +211,21 @@ void BoxAudioCodec::EnableInput(bool enable) {
         if (input_reference_) {
             fs.channel_mask |= ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1);
         }
+#if CONFIG_NARSIL_MIC_LEVEL_LOG
+        fs.channel_mask = ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1) |
+                          ESP_CODEC_DEV_MAKE_CHANNEL_MASK(2) | ESP_CODEC_DEV_MAKE_CHANNEL_MASK(3);
+#endif
         ESP_ERROR_CHECK(esp_codec_dev_open(input_dev_, &fs));
         ESP_ERROR_CHECK(esp_codec_dev_set_in_channel_gain(
             input_dev_, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(0), input_gain_));
+#if CONFIG_NARSIL_MIC_LEVEL_LOG
+        ESP_ERROR_CHECK(esp_codec_dev_set_in_channel_gain(
+            input_dev_, ESP_CODEC_DEV_MAKE_CHANNEL_MASK(1), input_gain_));
+        ESP_LOGI(LEVEL_TAG,
+                 "slots: s0=MIC1 voice, s1=MIC3 reference, s2=MIC2, s3=MIC4; gain %d.%d dB on MIC1 "
+                 "and MIC2; levels in dBFS",
+                 static_cast<int>(input_gain_), static_cast<int>(input_gain_ * 10) % 10);
+#endif
         if (input_reference_ && reference_gain_channel_ >= 0) {
             // ES7210 gain masks use physical MIC numbering, which differs
             // from the TDM slot order (MIC1, MIC3, MIC2, MIC4).
@@ -246,10 +263,68 @@ void BoxAudioCodec::EnableOutput(bool enable) {
 
 int BoxAudioCodec::Read(int16_t* dest, int samples) {
     if (input_enabled_) {
+#if CONFIG_NARSIL_MIC_LEVEL_LOG
+        ReadAllSlots(dest, samples);
+#else
         ESP_ERROR_CHECK_WITHOUT_ABORT(esp_codec_dev_read(input_dev_, (void*)dest, samples * sizeof(int16_t)));
+#endif
     }
     return samples;
 }
+
+#if CONFIG_NARSIL_MIC_LEVEL_LOG
+void BoxAudioCodec::ReadAllSlots(int16_t* dest, int samples) {
+    const int frames = samples / input_channels_;
+    const size_t needed = static_cast<size_t>(frames) * kLevelSlots;
+    if (level_buffer_.size() < needed) {
+        level_buffer_.resize(needed);
+    }
+    int err = esp_codec_dev_read(input_dev_, level_buffer_.data(), needed * sizeof(int16_t));
+    if (err != ESP_CODEC_DEV_OK) {
+        ESP_ERROR_CHECK_WITHOUT_ABORT(err);
+        return;
+    }
+    for (int f = 0; f < frames; f++) {
+        const int16_t* frame = &level_buffer_[static_cast<size_t>(f) * kLevelSlots];
+        for (int s = 0; s < kLevelSlots; s++) {
+            const int value = frame[s];
+            level_square_sum_[s] += static_cast<int64_t>(value) * value;
+            const int magnitude = value < 0 ? -value : value;
+            if (magnitude > level_peak_[s]) {
+                level_peak_[s] = magnitude;
+            }
+        }
+        for (int c = 0; c < input_channels_; c++) {
+            dest[f * input_channels_ + c] = frame[c];
+        }
+    }
+    level_frames_ += frames;
+    if (level_frames_ >= input_sample_rate_) {
+        LogSlotLevels();
+    }
+}
+
+static int ToDbfs(float amplitude) {
+    if (amplitude < 1.0f) {
+        amplitude = 1.0f;
+    }
+    return static_cast<int>(lroundf(20.0f * log10f(amplitude / 32768.0f)));
+}
+
+void BoxAudioCodec::LogSlotLevels() {
+    int rms[kLevelSlots];
+    int peak[kLevelSlots];
+    for (int s = 0; s < kLevelSlots; s++) {
+        rms[s] = ToDbfs(sqrtf(static_cast<float>(level_square_sum_[s]) / level_frames_));
+        peak[s] = ToDbfs(static_cast<float>(level_peak_[s]));
+        level_square_sum_[s] = 0;
+        level_peak_[s] = 0;
+    }
+    level_frames_ = 0;
+    ESP_LOGI(LEVEL_TAG, "s0 rms=%d pk=%d | s1 rms=%d pk=%d | s2 rms=%d pk=%d | s3 rms=%d pk=%d",
+             rms[0], peak[0], rms[1], peak[1], rms[2], peak[2], rms[3], peak[3]);
+}
+#endif
 
 int BoxAudioCodec::Write(const int16_t* data, int samples) {
     if (output_enabled_) {
