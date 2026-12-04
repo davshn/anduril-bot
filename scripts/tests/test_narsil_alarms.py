@@ -292,6 +292,27 @@ class ResolveTest(unittest.TestCase):
             with self.subTest(arguments=arguments):
                 self.assertEqual(resolve(thu(6), **arguments), ["error", message])
 
+    def test_a_request_that_says_nothing_to_do_is_refused(self):
+        # A sentence split in two by voice detection set an alarm whose request was "Alarma".
+        for request in (
+            "Alarma",
+            "alarma.",
+            "una alarma",
+            "Pon una alarma en 5 minutos",
+            "alarma a las 7",
+            "¡Alarma!",
+        ):
+            with self.subTest(request=request):
+                self.assertEqual(
+                    resolve(thu(6), hour=7, request=request),
+                    ["error", "Falta qué hacer cuando suene."],
+                )
+
+    def test_a_request_with_something_to_do_is_kept(self):
+        for request in ("prende la luz", "despiértame", "pon música de rock", "la alarma de la luz"):
+            with self.subTest(request=request):
+                self.assertEqual(resolve(thu(6), hour=7, request=request)[0], "1")
+
     def test_ids_reuse_the_smallest_free_number(self):
         self.assertEqual(resolve(thu(6), hour=7, existing=3)[0], "4")
 
