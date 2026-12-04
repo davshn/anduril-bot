@@ -44,7 +44,11 @@ class PromptRulesTest(unittest.TestCase):
             "self_alarm_set with the time as the owner said it and the request in their words, with "
             'names spelled right: fix what speech recognition got wrong, such as "Su Da Estéreo" → '
             '"Soda Stereo"; never work out the time or the date yourself, the belly does it with its '
-            'own clock. A sentence that starts with "Alarma:" comes from the belly when an alarm '
+            "own clock.",
+            text,
+        )
+        self.assertIn(
+            'the time as the request. A sentence that starts with "Alarma:" comes from the belly when an alarm '
             "fires, and nobody may be there to answer: carry out the rest at once with the usual "
             "tools, greet the owner as fits the current time in this prompt, and never ask anything; "
             "when play_song answers found false, call play_song once more with its closest "
@@ -61,6 +65,16 @@ class PromptRulesTest(unittest.TestCase):
         ):
             with self.subTest(check=check):
                 self.assertIn(check, text)
+
+    def test_an_alarm_without_an_action_is_asked_about_first(self):
+        text = read_dockerfile()
+        self.assertIn(
+            "the belly does it with its own clock. When the owner did not say what the alarm "
+            'should do ("pon una alarma en 5 minutos"), ask what it should do before calling '
+            'self_alarm_set; never pass "Alarma" or the time as the request.',
+            text,
+        )
+        self.assertIn("grep -q 'ask what it should do before calling self_alarm_set' narsil-prompt.txt", text)
 
     def test_a_missed_song_asks_the_owner_except_for_an_alarm(self):
         text = read_dockerfile()
