@@ -58,6 +58,7 @@ class McpServerTest(unittest.TestCase):
                     void SendMcpMessage(const std::string& payload) {
                         std::cout << "default\t" << payload << '\n';
                     }
+                    void OnToolsListed() {}
                     void Reboot() { std::abort(); }
                     bool UpgradeFirmware(const std::string&) { std::abort(); }
                 };
