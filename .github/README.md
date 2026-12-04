@@ -433,6 +433,7 @@ The TV's own launch request with a video id opens YouTube but does not play the 
 - **Only while the belly is on and on the same network as the TV.**
 - **Turning on depends on the TV.** Wake-on-LAN over Wi-Fi works only with "Turn on via Wi-Fi" enabled, and a TV that has been off for many hours in deep standby may not hear it; then use the remote.
 - **She confirms the order, not the result.** Commands run in the background; "¿qué está viendo la tele?" tells you whether the TV answered.
+- **A TV in standby counts as off.** Many TVs keep their network on in standby and take the belly's connection without answering it. The belly then reports the TV as off or unreachable and logs `the TV did not answer: it is off or still starting`, not a pairing problem; only a TV that answers no asks you to pair it again.
 - **The connection is encrypted and pinned.** The TV uses a self-signed certificate. The belly saves its fingerprint at pairing and refuses any other certificate later, without weakening the check of your voice server's certificate. After a TV update that changes the certificate, pair it again. Older TVs without the encrypted port pair over the plain one.
 - **The home network must allow it.** The belly finds the TV with SSDP (UDP 1900), controls it on TCP 3001 (or 3000), and wakes it with a broadcast to UDP 9.
 
@@ -512,9 +513,9 @@ The belly's clock is the one in the top strip. At boot the voice server's OTA an
 - **Eight alarms**, each with a request of up to 160 characters. They are kept in the belly's NVS, so they survive a restart; a restart of the server or its VM does not touch them.
 - **The belly must be on.** If it was off or had no clock yet at an alarm's time, the alarm still rings up to 10 minutes late, and is skipped after that (a repeating alarm then waits for its next day).
 - **The server must answer.** She needs the voice server to carry out the request. If the belly cannot start a conversation, it tries three times, 30 seconds apart, then shows the alarm on the screen with a sound. If you are talking to her when it rings, it waits for the conversation to end, up to five minutes.
-- **Her own words.** At alarm time Claude reads your request again, so "pon algo tranquilo" may pick a different song than it would now.
+- **Her own words.** At alarm time Claude reads your request again, so "pon algo tranquilo" may pick a different song than it would now. When she sets the alarm she writes names as they are spelled, not as the microphone heard them ("Su Da Estéreo" is saved as "Soda Stereo"), and at alarm time she never asks: if a song is not found, she plays the closest one.
 
-The belly's log prints `Alarms: Alarm 1 fires: …`, `Text invoke: Alarma: …`, and `Alarm 1 skipped: … s late` for one it missed. `CONFIG_NARSIL_ALARMS` turns alarms on; the bell in the strip needs `CONFIG_NARSIL_GITHUB` too.
+The belly's log prints `Alarms: Alarm 1 fires: …`, `Text invoke waits for the tool list` while the server reads her tools, `Text invoke: Alarma: …`, and `Alarm 1 skipped: … s late` for one it missed. `CONFIG_NARSIL_ALARMS` turns alarms on; the bell in the strip needs `CONFIG_NARSIL_GITHUB` too.
 
 ## Home screen
 

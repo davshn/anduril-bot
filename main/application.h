@@ -118,6 +118,11 @@ public:
      * Does nothing unless the device is idle; the server answers it like speech.
      */
     void InvokeText(const std::string& text);
+    /**
+     * The voice server has read the last page of the belly's tools on this audio channel
+     * (thread-safe). A text invoke waits for it, so the server can call those tools.
+     */
+    void OnToolsListed();
     bool UpgradeFirmware(const std::string& url, const std::string& version = "");
     bool CanEnterSleepMode();
     void SendMcpMessage(const std::string& payload);
@@ -144,6 +149,9 @@ private:
     EventGroupHandle_t event_group_ = nullptr;
     esp_timer_handle_t clock_timer_handle_ = nullptr;
     esp_timer_handle_t startup_wake_word_hint_timer_ = nullptr;
+    esp_timer_handle_t pending_text_timer_ = nullptr;
+    std::string pending_text_;
+    bool tools_listed_ = false;
     DeviceStateMachine state_machine_;
     ListeningMode listening_mode_ = kListeningModeAutoStop;
     AecMode aec_mode_ = kAecOff;
@@ -180,6 +188,7 @@ private:
     void BeginWakeWordInvoke(const std::string& wake_word);
     void ContinueWakeWordInvoke(const std::string& wake_word);
     void ContinueTextInvoke(const std::string& text);
+    void SendPendingText();
     void StartListeningAudio();
     void ConfigureWakeWordForListening();
     void ShowStartupWakeWordHint();

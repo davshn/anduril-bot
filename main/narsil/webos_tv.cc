@@ -104,6 +104,7 @@ struct Shared {
     uint32_t running_job = 0;
     webos::JobOutcomes outcomes;
     TickType_t last_refresh = 0;
+    uint32_t reads = 0;
     std::vector<Tv> candidates;
     std::string usn;
     std::string name;
@@ -393,8 +394,10 @@ public:
 
     bool secure() const { return link_.secure(); }
 
-    bool Register(const std::string& key, int timeout_ms, std::string* new_key,
-                  std::string* error) {
+    // `refused` tells a TV that answered, with no or with a prompt nobody accepted, apart from
+    // one that never answered.
+    bool Register(const std::string& key, int timeout_ms, std::string* new_key, std::string* error,
+                  bool* refused = nullptr) {
         bool signed_manifest = !prefer_unsigned;
         bool retried = false;
         if (!link_.SendText(webos::RegisterMessage(key, signed_manifest))) {
@@ -434,10 +437,16 @@ public:
             }
             if (type == "error") {
                 *error = "the TV refused: " + StringField(message.get(), "error");
+                if (refused != nullptr) {
+                    *refused = true;
+                }
                 return false;
             }
             if (type == "response") {
                 ESP_LOGI(TAG, "Waiting for the owner to accept on the TV");
+                if (refused != nullptr) {
+                    *refused = true;
+                }
             }
         }
         *error = "the TV did not confirm the pairing in time";
@@ -668,6 +677,7 @@ void RefreshState(Session& session, bool lists) {
         }
     }
     std::lock_guard<std::mutex> lock(shared.mutex);
+    shared.reads++;
     shared.reachable = true;
     shared.power = power.empty() ? "on" : power;
     shared.volume = volume;
@@ -787,9 +797,18 @@ bool OpenPaired(Session& session, std::string* error) {
         return false;
     }
     std::string new_key;
-    if (!session.Register(key, kReadTimeoutMs, &new_key, error)) {
-        *error = "the TV did not accept the saved pairing (" + *error +
-                 "); pair it again with self.tv.setup";
+    bool refused = false;
+    if (!session.Register(key, kReadTimeoutMs, &new_key, error, &refused)) {
+        if (refused) {
+            *error = "the TV did not accept the saved pairing (" + *error +
+                     "); pair it again with self.tv.setup";
+            return false;
+        }
+        // In standby, or while it starts, the TV takes the connection but never registers it.
+        std::lock_guard<std::mutex> lock(shared.mutex);
+        shared.reachable = false;
+        shared.power = "off or unreachable";
+        *error = "the TV did not answer: it is off or still starting";
         return false;
     }
     if (!new_key.empty() && new_key != key) {
@@ -2681,6 +2700,7 @@ TvSnapshot WebOsTvSnapshot() {
     snapshot.power = shared.power;
     snapshot.volume = shared.volume;
     snapshot.muted = shared.muted;
+    snapshot.reads = shared.reads;
     return snapshot;
 }
 

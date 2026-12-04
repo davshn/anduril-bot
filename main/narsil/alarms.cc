@@ -102,9 +102,11 @@ bool TvOn() {
            tv.power.find("Standby") == std::string::npos;
 }
 
+// The snapshot can be minutes old, so the TV is always woken; Wake-on-LAN to a TV that is on
+// does nothing.
 void WakeTv() {
-    TvSnapshot tv = WebOsTvSnapshot();
-    if (!tv.paired || TvOn()) {
+    TvSnapshot before = WebOsTvSnapshot();
+    if (!before.paired) {
         return;
     }
     TvCommandResult result = WebOsTvControl("on", "", -1);
@@ -112,10 +114,11 @@ void WakeTv() {
         ESP_LOGW(TAG, "TV not turned on: %s", result.error.c_str());
         return;
     }
+    ESP_LOGI(TAG, "TV woken; waiting for it to answer");
     bool on = WaitFor(
-        [] {
+        [&before] {
             WebOsTvRefresh();
-            return TvOn();
+            return WebOsTvSnapshot().reads != before.reads && TvOn();
         },
         kTvWaitSeconds);
     ESP_LOGI(TAG, "TV %s", on ? "on" : "still not answering; sending the request anyway");
@@ -250,7 +253,9 @@ void RegisterTools() {
         "repeat: \"once\", \"daily\" (todos los días), \"weekdays\" (de lunes a viernes, entre "
         "semana) or \"weekends\" (los fines de semana).\n"
         "request: what to do, in the owner's words without the time, such as \"prende la tele "
-        "y pon música de Carlos Vives\" or \"prende la luz\".\n"
+        "y pon música de Carlos Vives\" or \"prende la luz\", with names spelled right: fix what "
+        "speech recognition got wrong (\"Su Da Estéreo\" is \"Soda Stereo\"), because nobody "
+        "may be there to correct it when the alarm fires.\n"
         "tv: true when the request uses the TV (music, a video or the TV itself).\n"
         "The answer says when it fires and the belly's time: repeat it in one short sentence.",
         PropertyList({Property("hour", kPropertyTypeInteger, -1, -1, 23),
