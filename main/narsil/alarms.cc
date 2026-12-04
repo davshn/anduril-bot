@@ -255,7 +255,8 @@ void RegisterTools() {
         "request: what to do, in the owner's words without the time, such as \"prende la tele "
         "y pon música de Carlos Vives\" or \"prende la luz\", with names spelled right: fix what "
         "speech recognition got wrong (\"Su Da Estéreo\" is \"Soda Stereo\"), because nobody "
-        "may be there to correct it when the alarm fires.\n"
+        "may be there to correct it when the alarm fires. Never \"Alarma\" or the time alone: "
+        "when the owner did not say what to do, ask before calling this tool.\n"
         "tv: true when the request uses the TV (music, a video or the TV itself).\n"
         "The answer says when it fires and the belly's time: repeat it in one short sentence.",
         PropertyList({Property("hour", kPropertyTypeInteger, -1, -1, 23),

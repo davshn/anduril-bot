@@ -4,6 +4,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstdlib>
+#include <iterator>
 
 namespace alarms {
 
@@ -81,6 +82,41 @@ std::string Lower(const std::string& text) {
         c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
     }
     return lower;
+}
+
+// True when the request has no word that says what to do, such as "Alarma" or "una alarma en
+// 5 minutos": only words about the alarm and its time, or numbers.
+bool SaysNothing(const std::string& request) {
+    static const char* const kFiller[] = {"alarma", "alarmas", "una",     "un",   "pon",  "ponme",
+                                          "poner",  "la",      "el",      "en",   "a",    "las",
+                                          "de",     "minuto",  "minutos", "hora", "horas"};
+    std::string lower = Lower(request);
+    std::string word;
+    for (size_t i = 0; i <= lower.size(); i++) {
+        unsigned char c = i < lower.size() ? static_cast<unsigned char>(lower[i]) : ' ';
+        // "¡" and "¿" are punctuation even though they are not ASCII.
+        if (c == 0xC2 && i + 1 < lower.size() &&
+            (static_cast<unsigned char>(lower[i + 1]) == 0xA1 ||
+             static_cast<unsigned char>(lower[i + 1]) == 0xBF)) {
+            i++;
+            c = ' ';
+        }
+        if (std::isalnum(c) || c >= 0x80) {
+            word += static_cast<char>(c);
+            continue;
+        }
+        if (word.empty()) {
+            continue;
+        }
+        bool number = std::all_of(word.begin(), word.end(),
+                                  [](unsigned char d) { return std::isdigit(d) != 0; });
+        if (!number &&
+            std::find(std::begin(kFiller), std::end(kFiller), word) == std::end(kFiller)) {
+            return false;
+        }
+        word.clear();
+    }
+    return true;
 }
 
 std::string Format(const char* format, int a, int b) {
@@ -261,7 +297,7 @@ AddResult Add(std::vector<Alarm>& list, const SetRequest& request, int64_t now) 
     std::replace_if(
         alarm.request.begin(), alarm.request.end(),
         [](char c) { return c == '\n' || c == '\r' || c == '\t'; }, ' ');
-    if (alarm.request.empty()) {
+    if (SaysNothing(alarm.request)) {
         return {"Falta qué hacer cuando suene.", ""};
     }
     if (alarm.request.size() > kMaxRequest) {

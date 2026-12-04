@@ -495,7 +495,7 @@ An alarm is something you would ask her, saved for later: at its time, the belly
 
 ### Use it
 
-- **Set one.** "Pon una alarma a las 7 que prenda la tele y ponga música de Carlos Vives", "despiértame a las 6 y media con la luz", "en 20 minutos apaga la tele", "todos los días de lunes a viernes a las 6 prende la luz". She answers when it will ring by the belly's clock, for example "Alarma 1: mañana a las 07:00 (en 8 h 12 min)", and the conversation ends, as after any command.
+- **Set one.** "Pon una alarma a las 7 que prenda la tele y ponga música de Carlos Vives", "despiértame a las 6 y media con la luz", "en 20 minutos apaga la tele", "todos los días de lunes a viernes a las 6 prende la luz". She answers when it will ring by the belly's clock, for example "Alarma 1: mañana a las 07:00 (en 8 h 12 min)", and the conversation ends, as after any command. If you do not say what she should do ("pon una alarma en 5 minutos"), she asks first; the belly refuses an alarm whose request is only "Alarma" or its time.
 - **Repeat.** Once (the default), every day, Monday to Friday, or on weekends.
 - **List them.** "¿Qué alarmas tengo?" She says the belly's time first, then each alarm.
 - **Cancel.** "Cancela la alarma de las 7" or "cancela todas las alarmas". On the belly, the bell in the top strip shows the next alarm; tap it and choose **Cancelar alarma**. Alarms are set by voice only.
