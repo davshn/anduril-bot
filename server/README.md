@@ -6,7 +6,7 @@ The belly records, compresses and plays; the listening, thinking and speaking ha
 | ------------------ | ----------------------------------------- | ----------------------------------------------- |
 | Speech recognition | `GroqASR` (`whisper-large-v3-turbo`, Spanish), through `providers/groq/groq.py` | Groq, free tier                                 |
 | Language model     | Claude Haiku 5.5, through `providers/claude/claude.py` | Claude Console organization, linked to the Max plan's API credits |
-| Speech synthesis   | `EdgeTTS`, voice `es-MX-DaliaNeural`      | None                                            |
+| Speech synthesis   | Fish Audio `s3-pro-free`, through `providers/fishaudio/fishaudio.py` | Fish Audio, API key                 |
 
 Nothing in this folder holds a secret. Keys, the path secret and the server's signing key live only on the VM, in `server.env` and `data/.config.yaml`, which `.gitignore` keeps out of the repository.
 
@@ -30,7 +30,7 @@ If the path secret leaks, change it in `server.env` and in `server.websocket`, r
 | ----------------------------------- | ----------------------------- |
 | Your voice, as audio                | Groq (`api.groq.com`)         |
 | What you said, as text, and history | Anthropic (`api.anthropic.com`) |
-| Anduril's answers, as text          | Microsoft, through EdgeTTS    |
+| Anduril's answers, as text          | Fish Audio (`api.fish.audio`) |
 | The words of a YouTube search       | Google (`www.googleapis.com`), only with a YouTube key |
 | The artist and title of a song you ask for | LRCLIB (`lrclib.net`), for its lyrics |
 
@@ -104,6 +104,17 @@ The model is `claude-haiku-5-5` with `effort: low`: a voice answer is short, and
 
 `thinking: disabled` turns off Claude's hidden reasoning. Haiku 5.5 accepts it at `effort: low`, and it matters for the belly's tools: the API asks for every reasoning block to be sent back unchanged with the tool results, and only while everything sent before it is unchanged, but the server rewrites the history between calls (the time in the prompt, its own example turns). Without reasoning there is nothing to send back, so the light tools never hit that error. It also makes her start speaking sooner. Check Anthropic's [pricing page](https://platform.claude.com/docs/en/about-claude/pricing) before relying on these prices.
 
+### Fish Audio, for the voice
+
+`providers/fishaudio/fishaudio.py` sends each sentence of Anduril's answer to Fish Audio's cloud, `https://api.fish.audio/v1/tts`, and gets WAV audio back. The server's own `fishspeech` provider speaks the same protocol but never sends the `model` header, which is where Fish picks the model; this provider sends it, so the model is one line of config. Compose mounts the file into the image as a new TTS type, `fishaudio`, beside the server's own.
+
+1. Create an API key in your Fish Audio account and put it in `TTS.FishAudio.api_key`. Fish bills the API separately from its app plans, with pay-as-you-go credit.
+2. Pick a voice in Fish Audio's voice library, or clone your own, and put its id (a 32-character hex string) in `TTS.FishAudio.reference_id`.
+
+`model: s3-pro-free` costs nothing under fair-use limits. To pay for `s3-pro`, the model Fish recommends, set `model: s3-pro`; its [pricing](https://docs.fish.audio/developer-guide/models-pricing/pricing-and-rate-limits) is $15 per million UTF-8 bytes of text, a few dollars a month for short answers. `language: es-MX` only changes how Fish reads numbers and symbols aloud, for example `$300` as pesos. If Fish answers with an error, the server retries the sentence up to five times and logs `Fish Audio TTS failed: HTTP <code>`.
+
+On a VM set up before this provider, `data/.config.yaml` has no `FishAudio` block: copy it from `config.example.yaml` and set `selected_module.TTS: FishAudio`. `EdgeTTS` stays configured, so `selected_module.TTS: EdgeTTS` brings back the free Microsoft voice that needs no account.
+
 ## Deploy
 
 You need a domain or subdomain you control, here the made-up `voice.example.com`.
@@ -122,7 +133,7 @@ You need a domain or subdomain you control, here the made-up `voice.example.com`
 
 5. **Fill in the rest on the VM.** With `nano`, in `~/anduril-bot/server`:
    - `server.env`: your domain as `BOT_DOMAIN`, and an email for Let's Encrypt as `ACME_EMAIL`.
-   - `data/.config.yaml`: your domain in `server.websocket` (in place of `voice.example.com`), your `timezone_offset`, the Groq key and the Anthropic key. Outside UTC−5, also change `TZ` in `docker-compose.yml` (see [The time Claude sees](#the-time-claude-sees)).
+   - `data/.config.yaml`: your domain in `server.websocket` (in place of `voice.example.com`), your `timezone_offset`, the Groq key, the Anthropic key, and the Fish Audio key and voice id. Outside UTC−5, also change `TZ` in `docker-compose.yml` (see [The time Claude sees](#the-time-claude-sees)).
 
 6. **Start it.**
 
@@ -300,7 +311,7 @@ The server starts without real keys; only a conversation needs them. `docker com
 
 ## Host tests
 
-The Claude and Groq providers' request logic, including Claude's tool calls, the YouTube search (its request, recorded-format answers and errors), and the exit phrases, silence timeout and tool settings in `config.example.yaml`, have unit tests that need no SDK, no server image and no key:
+The Claude, Groq and Fish Audio providers' request logic, including Claude's tool calls, the YouTube search (its request, recorded-format answers and errors), and the exit phrases, silence timeout and tool settings in `config.example.yaml`, have unit tests that need no SDK, no server image and no key:
 
 ```sh
 python -m unittest discover -s server/tests -v
