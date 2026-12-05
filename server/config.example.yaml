@@ -10,7 +10,7 @@ server:
 selected_module:
   ASR: GroqASR
   LLM: ClaudeLLM
-  TTS: EdgeTTS
+  TTS: FishAudio
   Intent: function_call
 
 ASR:
@@ -43,6 +43,14 @@ plugins:
     api_key: ""
 
 TTS:
+  FishAudio:
+    type: fishaudio
+    api_key: fish-EXAMPLE-not-a-real-key
+    # The voice: the model id of a voice in Fish Audio's library or one you cloned.
+    reference_id: EXAMPLE-fish-voice-id
+    # s3-pro-free costs nothing under fair use; s3-pro is the paid model.
+    model: s3-pro-free
+    language: es-MX
   EdgeTTS:
     voice: es-MX-DaliaNeural
     language: Spanish
