@@ -1040,6 +1040,7 @@ endif ()
 if (CONFIG_NARSIL_CALENDAR)
     list(APPEND SOURCES "narsil/calendar_client.cc" "narsil/calendar_feeds.cc"
                         "narsil/calendar_screen.cc" "narsil/calendar_view.cc"
+                        "narsil/calendar_voice.cc"
                         "narsil/ical.cc" "narsil/holidays.cc")
 endif ()
 if (CONFIG_NARSIL_WEBOS_TV OR CONFIG_NARSIL_GITHUB)

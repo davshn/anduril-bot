@@ -1301,7 +1301,8 @@ menu "Narsil"
             Add a calendar tab: the month with Colombia's public holidays,
             computed on the belly, and a colored dot for each of up to three of
             the owner's Google calendars, read from their secret iCal addresses;
-            touching a day lists its events. The addresses, names and colors are
+            touching a day lists its events. The device tool self.calendar.get_day
+            answers the same by voice. The addresses, names and colors are
             stored over the USB console (scripts/provision-calendars.ps1); the
             addresses are never printed.
 

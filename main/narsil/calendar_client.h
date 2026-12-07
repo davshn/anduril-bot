@@ -9,8 +9,10 @@
 #include "narsil/calendar_view.h"
 
 // The belly's calendar client. One task downloads the owner's calendars (see
-// narsil/calendar_feeds.h) for the month on screen; the tab and the voice read
-// snapshots of its last results and queue requests, so neither waits on the network.
+// narsil/calendar_feeds.h) for the month on screen and, once the clock is set, for the
+// days around today, which the voice tool self.calendar.get_day answers from. The tab
+// and the voice read copies of its last results and queue requests, so neither waits
+// on the network.
 namespace calendar_tab {
 
 // The belly's offset from UTC. Colombia keeps UTC-5 all year.
@@ -51,6 +53,11 @@ void SetScreenVisible(bool visible);
 void ShowMonth(int year, int month);
 // Downloads the shown month again.
 void RequestRefresh();
+
+// The events of `date` from the last downloads, in calendar_view::OnDay order, and the
+// calendars. False when that day was not downloaded from every calendar.
+bool EventsOn(const calendar_view::Date& date, std::vector<Entry>* items,
+              std::vector<Source>* sources);
 
 }  // namespace calendar_tab
 
