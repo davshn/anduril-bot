@@ -136,15 +136,20 @@ class CalendarFeedsTest(unittest.TestCase):
             "https://",
             "https:///calendar.ics",
             "webcal://calendar.google.com/calendar/ical/x/basic.ics",
-            "https://" + "a" * 505,
+            "https://a/" + "a" * 503,
             "ftp://calendar.google.com/basic.ics",
+            "https://calendar.google.com",
+            "https://user:pass@calendar.google.com/basic.ics",
+            "https://?x",
+            "https://:443/basic.ics",
+            "https://calendar.google.com?x/basic.ics",
         ]:
             kind, _, _, stored, _, error = self.parse(f"CALENDAR 1 #3F7FBF {url} Trabajo")
             self.assertEqual(kind, INVALID, url)
             self.assertNotEqual(error, "", url)
             self.assertNotIn(url, error, "the address is a secret and must not be echoed")
-        longest = "https://" + "a" * 504
-        self.assertEqual(self.parse(f"CALENDAR 1 #3F7FBF {longest} Trabajo")[0], SET)
+        for url in ["https://a/" + "a" * 502, "https://calendar.google.com/"]:
+            self.assertEqual(self.parse(f"CALENDAR 1 #3F7FBF {url} Trabajo")[0], SET, url)
 
     def test_month_window_is_six_weeks_from_monday(self):
         def seconds(day):

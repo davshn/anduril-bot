@@ -38,7 +38,7 @@ struct Command {
 // Reads one console line. A line that is not a CALENDAR command is kNone.
 Command ParseCommand(const std::string& line);
 
-// An https address of at most kMaxUrl printable characters, with a host.
+// An https address of at most kMaxUrl printable characters: a plain host, then a path.
 bool ValidUrl(const std::string& url);
 
 // "#RRGGBB", in either case.

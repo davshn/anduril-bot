@@ -71,7 +71,21 @@ bool ValidUrl(const std::string& url) {
             return false;
         }
     }
-    return url.size() > scheme.size() && url[scheme.size()] != '/';
+    // A plain host and a path: no user, password or port, which the HTTP client
+    // would otherwise log when it splits the address.
+    size_t slash = url.find('/', scheme.size());
+    if (slash == std::string::npos || slash == scheme.size()) {
+        return false;
+    }
+    for (size_t i = scheme.size(); i < slash; i++) {
+        char c = url[i];
+        bool host = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
+                    c == '.' || c == '-';
+        if (!host) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool ParseColor(const std::string& text, uint32_t* color) {
@@ -131,7 +145,9 @@ Command ParseCommand(const std::string& line) {
     }
     std::string url = NextWord(line, &position);
     if (!ValidUrl(url)) {
-        return Invalid("the address must be an https address of at most 512 characters");
+        return Invalid(
+            "the address must be an https address with a plain host and a path, of at most 512 "
+            "characters");
     }
     std::string name = Trim(line.substr(position));
     if (!ValidName(name)) {

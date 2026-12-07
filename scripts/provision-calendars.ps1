@@ -54,8 +54,8 @@ if ($List) {
             if ($color -notmatch '^#[0-9A-Fa-f]{6}$') {
                 throw "Calendar $slot ($name): the color must be #RRGGBB."
             }
-            if ($url -notmatch '^https://[^\s/][^\s]*$' -or $url.Length -gt 512) {
-                throw "Calendar $slot ($name): the url must be an https address of at most 512 characters."
+            if ($url -cnotmatch '^https://[A-Za-z0-9.-]+/[!-~]*$' -or $url.Length -gt 512) {
+                throw "Calendar $slot ($name): the url must be an https address with a plain host and a path, of at most 512 characters."
             }
             $bytes = [System.Text.Encoding]::UTF8.GetByteCount($name)
             if ($bytes -lt 1 -or $bytes -gt 32) {
