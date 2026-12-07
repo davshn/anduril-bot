@@ -68,6 +68,8 @@ Date selected_;
 Date today_;
 uint32_t rendered_version_ = UINT32_MAX;
 bool dirty_ = true;
+// The day the list was last drawn for, to scroll a new day's list back to its top.
+Date listed_day_;
 
 lv_color_t Color(uint32_t hex) { return lv_color_hex(hex); }
 
@@ -180,6 +182,8 @@ lv_obj_t* IconButton(lv_obj_t* parent, const char* symbol, lv_event_cb_t on_clic
     return button;
 }
 
+void Render();
+
 Date Today() { return calendar_view::DateOf(static_cast<int64_t>(time(nullptr))); }
 
 bool ClockSet(const Date& today) { return today.year >= kFirstValidYear; }
@@ -211,12 +215,14 @@ void StepMonth(int months) {
 void OnPrevious(lv_event_t*) {
     if (shown_year_ != 0) {
         StepMonth(-1);
+        Render();
     }
 }
 
 void OnNext(lv_event_t*) {
     if (shown_year_ != 0) {
         StepMonth(1);
+        Render();
     }
 }
 
@@ -234,6 +240,7 @@ void OnCell(lv_event_t* event) {
         selected_ = date;
         dirty_ = true;
     }
+    Render();
 }
 
 std::string StatusText(const Snapshot& s, bool month_loaded) {
@@ -289,20 +296,19 @@ void RenderGrid(const Snapshot& s, bool month_loaded) {
 void Note(const std::string& text, uint32_t color) { Wraps(SmallLabel(day_list_, text, color)); }
 
 void AddEvent(const calendar_view::Item& item, const Snapshot& s) {
-    lv_obj_t* row = Row(day_list_, 10);
+    lv_obj_t* row = Row(day_list_, 0);
     lv_obj_set_size(row, LV_PCT(100), LV_SIZE_CONTENT);
-    lv_obj_set_flex_align(row, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_START);
-    lv_obj_t* bar = Plain(row);
-    lv_obj_set_size(bar, kColorBar, 2 * kSmallLine);
-    lv_obj_set_style_radius(bar, 2, 0);
-    lv_obj_set_style_bg_opa(bar, LV_OPA_COVER, 0);
     uint32_t color = item.calendar < static_cast<int>(s.calendars.size())
                          ? s.calendars[item.calendar].color
                          : palette::kText2;
-    lv_obj_set_style_bg_color(bar, Color(color), 0);
+    // A bar of the calendar's color down the left of the event, as tall as its text.
     lv_obj_t* text = Column(row, 0);
     lv_obj_set_height(text, LV_SIZE_CONTENT);
     lv_obj_set_flex_grow(text, 1);
+    lv_obj_set_style_border_side(text, LV_BORDER_SIDE_LEFT, 0);
+    lv_obj_set_style_border_width(text, kColorBar, 0);
+    lv_obj_set_style_border_color(text, Color(color), 0);
+    lv_obj_set_style_pad_left(text, 10, 0);
     SmallLabel(text, calendar_view::TimeOnDay(item, selected_), palette::kText2);
     const std::string& summary = item.event.summary;
     Wraps(SmallLabel(text, summary.empty() ? "(sin título)" : summary, palette::kText0));
@@ -351,6 +357,10 @@ void RenderDay(const Snapshot& s, bool month_loaded) {
         Clips(name, kSmallLine);
         lv_obj_set_flex_grow(name, 1);
     }
+    if (!(listed_day_ == selected_)) {
+        listed_day_ = selected_;
+        lv_obj_scroll_to_y(day_list_, 0, LV_ANIM_OFF);
+    }
 }
 
 void Render() {
@@ -359,12 +369,15 @@ void Render() {
     dirty_ = false;
     bool month_loaded = s.year == shown_year_ && s.month == shown_month_;
     lv_label_set_text(title_, calendar_view::MonthTitle(shown_year_, shown_month_).c_str());
+    // One line of the theme's font, read now: the assets may have changed its size since setup.
+    Clips(title_, lv_font_get_line_height(lv_obj_get_style_text_font(title_, LV_PART_MAIN)));
     lv_label_set_text(status_, StatusText(s, month_loaded).c_str());
     RenderGrid(s, month_loaded);
     RenderDay(s, month_loaded);
 }
 
-void OnRenderTimer(lv_timer_t*) {
+// Picks today's month once the belly's clock is set, follows the date and redraws what changed.
+void Tick() {
     if (!shown_) {
         return;
     }
@@ -383,6 +396,8 @@ void OnRenderTimer(lv_timer_t*) {
         Render();
     }
 }
+
+void OnRenderTimer(lv_timer_t*) { Tick(); }
 
 void CreateHeader(lv_obj_t* page, int width) {
     lv_obj_t* header = Row(page, kGap);
@@ -485,4 +500,5 @@ void CalendarScreenShown(bool shown) {
         }
     }
     calendar_tab::SetScreenVisible(shown);
+    Tick();
 }
