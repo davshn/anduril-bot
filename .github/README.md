@@ -33,6 +33,7 @@ It is **open source** firmware, released under the [MIT](#license) license, and 
 - [Home screen](#home-screen)
 - [Screens off](#screens-off)
 - [GitHub tab](#github-tab)
+- [Calendar tab](#calendar-tab)
 - [Logs](#logs)
 - [Wake word "Anduril" (test)](#wake-word-anduril-test)
 - [Syncing with Xiaozhi](#syncing-with-xiaozhi)
@@ -58,6 +59,7 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 - **She runs the room light.** "Apaga la luz", "pon la luz roja", "baja el brillo": the belly tells the head, and the head sends the command to your Bluetooth bulbs. See [Room light](#room-light).
 - **Her belly is a remote.** The belly's home screen has the room light, the TV's power and volume, and YouTube's previous and next on the TV, under the last line of what you said to each other. See [Home screen](#home-screen).
 - **She shows your pull requests.** The belly's second tab is GitHub, with your open pull requests and their CI. From the touchscreen you can open one, see its checks and comments, and merge it after a confirmation. By voice, "¿cómo van mis PRs?" gets a summary. See [GitHub tab](#github-tab).
+- **She keeps your calendar.** The belly's third tab is the month, with Colombia's holidays and up to three of your Google calendars in their colors; touch a day to see its events. By voice, "¿qué tengo mañana?" or "¿el lunes es festivo?" gets the answer. See [Calendar tab](#calendar-tab).
 - **She runs the TV.** "Apaga el televisor", "sube el volumen", "abre YouTube", "pon el HDMI 2": the belly talks to your LG webOS TV on the home network. See [TV](#tv).
 - **She plays songs with their lyrics.** "Pon Despacito": the song plays on the TV and the head shows the line being sung instead of her face. See [Music mode](#music-mode).
 - **She keeps alarms.** "Despiértame a las 7 con música de Carlos Vives", "a las 6 prende la luz", "en 20 minutos apaga la tele": at that time on the belly's own clock she does it, with the same tools as when you ask. See [Alarms](#alarms).
@@ -519,7 +521,7 @@ The belly's log prints `Alarms: Alarm 1 fires: …`, `Text invoke waits for the 
 
 ## Home screen
 
-The belly's screen is in landscape (800 × 480), with a rail on its left: Anduril's face on top, then the home and GitHub tabs, and at the bottom a microphone that turns teal while she listens and amber while she speaks. Both tabs use the dark forest palette of the owner's anduril-proxy app, with the amber of Anduril's gems for the light. Her face lives on the head now, so the belly no longer shows it.
+The belly's screen is in landscape (800 × 480), with a rail on its left: Anduril's face on top, then the home, GitHub and calendar tabs, and at the bottom a microphone that turns teal while she listens and amber while she speaks. The tabs use the dark forest palette of the owner's anduril-proxy app, with the amber of Anduril's gems for the light. Her face lives on the head now, so the belly no longer shows it.
 
 Home is a touch remote, in large rounded cards:
 
@@ -582,6 +584,51 @@ The token survives restarts and [app-only updates](#flash-the-belly). A full fla
 - **The token is stored without encryption** in the belly's flash. Anyone with the belly and a USB cable could read it; revoke it on GitHub if the belly is lost.
 
 The belly's log prints `GitHub token loaded` at boot, `N open pull request(s)` after each refresh, `Merged #N en owner/repo` after a merge, and a short reason when GitHub refuses something. It never prints the token.
+
+## Calendar tab
+
+The calendar tab shows the month in six weeks, with Colombia's public holidays in red, today ringed in green, and a dot in its calendar's color under each day that has something in one of up to three of your Google calendars.
+
+- Touch a day to see, on the right, its holidays ("Festivo: …") and its events, each with a bar of its calendar's color, its time ("Todo el día", "09:00 - 10:00", "desde 22:00") and its title. Under them, a calendar that could not be downloaded shows why, and the legend names each color.
+- The arrows change month; touching a day of the month before or after moves there too. The ↻ button downloads again, at most once a minute.
+- Holidays are computed on the belly, with no service: the fixed dates, the Ley Emiliani dates moved to the next Monday, and the dates that follow Easter.
+- "¿Qué tengo hoy?", "¿tengo algo el viernes?" or "¿el 8 de diciembre es festivo?" get a spoken answer from the `self.calendar.get_day` tool, which only reads. Say the day as you would: the belly works out the date on its own clock, as it does for [alarms](#alarms), so Claude never guesses it. A weekday that does not match its date ("el martes 14" when the 14th is a Monday) makes her ask again.
+- Nothing is created or changed in Google Calendar.
+
+The belly downloads each calendar for the month on screen when you change month, when you open the tab and the last download is over five minutes old, and every 30 minutes while the tab is open. For the voice it also keeps the days from yesterday to a month ahead, downloaded once its clock is set, every hour, after midnight, and five minutes after a failed download.
+
+### Give the belly your calendars once
+
+1. In Google Calendar on the web, open **Settings**, choose the calendar under **Settings for my calendars**, then **Integrate calendar**, and copy its **Secret address in iCal format**. Whoever has that address can read the calendar: **it never goes into the repository, a commit, an issue or a log.** If it leaks, **Reset** next to it makes a new one.
+2. Save up to three in `%USERPROFILE%\.anduril-secrets\calendars.json`, outside this repository, each with a name of up to 32 bytes and a color:
+
+   ```json
+   [
+     { "name": "Personal", "color": "#3F7FBF", "url": "https://calendar.google.com/calendar/ical/.../basic.ics" },
+     { "name": "Trabajo", "color": "#E91E63", "url": "https://calendar.google.com/calendar/ical/.../basic.ics" }
+   ]
+   ```
+
+3. With the belly connected to the PC, run:
+
+   ```powershell
+   .\scripts\provision-calendars.ps1 -Port COM5
+   ```
+
+   It prints `The belly answered: calendar 1 saved.` for each one, and `calendar 3 erased` for an unused slot. The belly keeps them in its NVS and never prints an address. `-List` shows the stored names and colors; `-Erase` removes all three. Run it again after changing the file.
+
+The calendars survive restarts and [app-only updates](#flash-the-belly). A full flash of `merged-binary.bin` at `0x0` or an erase clears them: run the script again after one. Without calendars, the tab shows only the holidays and says how to add them.
+
+### Limits
+
+- **Up to 200 events per calendar** in each downloaded window; a busier calendar loses its later events there.
+- **A calendar's file can be up to 16 MB.** Google sends a calendar's whole history every time, so a large one takes a few seconds per download.
+- **Colombia only.** The holidays are Colombia's, and the belly's clock keeps UTC−5, which Colombia uses all year.
+- **The voice knows your events from yesterday to about a month ahead**, and in the month on screen; other days get their holidays only. When a calendar could not be downloaded, she says she does not have that day's events rather than calling the day free.
+- **Text uses the screen's font**, which may lack some characters, such as emoji, in titles.
+- **The addresses are stored without encryption** in the belly's flash. Anyone with the belly and a USB cable could read them; reset them in Google Calendar if the belly is lost.
+
+The belly's log prints `Calendar: N calendars configured` at boot, `2026-12: N events` after each download of the month, `Upcoming days: N events` after each download for the voice, and `Calendar N:` with a short reason when one fails. It never prints an address. `CONFIG_NARSIL_CALENDAR` turns the tab and the tool on; it needs `CONFIG_NARSIL_GITHUB`, which owns the rail and the USB console.
 
 ## Logs
 
