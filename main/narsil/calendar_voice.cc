@@ -236,7 +236,16 @@ bool ParseDay(const std::string& text, const Date& today, Date* date) {
     if (weekday >= 0) {
         words.erase(words.begin());
     }
-    return !next && DayWords(words, today, date);
+    Date parsed;
+    if (next || !DayWords(words, today, &parsed)) {
+        return false;
+    }
+    // "el martes 14" when the 14th is not a Tuesday: ask again rather than guess which one.
+    if (weekday >= 0 && calendar_view::Weekday(parsed) != weekday) {
+        return false;
+    }
+    *date = parsed;
+    return true;
 }
 
 std::string DayAnswer(const Date& date, const std::vector<calendar_view::Item>& items,

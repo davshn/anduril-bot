@@ -205,6 +205,16 @@ class CalendarVoiceTest(unittest.TestCase):
             ("mañana lunes", "invalid"),
         ])
 
+    def test_refuses_a_weekday_that_does_not_match_the_date(self):
+        # The 14th of December 2026 is a Monday: a different weekday is asked again, not guessed.
+        self.parse([
+            ("el martes 14", "invalid"),
+            ("el martes 14 de diciembre", "invalid"),
+            ("domingo 25 de diciembre de 2027", "invalid"),
+            ("el lunes 14", "2026-12-14"),
+            ("sábado 25 de diciembre de 2027", "2027-12-25"),
+        ])
+
     def answers(self, lines):
         base = [
             "N Trabajo",

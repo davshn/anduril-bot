@@ -409,8 +409,8 @@ ToolResult GetDayTool(const PropertyList& properties) {
     calendar_view::Date date;
     if (!calendar_voice::ParseDay(properties["day"].value<std::string>(), today, &date)) {
         return std::unexpected(
-            "No entendí el día. Pídele al dueño el día con otras palabras, como \"mañana\", "
-            "\"el viernes\" o \"8 de diciembre\".");
+            "No entendí el día, o su día de la semana no coincide con la fecha. Pídele al dueño "
+            "el día con otras palabras, como \"mañana\", \"el viernes\" o \"8 de diciembre\".");
     }
     std::vector<Entry> items;
     std::vector<Source> sources;
