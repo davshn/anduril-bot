@@ -1298,9 +1298,10 @@ menu "Narsil"
         depends on NARSIL_GITHUB
         default n
         help
-            Read up to three of the owner's Google calendars from their secret
-            iCal addresses, for the month on screen, and compute Colombia's
-            public holidays on the belly. The addresses, names and colors are
+            Add a calendar tab: the month with Colombia's public holidays,
+            computed on the belly, and a colored dot for each of up to three of
+            the owner's Google calendars, read from their secret iCal addresses;
+            touching a day lists its events. The addresses, names and colors are
             stored over the USB console (scripts/provision-calendars.ps1); the
             addresses are never printed.
 

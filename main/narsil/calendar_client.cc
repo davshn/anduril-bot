@@ -285,6 +285,11 @@ Snapshot GetSnapshot() {
     return snapshot;
 }
 
+uint32_t GetSnapshotVersion() {
+    std::lock_guard<std::mutex> lock(mutex);
+    return snapshot.version;
+}
+
 void SetScreenVisible(bool visible) {
     {
         std::lock_guard<std::mutex> lock(mutex);

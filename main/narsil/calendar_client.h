@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "narsil/calendar_feeds.h"
-#include "narsil/ical.h"
+#include "narsil/calendar_view.h"
 
 // The belly's calendar client. One task downloads the owner's calendars (see
 // narsil/calendar_feeds.h) for the month on screen; the tab and the voice read
@@ -25,10 +25,8 @@ struct Source {
     std::string error;  // Spanish, when its last download failed.
 };
 
-struct Entry {
-    ical::Event event;
-    int calendar = 0;  // Index into Snapshot::calendars.
-};
+// Its `calendar` is an index into Snapshot::calendars.
+using Entry = calendar_view::Item;
 
 struct Snapshot {
     Phase phase = Phase::kNoCalendars;
@@ -45,6 +43,8 @@ struct Snapshot {
 void StartCalendar();
 
 Snapshot GetSnapshot();
+// The version of the current snapshot, without copying it.
+uint32_t GetSnapshotVersion();
 
 void SetScreenVisible(bool visible);
 // Downloads the window of `month` of `year`, unless it is already loaded.

@@ -4,7 +4,7 @@
   the black background made transparent, as RGB565A8.
 - GitHub: the Octicons GitHub mark (main/narsil/icons/mark-github-24.svg, MIT), as an
   A8 alpha mask that the tab bar tints.
-- Home, voice, previous and next: simple shapes drawn here, as A8 masks that the screen
+- Home, voice, previous, next and calendar: simple shapes drawn here, as A8 masks that the screen
   tints.
 
 Needs Pillow and CairoSVG (and the cairo library). From the repository root:
@@ -48,6 +48,14 @@ SHAPES = [
     ),
     ("belly_icon_previous", 32, '<path d="M5 5h2.5v14H5zM19.5 5v14L8.5 12z"/>'),
     ("belly_icon_next", 32, '<path d="M16.5 5H19v14h-2.5zM4.5 5v14l11-7z"/>'),
+    (
+        "belly_icon_calendar",
+        SIZE,
+        f'<g {STROKE}><rect x="3.5" y="5" width="17" height="15.5" rx="2.5"/>'
+        '<path d="M3.5 10h17M8 3v4M16 3v4"/></g>'
+        '<rect x="7" y="13" width="3" height="3" rx="0.8"/>'
+        '<rect x="14" y="13" width="3" height="3" rx="0.8"/>',
+    ),
 ]
 
 
