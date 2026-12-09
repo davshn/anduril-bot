@@ -5,6 +5,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
+#include <cstdio>
 #include <mutex>
 #include <vector>
 
@@ -23,6 +24,8 @@ void Dispatch(const std::string& line) {
     std::lock_guard<std::mutex> lock(mutex);
     for (const auto& handler : handlers) {
         if (handler(line)) {
+            // stdout is not line buffered here: without this, the answer waits for the next one.
+            std::fflush(stdout);
             return;
         }
     }
