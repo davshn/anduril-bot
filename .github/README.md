@@ -625,6 +625,7 @@ The calendars survive restarts and [app-only updates](#flash-the-belly). A full 
 - **A calendar's file can be up to 16 MB.** Google sends a calendar's whole history every time, so a large one takes a few seconds per download.
 - **Colombia only.** The holidays are Colombia's, and the belly's clock keeps UTC−5, which Colombia uses all year.
 - **The voice knows your events from yesterday to about a month ahead**, and in the month on screen; other days get their holidays only. When a calendar could not be downloaded, she says she does not have that day's events rather than calling the day free.
+- **Some calendars hide both addresses.** A work or school account can turn off the secret address, and its **Public address in iCal format** answers 404 unless the calendar is made public. The log then shows `Calendar N:` with the 404 and the tab marks that calendar as failed; the others keep working.
 - **Text uses the screen's font**, which may lack some characters, such as emoji, in titles.
 - **The addresses are stored without encryption** in the belly's flash. Anyone with the belly and a USB cable could read them; reset them in Google Calendar if the belly is lost.
 
