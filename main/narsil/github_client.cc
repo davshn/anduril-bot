@@ -1,6 +1,5 @@
 #include "narsil/github_client.h"
 
-#include <driver/uart.h>
 #include <esp_log.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
@@ -13,6 +12,7 @@
 
 #include "board.h"
 #include "mcp_server.h"
+#include "narsil/belly_console.h"
 #include "narsil/narsil_network.h"
 #include "settings.h"
 #include "web_search_format.h"
@@ -32,8 +32,6 @@ constexpr TickType_t kVisiblePoll = pdMS_TO_TICKS(60 * 1000);
 constexpr TickType_t kHiddenPoll = pdMS_TO_TICKS(5 * 60 * 1000);
 constexpr TickType_t kMinRefreshGap = pdMS_TO_TICKS(15 * 1000);
 constexpr size_t kMaxJobs = 8;
-constexpr uart_port_t kConsoleUart = UART_NUM_0;
-constexpr size_t kConsoleLine = 300;
 constexpr TickType_t kNoticeLife = pdMS_TO_TICKS(60 * 1000);
 constexpr uint32_t kClientStack = 12 * 1024;
 constexpr size_t kMaxCiLookups = 10;
@@ -429,50 +427,27 @@ void StoreToken(const std::string& value) {
     }
 }
 
-void HandleConsoleLine(const std::string& line) {
+bool HandleConsoleLine(const std::string& line) {
     if (line == "GHTOKEN ?") {
         std::printf("github token %s\n", CurrentToken().empty() ? "missing" : "present");
-        return;
+        return true;
     }
     if (line == "GHTOKEN -") {
         StoreToken("");
         std::printf("github token erased\n");
-        return;
+        return true;
     }
     if (line.rfind("GHTOKEN ", 0) != 0) {
-        return;
+        return false;
     }
     std::string value = line.substr(8);
     if (!github::ValidToken(value)) {
         std::printf("github token rejected: not a GitHub token\n");
-        return;
+        return true;
     }
     StoreToken(value);
     std::printf("github token saved\n");
-}
-
-void ConsoleTask(void*) {
-    std::string line;
-    bool overflow = false;
-    while (true) {
-        uint8_t c;
-        if (uart_read_bytes(kConsoleUart, &c, 1, portMAX_DELAY) != 1 || c == '\r') {
-            continue;
-        }
-        if (c != '\n') {
-            if (line.size() < kConsoleLine) {
-                line.push_back(static_cast<char>(c));
-            } else {
-                overflow = true;
-            }
-            continue;
-        }
-        if (!overflow) {
-            HandleConsoleLine(line);
-        }
-        line.clear();
-        overflow = false;
-    }
+    return true;
 }
 
 ToolResult GetStatusTool(const PropertyList&) {
@@ -591,11 +566,8 @@ void StartGitHub() {
     }
     ESP_LOGI(TAG, "GitHub token %s", CurrentToken().empty() ? "missing" : "loaded");
 
-    if (uart_driver_install(kConsoleUart, 512, 0, 0, nullptr, 0) == ESP_OK) {
-        xTaskCreate(ConsoleTask, "github_console", 4096, nullptr, 2, nullptr);
-    } else {
-        ESP_LOGW(TAG, "USB console input unavailable: the token cannot be set");
-    }
+    AddBellyConsoleHandler(HandleConsoleLine);
+    StartBellyConsole();
     xTaskCreate(ClientTask, "github", kClientStack, nullptr, 2, &task);
 
     McpServer::GetInstance().AddTool(

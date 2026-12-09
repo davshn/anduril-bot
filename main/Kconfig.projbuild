@@ -987,6 +987,15 @@ config USE_MULTILINE_CHAT_MESSAGE
         When disabled (default), a single-line horizontally scrolling label
         is shown at the bottom of the screen.
 
+config LVGL_PORT_TASK_STACK_SIZE
+    int "LVGL task stack size (bytes)"
+    range 4096 65536
+    default 7168
+    help
+        Stack of the esp_lvgl_port task that runs LVGL for the LCD displays.
+        7168 is esp_lvgl_port's own default. Raise it for screens that draw
+        much anti-aliased text with software rotation.
+
 choice WAKE_WORD_TYPE
     prompt "Wake Word Implementation Type"
     default WAKE_WORD_DISABLED
@@ -1292,6 +1301,19 @@ menu "Narsil"
             confirmation on the touchscreen. Also offers a read-only MCP tool for
             the pull requests' status. The GitHub token is stored over the USB
             console.
+
+    config NARSIL_CALENDAR
+        bool "Calendar with Colombia's holidays and Google calendars on the belly"
+        depends on NARSIL_GITHUB
+        default n
+        help
+            Add a calendar tab: the month with Colombia's public holidays,
+            computed on the belly, and a colored dot for each of up to three of
+            the owner's Google calendars, read from their secret iCal addresses;
+            touching a day lists its events. The device tool self.calendar.get_day
+            answers the same by voice. The addresses, names and colors are
+            stored over the USB console (scripts/provision-calendars.ps1); the
+            addresses are never printed.
 
     config NARSIL_BELLY_LANDSCAPE
         bool "Belly screen in landscape"

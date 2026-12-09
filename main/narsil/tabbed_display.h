@@ -7,12 +7,15 @@
 #include "narsil/conversation_strip.h"
 #include "narsil/github_screen.h"
 #include "narsil/home_screen.h"
+#ifdef CONFIG_NARSIL_CALENDAR
+#include "narsil/calendar_screen.h"
+#endif
 
 // A display whose screen is split into tabs, in the dark palette of anduril-proxy: home with
-// the room light, the TV and YouTube controls, then GitHub. The face, chat and status bars the
-// display builds stay hidden (the face shows on the head); the conversation's last line and the
-// voice state reach the strip above every tab. With CONFIG_NARSIL_BELLY_LANDSCAPE the whole UI is
-// rotated to landscape.
+// the room light, the TV and YouTube controls, then GitHub, then the calendar. The face, chat
+// and status bars the display builds stay hidden (the face shows on the head); the
+// conversation's last line and the voice state reach the strip above every tab. With
+// CONFIG_NARSIL_BELLY_LANDSCAPE the whole UI is rotated to landscape.
 template <typename BaseDisplay>
 class TabbedDisplay : public BaseDisplay {
 public:
@@ -44,6 +47,9 @@ public:
         lv_obj_t* home = BellyTabsAdd(&belly_icon_home, palette, HomeScreenShown);
         HomeScreenCreate(home);
         GitHubScreenCreate(BellyTabsAdd(&belly_icon_github, palette, GitHubScreenShown));
+#ifdef CONFIG_NARSIL_CALENDAR
+        CalendarScreenCreate(BellyTabsAdd(&belly_icon_calendar, palette, CalendarScreenShown));
+#endif
         if (home != nullptr) {
             // Created after the pages, so it draws over every tab.
             lv_obj_update_layout(home);

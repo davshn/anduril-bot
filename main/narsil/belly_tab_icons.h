@@ -15,6 +15,7 @@ extern const lv_image_dsc_t belly_icon_home;      // 44 x 44 A8
 extern const lv_image_dsc_t belly_icon_voice;     // 28 x 28 A8
 extern const lv_image_dsc_t belly_icon_previous;  // 32 x 32 A8
 extern const lv_image_dsc_t belly_icon_next;      // 32 x 32 A8
+extern const lv_image_dsc_t belly_icon_calendar;  // 44 x 44 A8
 
 #ifdef __cplusplus
 }

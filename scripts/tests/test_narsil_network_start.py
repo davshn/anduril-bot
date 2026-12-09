@@ -1,6 +1,6 @@
 """Guard the Anduril belly's network tasks against touching lwIP before the network exists.
 
-The TV and GitHub modules start from app_main, before Application::Initialize
+The TV, GitHub and calendar modules start from app_main, before Application::Initialize
 brings the network stack up. A socket opened then asserts in lwIP ("Invalid mbox")
 and the belly boot-loops, so every task they create that reaches the network must
 first wait for it, and their Start functions must not use the network themselves.
@@ -14,10 +14,10 @@ ROOT = Path(__file__).resolve().parents[2]
 MODULES = {
     "main/narsil/webos_tv.cc": "StartWebOsTv",
     "main/narsil/github_client.cc": "StartGitHub",
+    "main/narsil/calendar_client.cc": "StartCalendar",
 }
 # Tasks that never touch the network, so they need not wait for it.
 NETWORK_FREE_TASKS = {
-    "main/narsil/github_client.cc": {"ConsoleTask"},
     "main/narsil/webos_tv.cc": {"MusicLyricsTask"},
 }
 NETWORK_CALLS = re.compile(
