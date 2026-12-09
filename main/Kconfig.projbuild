@@ -987,6 +987,15 @@ config USE_MULTILINE_CHAT_MESSAGE
         When disabled (default), a single-line horizontally scrolling label
         is shown at the bottom of the screen.
 
+config LVGL_PORT_TASK_STACK_SIZE
+    int "LVGL task stack size (bytes)"
+    range 4096 65536
+    default 7168
+    help
+        Stack of the esp_lvgl_port task that runs LVGL for the LCD displays.
+        7168 is esp_lvgl_port's own default. Raise it for screens that draw
+        much anti-aliased text with software rotation.
+
 choice WAKE_WORD_TYPE
     prompt "Wake Word Implementation Type"
     default WAKE_WORD_DISABLED
