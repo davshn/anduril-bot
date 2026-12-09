@@ -40,7 +40,8 @@ if ($List) {
         if (-not (Test-Path $CalendarFile)) {
             throw "Calendar file not found: $CalendarFile"
         }
-        $calendars = @(Get-Content $CalendarFile -Raw -Encoding UTF8 | ConvertFrom-Json)
+        # Windows PowerShell 5.1 emits a JSON array as one object: unroll it into its items.
+        $calendars = @(Get-Content $CalendarFile -Raw -Encoding UTF8 | ConvertFrom-Json | ForEach-Object { $_ })
         if ($calendars.Count -lt 1 -or $calendars.Count -gt $MaxCalendars) {
             throw "The calendar file must hold 1 to $MaxCalendars calendars."
         }
