@@ -1,9 +1,11 @@
+import fcntl
 import json
 import os
 import re
 import threading
 import time
 import unicodedata
+from contextlib import contextmanager
 
 from config.logger import setup_logging
 from plugins_func.register import Action, ActionResponse, ToolType, register_function
@@ -22,6 +24,8 @@ MAX_RESULTS = 5
 MAX_LINES = 3
 MAX_LINE_CHARS = 200
 MAX_LISTED = 50
+LOCK_FILE = "anduril-notes.lock"
+LOCK_WAIT_SECONDS = 5
 NOTE_NAME = re.compile(r"\w[\w .,()'&-]{0,79}")
 NOT_SET_UP = "The owner's notes are not set up yet: tell the owner, and do not retry."
 _write_lock = threading.Lock()
@@ -194,6 +198,28 @@ def search(vault, folder, query):
     }
 
 
+class NotesBusy(Exception):
+    pass
+
+
+@contextmanager
+def vault_lock(vault):
+    descriptor = os.open(os.path.join(vault, ".git", LOCK_FILE), os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        deadline = time.monotonic() + LOCK_WAIT_SECONDS
+        while True:
+            try:
+                fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise NotesBusy() from None
+                time.sleep(0.05)
+        yield
+    finally:
+        os.close(descriptor)
+
+
 def append(vault, folder, note, text):
     text = " ".join((text or "").split())
     if not text or len(text) > MAX_TEXT_CHARS:
@@ -201,7 +227,6 @@ def append(vault, folder, note, text):
     match = find_note(note_files(vault, folder), note)
     if match:
         name, path = match
-        created = False
     else:
         name = unicodedata.normalize("NFC", (note or "").strip())
         if name.lower().endswith(".md"):
@@ -210,14 +235,12 @@ def append(vault, folder, note, text):
             return "Not saved: a note name has letters, numbers, spaces and simple punctuation, up to 80 characters."
         if os.path.lexists(folder) and folder_root(vault, folder) is None:
             return "Not saved: the notes folder is not a plain folder."
-        os.makedirs(folder, exist_ok=True)
         path = os.path.join(folder, name + ".md")
-        if os.path.lexists(path):
-            return "Not saved: that note is not a plain file."
-        created = True
     line = f"- {time.strftime('%Y-%m-%d')}: {text}\n"
-    with _write_lock:
+    with _write_lock, vault_lock(vault):
+        created = not os.path.lexists(path)
         if created:
+            os.makedirs(folder, exist_ok=True)
             content = f"# {name}\n\n{line}"
         else:
             if os.path.islink(path) or not os.path.isfile(path):
@@ -239,12 +262,20 @@ def append(vault, folder, note, text):
     return {"saved": True, "note": name}
 
 
+def read_failed(e):
+    logger.bind(tag=TAG).error(f"Notes not read: {type(e).__name__}")
+    return reply("The notes could not be read just now, maybe while they synced: try once more.")
+
+
 @register_function("notes_search", NOTES_SEARCH_FUNCTION_DESC, ToolType.SYSTEM_CTL)
 async def notes_search(conn, query=""):
     vault, folder = locations(conn)
     if not is_set_up(vault):
         return reply(NOT_SET_UP)
-    return reply(search(vault, folder, query or ""))
+    try:
+        return reply(search(vault, folder, query or ""))
+    except OSError as e:
+        return read_failed(e)
 
 
 @register_function("notes_read", NOTES_READ_FUNCTION_DESC, ToolType.SYSTEM_CTL)
@@ -252,12 +283,15 @@ async def notes_read(conn, note=None):
     vault, folder = locations(conn)
     if not is_set_up(vault):
         return reply(NOT_SET_UP)
-    files = note_files(vault, folder)
-    match = find_note(files, note)
-    if not match:
-        return reply({"found": False, "notes": [name for name, _ in files][:MAX_LISTED]})
-    name, path = match
-    return reply({"note": name, "text": shorten(read_note(path))})
+    try:
+        files = note_files(vault, folder)
+        match = find_note(files, note)
+        if not match:
+            return reply({"found": False, "notes": [name for name, _ in files][:MAX_LISTED]})
+        name, path = match
+        return reply({"note": name, "text": shorten(read_note(path))})
+    except OSError as e:
+        return read_failed(e)
 
 
 @register_function("notes_append", NOTES_APPEND_FUNCTION_DESC, ToolType.SYSTEM_CTL)
@@ -267,6 +301,8 @@ async def notes_append(conn, note=None, text=None):
         return reply(NOT_SET_UP)
     try:
         return reply(append(vault, folder, note, text))
+    except NotesBusy:
+        return reply("Not saved: the notes are busy syncing; try once more in a moment.")
     except OSError as e:
         logger.bind(tag=TAG).error(f"Note not saved: {type(e).__name__}")
         return reply("Not saved: the notes could not be written. Tell the owner.")

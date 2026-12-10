@@ -133,6 +133,47 @@ class NotesSyncTest(unittest.TestCase):
         self.assertIn("- 2026-12-10: Nueva.", self.remote_file(copies[0]))
         self.assertEqual(git("status", "--porcelain", cwd=self.notes), "")
 
+    def test_a_note_the_owner_deleted_stays_deleted_and_anduril_lines_go_to_a_copy(self):
+        self.owner_writes("Anduril/Robot.md", "# Robot\n\nlinea del dueño\n")
+        self.assertEqual(self.sync().returncode, 0)
+        self.owner_clone()
+        git("rm", "--quiet", "Anduril/Robot.md", cwd=self.owner)
+        git("commit", "--quiet", "-m", "owner deletes", cwd=self.owner)
+        git("push", "--quiet", "origin", "HEAD:main", cwd=self.owner)
+        self.anduril_writes("Anduril/Robot.md", "# Robot\n\nlinea del dueño\n- 2026-12-10: Nueva.\n")
+
+        result = self.sync()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("Anduril/Robot.md", self.remote_files())
+        copies = [name for name in self.remote_files() if "(conflicto Anduril " in name]
+        self.assertEqual(len(copies), 1)
+        self.assertIn("- 2026-12-10: Nueva.", self.remote_file(copies[0]))
+
+    def test_the_sync_waits_for_a_note_being_written_and_never_takes_it_half_done(self):
+        import fcntl
+
+        self.assertEqual(self.sync().returncode, 0)
+        self.anduril_writes("Anduril/Robot.md", "# Robot\n")
+        with open(self.notes / ".git" / "anduril-notes.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            result = self.sync(NOTES_LOCK_WAIT="1")
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("notes are busy", result.stderr)
+        self.assertEqual(git("--git-dir", str(self.remote), "branch", "--list"), "")
+        self.assertEqual(self.sync().returncode, 0)
+        self.assertEqual(self.remote_files(), ["Anduril/Robot.md"])
+
+    def test_a_deploy_key_path_that_is_a_folder_is_explained(self):
+        self.key.unlink()
+        self.key.mkdir()
+
+        result = self.sync()
+
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is a folder", result.stderr)
+
     def test_a_clash_in_one_note_leaves_anduril_other_notes_in_place(self):
         self.owner_writes("Anduril/Robot.md", "# Robot\n\nlinea del dueño\n")
         self.owner_writes("Anduril/Cocina.md", "# Cocina\n")
