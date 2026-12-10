@@ -12,6 +12,7 @@ selected_module:
   LLM: ClaudeLLM
   TTS: FishAudio
   Intent: function_call
+  Memory: NarsilProfile
 
 ASR:
   GroqASR:
@@ -37,10 +38,22 @@ Intent:
     functions:
       - search_youtube
       - play_song
+      - notes_search
+      - notes_read
+      - notes_append
 
 plugins:
   search_youtube:
     api_key: ""
+  notes:
+    path: notes
+    folder: Anduril
+
+Memory:
+  NarsilProfile:
+    type: mem_profile
+    # Characters of the owner's profile kept between conversations.
+    max_chars: 1500
 
 TTS:
   FishAudio:

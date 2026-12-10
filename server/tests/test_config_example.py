@@ -50,15 +50,25 @@ class ToolCallingTest(unittest.TestCase):
     def test_device_tools_reach_the_model_through_function_calling(self):
         self.assertRegex(read_config(), r"(?m)^  Intent: function_call$")
 
-    def test_only_the_youtube_plugins_are_extra_server_plugins(self):
+    def test_the_youtube_and_notes_plugins_are_the_extra_server_plugins(self):
         block = re.search(r"(?m)^Intent:\n  function_call:\n((?:    .*\n)+)", read_config())
         self.assertIsNotNone(block)
         self.assertIn("    type: function_call\n", block.group(1))
-        self.assertIn("    functions:\n      - search_youtube\n      - play_song\n", block.group(1))
-        self.assertEqual(re.findall(r"(?m)^      - (\S+)$", block.group(1)), ["search_youtube", "play_song"])
+        self.assertEqual(
+            re.findall(r"(?m)^      - (\S+)$", block.group(1)),
+            ["search_youtube", "play_song", "notes_search", "notes_read", "notes_append"],
+        )
+
+    def test_the_notes_live_in_one_folder_of_the_synced_vault(self):
+        self.assertRegex(read_config(), r"(?m)^  notes:\n    path: notes\n    folder: Anduril$")
 
     def test_youtube_key_is_empty_in_the_repository(self):
         self.assertRegex(read_config(), r'(?m)^plugins:\n  search_youtube:\n    api_key: ""$')
+
+    def test_the_owner_profile_is_the_memory_between_conversations(self):
+        text = read_config()
+        self.assertRegex(text, r"(?m)^  Memory: NarsilProfile$")
+        self.assertRegex(text, r"(?m)^Memory:\n  NarsilProfile:\n    type: mem_profile\n(?:    #.*\n)*    max_chars: 1500$")
 
     def test_claude_runs_without_thinking_so_the_history_can_change(self):
         self.assertRegex(read_config(), r"(?m)^    thinking: disabled$")

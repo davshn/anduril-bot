@@ -105,6 +105,25 @@ class PromptRulesTest(unittest.TestCase):
             with self.subTest(check=check):
                 self.assertIn(check, text)
 
+    def test_the_notes_are_searched_before_answering_about_a_project_and_fed_with_lasting_news(self):
+        text = read_dockerfile()
+        self.assertIn(
+            "| the projects and plans of the owner, or anything they asked you to remember → notes_search "
+            "(then notes_read for the whole note) before answering | \"recuerda que…\" or lasting news "
+            "about a project (a decision, a step done, what comes next) → notes_append |",
+            text,
+        )
+        self.assertIn(
+            "The <memory> section holds a short profile of the owner; the details of each project are "
+            "in the notes. Never say you do not know or do not remember a project of the owner "
+            "before calling notes_search.",
+            text,
+        )
+        self.assertIn("grep -q 'before answering | \"recuerda que…\"' narsil-prompt.txt", text)
+        self.assertIn("grep -q 'before calling notes_search' narsil-prompt.txt", text)
+        # The profile reaches Claude only through the template's memory section.
+        self.assertIn("grep -q '<memory>' narsil-prompt.txt", text)
+
 
 if __name__ == "__main__":
     unittest.main()
