@@ -1359,6 +1359,15 @@ menu "Narsil"
             network and control its power, volume, apps and inputs over the
             SSAP WebSocket protocol, with Wake-on-LAN to turn it on.
 
+    config NARSIL_WAKE_REPLY
+        bool "Answer the wake word with a stored reply in Anduril's voice"
+        default n
+        help
+            Play one of a few short recorded replies, such as "¿Sí?", as soon
+            as the wake word is heard, and start listening. The wake word is not
+            sent to the server, so the owner does not wait for the model and the
+            TTS to answer it. The replies live in main/narsil/sounds.
+
     config NARSIL_ALARMS
         bool "Alarms that run a spoken request at a time"
         default n
@@ -1386,6 +1395,24 @@ menu "Narsil"
             bool "36 dB"
         config NARSIL_BELLY_MIC_GAIN_37_5
             bool "37.5 dB"
+    endchoice
+
+    choice NARSIL_BELLY_SPEAKER_BOOST
+        prompt "Belly speaker boost"
+        depends on BOARD_TYPE_WAVESHARE_ESP32_P4_WIFI6_TOUCH_LCD_4_3
+        default NARSIL_BELLY_SPEAKER_BOOST_0
+        help
+            Extra digital gain of the ES8311 DAC at every volume, on top of the
+            board's stock setting. Loud peaks of the voice clip above it, so
+            raise it one step at a time and listen.
+        config NARSIL_BELLY_SPEAKER_BOOST_0
+            bool "0 dB (stock)"
+        config NARSIL_BELLY_SPEAKER_BOOST_6
+            bool "6 dB"
+        config NARSIL_BELLY_SPEAKER_BOOST_9
+            bool "9 dB"
+        config NARSIL_BELLY_SPEAKER_BOOST_12
+            bool "12 dB"
     endchoice
 
     config NARSIL_MIC_LEVEL_LOG

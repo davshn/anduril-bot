@@ -18,6 +18,18 @@
 #define AUDIO_INPUT_GAIN 30.0f
 #endif
 
+// esp_codec_dev adds 20*log10(pa_voltage / 3.3) dB to the ES8311 DAC, so each step
+// is the stock 5.0 V raised by the chosen boost.
+#if CONFIG_NARSIL_BELLY_SPEAKER_BOOST_12
+#define AUDIO_CODEC_PA_VOLTAGE 19.9f
+#elif CONFIG_NARSIL_BELLY_SPEAKER_BOOST_9
+#define AUDIO_CODEC_PA_VOLTAGE 14.1f
+#elif CONFIG_NARSIL_BELLY_SPEAKER_BOOST_6
+#define AUDIO_CODEC_PA_VOLTAGE 10.0f
+#else
+#define AUDIO_CODEC_PA_VOLTAGE 5.0f
+#endif
+
 #define AUDIO_I2S_GPIO_MCLK GPIO_NUM_13
 #define AUDIO_I2S_GPIO_WS GPIO_NUM_10
 #define AUDIO_I2S_GPIO_BCLK GPIO_NUM_12

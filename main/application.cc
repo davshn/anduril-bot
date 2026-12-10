@@ -11,6 +11,9 @@
 #include "system_info.h"
 #include "text_glyph_payload.h"
 #include "websocket_protocol.h"
+#if CONFIG_NARSIL_WAKE_REPLY
+#include "narsil/wake_reply.h"
+#endif
 
 #include <driver/gpio.h>
 #include <esp_log.h>
@@ -982,7 +985,9 @@ void Application::HandleWakeWordDetectedEvent() {
 
 void Application::BeginWakeWordInvoke(const std::string& wake_word) {
     // Must run in the main task with the device in idle state
+#if CONFIG_SEND_WAKE_WORD_DATA && !CONFIG_NARSIL_WAKE_REPLY
     audio_service_.EncodeWakeWord();
+#endif
 
     // Always pass through the connecting state, even if the audio channel is
     // already opened. ContinueWakeWordInvoke() rejects any other state, so
@@ -993,6 +998,12 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
         audio_service_.EnableWakeWordDetection(true);
         return;
     }
+
+#if CONFIG_NARSIL_WAKE_REPLY
+    audio_service_.PlaySound(WakeReplySound());
+    // Opening the audio channel can take a second: answer first, then listen once it is done.
+    wake_reply_pending_ = true;
+#endif
 
     if (!protocol_->IsAudioChannelOpened()) {
         // Schedule to let the state change be processed first (UI update),
@@ -1025,7 +1036,7 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
     }
 
     ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());
-#if CONFIG_SEND_WAKE_WORD_DATA
+#if CONFIG_SEND_WAKE_WORD_DATA && !CONFIG_NARSIL_WAKE_REPLY
     // Encode and send the wake word data to the server
     while (auto packet = audio_service_.PopWakeWordPacket()) {
         protocol_->SendAudio(std::move(packet));
@@ -1036,7 +1047,9 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
 #else
     // Set flag to play popup sound after state changes to listening
     // (PlaySound here would be cleared by ResetDecoder in EnableVoiceProcessing)
+#if !CONFIG_NARSIL_WAKE_REPLY
     play_popup_on_listening_ = true;
+#endif
     SetListeningMode(GetDefaultListeningMode());
 #endif
 }
@@ -1056,6 +1069,7 @@ void Application::HandleStateChangedEvent() {
     switch (new_state) {
         case kDeviceStateUnknown:
         case kDeviceStateIdle:
+            wake_reply_pending_ = false;
             // Keep a just-raised network error visible. SetDeviceState(idle)
             // queues STATE_CHANGED after Alert(), and the idle handler would
             // otherwise wipe the status, emotion, and chat message.
@@ -1083,7 +1097,9 @@ void Application::HandleStateChangedEvent() {
                 // voice processing. This prevents audio truncation when STOP arrives
                 // late due to network jitter. Instead of blocking the main loop here,
                 // defer the start until MAIN_EVENT_PLAYBACK_DRAINED arrives.
-                if (listening_mode_ == kListeningModeAutoStop && !audio_service_.IsPlaybackIdle()) {
+                // A stored wake reply still playing must finish too, or ResetDecoder cuts it.
+                if ((listening_mode_ == kListeningModeAutoStop || wake_reply_pending_) &&
+                    !audio_service_.IsPlaybackIdle()) {
                     pending_listening_start_ = true;
                 } else {
                     StartListeningAudio();
@@ -1191,6 +1207,7 @@ void Application::StartListeningAudio() {
     if (GetDeviceState() != kDeviceStateListening) {
         return;
     }
+    wake_reply_pending_ = false;
 
     // Send the start listening command
     protocol_->SendStartListening(listening_mode_);

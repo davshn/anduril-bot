@@ -53,7 +53,7 @@ Anduril is two boards joined by three wires. The **belly** does everything that 
 
 ### What she does today
 
-- **She talks.** Say the wake word, "Hi ESP", and ask her anything in Spanish. On your own server, Claude answers and an Edge voice (`es-MX-DaliaNeural`) says it.
+- **She talks.** Say the wake word, "Hi ESP", and ask her anything in Spanish. She answers the wake word at once with a short "¿Sí?" in her own voice, stored on the belly: see [Her answer to the wake word](#her-answer-to-the-wake-word). On your own server, Claude answers and an Edge voice (`es-MX-DaliaNeural`) says it.
 - **She has a face.** Under the cube, Anduril floats gently up and down, blinks every few seconds (every third blink is a double one), and the gems on her hood pulse with amber light.
 - **Her face follows her body.** She makes the same face the belly shows: happy, sad, angry, surprised, thinking, loving, sleepy or calm. A blue dot shows above her while she listens and a green one while she speaks. When the belly goes quiet, the head dims to 20 % and keeps animating; it lights up again as soon as the belly is back.
 - **She runs the room light.** "Apaga la luz", "pon la luz roja", "baja el brillo": the belly tells the head, and the head sends the command to your Bluetooth bulbs. See [Room light](#room-light).
@@ -728,6 +728,24 @@ Custom wake word detected: command_id=1, string=anduril, prob=0.412345
 
 - Hi ESP: `& $esptool --port COM5 write-flash 0x1000000 build/anduril/hiesp.bin` (`0x800000` on the `p4x` variant).
 - OTA URL: erase the settings partition again (step 1) and, in the Wi-Fi page, set your voice server's OTA URL. A blank field means the default server, xiaozhi.me.
+
+### Her answer to the wake word
+
+When the belly hears the wake word, it answers by itself with one of three short replies recorded in Anduril's voice, picked at random: "¿Sí?", "Dime." or "Sssí, aquí estoy." It plays the reply at once, while it connects to the server, and starts listening when both are done. The wake word does not go to the server, so you do not wait for Claude and Fish Audio to answer it. A wake word said while she speaks or listens gets the usual short beep instead: the microphone is already open then, and a spoken reply would reach the recognizer, which once heard it as "Adiós" and ended the conversation.
+
+The replies are Ogg Opus files in `main/narsil/sounds/` (16 kHz, mono), built into the firmware by `CONFIG_NARSIL_WAKE_REPLY`, which both belly variants turn on. Without it the belly sends the wake word to the server, as upstream Xiaozhi does. To change a reply, generate it with the same Fish Audio voice as the server (`reference_id` in its `data/.config.yaml`), trim the silence, convert it, keep the file name and rebuild:
+
+```sh
+ffmpeg -i reply.wav -af "silenceremove=start_periods=1:start_threshold=-50dB,areverse,silenceremove=start_periods=1:start_threshold=-50dB,areverse,apad=pad_dur=0.08" -ac 1 -ar 16000 -c:a libopus -b:a 24k -frame_duration 60 -application voip -map_metadata -1 main/narsil/sounds/wake_si.ogg
+```
+
+A reply must stay under 1.5 seconds: `scripts/tests/test_narsil_wake_reply.py` checks each file.
+
+### Speaker volume
+
+"Pon el volumen al máximo" sets the belly's volume to 100, which it keeps across restarts; the log prints `Audio codec started, output volume N` at boot. The volume scale runs from −50 dB at 0 to 0 dB at 100, so the stock 70 is 15 dB below the top.
+
+The small speaker was still quiet at 100, so both belly variants also set `CONFIG_NARSIL_BELLY_SPEAKER_BOOST_12`: 12 dB of extra digital gain in the ES8311 DAC at every volume, the most the option offers. The loudest peaks of the voice clip above it. The menu also offers 6 and 9 dB, quieter and cleaner; `CONFIG_NARSIL_BELLY_SPEAKER_BOOST_0` goes back to the board's stock gain.
 
 ## Syncing with Xiaozhi
 

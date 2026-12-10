@@ -541,6 +541,8 @@ public:
             AUDIO_INPUT_REFERENCE
             , AUDIO_INPUT_GAIN
             , 2      // Playback reference channel: physical MIC3 (0:MIC1, 1:MIC2, 2:MIC3, 3:MIC4), default 0.0f gain
+            , 0.0f
+            , AUDIO_CODEC_PA_VOLTAGE
         );
         return &audio_codec;
     }
