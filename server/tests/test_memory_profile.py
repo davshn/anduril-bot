@@ -1,0 +1,184 @@
+import asyncio
+import importlib.util
+import json
+import os
+import stat
+import sys
+import tempfile
+import types
+import unittest
+from pathlib import Path
+
+PROVIDER = Path(__file__).resolve().parents[1] / "providers" / "memory" / "mem_profile.py"
+SECRET_FACT = "mi perro se llama Bruno"
+
+
+class FakeLogger:
+    def __init__(self):
+        self.records = []
+
+    def bind(self, **_):
+        return self
+
+    def __getattr__(self, level):
+        return lambda message: self.records.append((level, message))
+
+
+class MemoryProviderBase:
+    def __init__(self, config):
+        self.config = config
+        self.role_id = None
+
+    def init_memory(self, role_id, llm, **kwargs):
+        self.role_id = role_id
+        self.llm = llm
+
+
+class Message:
+    def __init__(self, role, content):
+        self.role = role
+        self.content = content
+
+
+class FakeLLM:
+    def __init__(self, answer="- Le gusta el café sin azúcar.", error=None):
+        self.answer = answer
+        self.error = error
+        self.calls = []
+
+    def response_no_stream(self, system_prompt, user_prompt, **kwargs):
+        self.calls.append((system_prompt, user_prompt))
+        if self.error:
+            raise self.error
+        return self.answer
+
+
+LOGGER = FakeLogger()
+PROJECT_DIR = tempfile.mkdtemp()
+
+
+def load_provider():
+    logger_module = types.ModuleType("config.logger")
+    logger_module.setup_logging = lambda: LOGGER
+    loader_module = types.ModuleType("config.config_loader")
+    loader_module.get_project_dir = lambda: PROJECT_DIR + os.sep
+    base_module = types.ModuleType("core.providers.memory.base")
+    base_module.MemoryProviderBase = MemoryProviderBase
+    for name in ("config", "core", "core.providers", "core.providers.memory"):
+        sys.modules.setdefault(name, types.ModuleType(name))
+    sys.modules["config.logger"] = logger_module
+    sys.modules["config.config_loader"] = loader_module
+    sys.modules["core.providers.memory.base"] = base_module
+    spec = importlib.util.spec_from_file_location("mem_profile_provider", PROVIDER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+provider_module = load_provider()
+MEMORY_FILE = Path(PROJECT_DIR) / "data" / ".narsil-memory.json"
+
+
+def conversation():
+    return [
+        Message("system", "Eres Andúril. <memory>\n</memory>"),
+        Message("user", json.dumps({"speaker": "x", "content": f"Recuerda que {SECRET_FACT}"})),
+        Message("assistant", "Lo recordaré."),
+        Message("tool", '{"result": "ok"}'),
+    ]
+
+
+def new_provider(llm, device="aa:bb:cc:dd:ee:ff", config=None):
+    provider = provider_module.MemoryProvider(config or {"type": "mem_profile"}, None)
+    provider.init_memory(role_id=device, llm=llm, summary_memory=None, save_to_file=True)
+    return provider
+
+
+def save(provider, msgs=None):
+    return asyncio.run(provider.save_memory(conversation() if msgs is None else msgs, "session-1"))
+
+
+class ProfileMemoryTest(unittest.TestCase):
+    def setUp(self):
+        LOGGER.records.clear()
+        if MEMORY_FILE.exists():
+            MEMORY_FILE.unlink()
+
+    def test_the_profile_is_updated_from_the_conversation_and_the_current_profile(self):
+        MEMORY_FILE.parent.mkdir(exist_ok=True)
+        MEMORY_FILE.write_text(json.dumps({"aa:bb:cc:dd:ee:ff": "- Vive en Bogotá."}), encoding="utf-8")
+        llm = FakeLLM()
+        provider = new_provider(llm)
+
+        result = save(provider)
+
+        self.assertEqual(result, "- Le gusta el café sin azúcar.")
+        system_prompt, request = llm.calls[0]
+        self.assertIn("español", system_prompt)
+        self.assertIn("1500", system_prompt)
+        self.assertIn("sin cambios", system_prompt)
+        self.assertIn("- Vive en Bogotá.", request)
+        self.assertIn(f"Dueño: Recuerda que {SECRET_FACT}", request)
+        self.assertIn("Andúril: Lo recordaré.", request)
+        self.assertNotIn("Eres Andúril", request)
+        self.assertNotIn('"result"', request)
+
+    def test_the_profile_is_stored_per_device_and_read_back_in_the_next_conversation(self):
+        save(new_provider(FakeLLM("- Prefiere respuestas cortas.")))
+        save(new_provider(FakeLLM("- Otro dispositivo."), device="11:22:33:44:55:66"))
+
+        provider = new_provider(FakeLLM())
+
+        self.assertEqual(asyncio.run(provider.query_memory("hola")), "- Prefiere respuestas cortas.")
+        stored = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(stored["11:22:33:44:55:66"], "- Otro dispositivo.")
+        self.assertEqual(stat.S_IMODE(MEMORY_FILE.stat().st_mode), 0o600)
+
+    def test_a_conversation_without_the_owner_speaking_calls_no_model(self):
+        llm = FakeLLM()
+        provider = new_provider(llm)
+
+        save(provider, [Message("system", "x"), Message("assistant", "¿Sí?")])
+
+        self.assertEqual(llm.calls, [])
+        self.assertFalse(MEMORY_FILE.exists())
+
+    def test_a_model_error_keeps_the_old_profile_and_logs_no_content(self):
+        save(new_provider(FakeLLM("- Vive en Bogotá.")))
+        provider = new_provider(FakeLLM(error=RuntimeError("overloaded")))
+
+        result = save(provider)
+
+        self.assertEqual(result, "- Vive en Bogotá.")
+        stored = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(stored["aa:bb:cc:dd:ee:ff"], "- Vive en Bogotá.")
+        self.assertTrue(any(level == "error" for level, _ in LOGGER.records))
+
+    def test_an_empty_answer_keeps_the_old_profile(self):
+        save(new_provider(FakeLLM("- Vive en Bogotá.")))
+
+        result = save(new_provider(FakeLLM("  ")))
+
+        self.assertEqual(result, "- Vive en Bogotá.")
+
+    def test_a_long_answer_is_cut_at_a_line_and_code_fences_are_removed(self):
+        lines = [f"- Dato número {n} sobre el dueño." for n in range(20)]
+        provider = new_provider(FakeLLM("```\n" + "\n".join(lines) + "\n```"), config={"type": "mem_profile", "max_chars": 120})
+
+        result = save(provider)
+
+        self.assertLessEqual(len(result), 120)
+        self.assertTrue(result.startswith("- Dato número 0"))
+        self.assertNotIn("`", result)
+        self.assertTrue(result.endswith("dueño."))
+
+    def test_the_log_never_holds_the_conversation_or_the_profile(self):
+        save(new_provider(FakeLLM(f"- {SECRET_FACT}.")))
+
+        logged = " ".join(message for _, message in LOGGER.records)
+        self.assertNotIn("Bruno", logged)
+        self.assertIn("characters", logged)
+
+
+if __name__ == "__main__":
+    unittest.main()
