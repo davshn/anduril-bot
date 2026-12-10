@@ -133,6 +133,24 @@ class NotesSyncTest(unittest.TestCase):
         self.assertIn("- 2026-12-10: Nueva.", self.remote_file(copies[0]))
         self.assertEqual(git("status", "--porcelain", cwd=self.notes), "")
 
+    def test_a_clash_in_one_note_leaves_anduril_other_notes_in_place(self):
+        self.owner_writes("Anduril/Robot.md", "# Robot\n\nlinea del dueño\n")
+        self.owner_writes("Anduril/Cocina.md", "# Cocina\n")
+        self.assertEqual(self.sync().returncode, 0)
+        self.owner_writes("Anduril/Robot.md", "# Robot\n\nlinea cambiada por el dueño\n")
+        self.anduril_writes("Anduril/Robot.md", "# Robot\n\nlinea del dueño\n- 2026-12-10: Nueva.\n")
+        self.anduril_writes("Anduril/Cocina.md", "# Cocina\n- 2026-12-10: Arepas.\n")
+        self.anduril_writes("Anduril/Viajes.md", "# Viajes\n")
+
+        result = self.sync()
+
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(self.remote_file("Anduril/Cocina.md"), "# Cocina\n- 2026-12-10: Arepas.\n")
+        self.assertEqual(self.remote_file("Anduril/Viajes.md"), "# Viajes\n")
+        copies = [name for name in self.remote_files() if "(conflicto Anduril " in name]
+        self.assertEqual(len(copies), 1)
+        self.assertTrue(copies[0].startswith("Anduril/Robot ("))
+
 
 class NotesSyncImageTest(unittest.TestCase):
     def test_github_host_keys_are_pinned(self):

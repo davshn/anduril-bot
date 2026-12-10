@@ -86,7 +86,7 @@ class MemoryProvider(MemoryProviderBase):
 
     def init_memory(self, role_id, llm, summary_memory=None, save_to_file=True, **kwargs):
         super().init_memory(role_id, llm, **kwargs)
-        profile = self._load().get(role_id, "")
+        profile = (self._load() or {}).get(role_id, "")
         self.profile = profile if isinstance(profile, str) else ""
 
     def _load(self):
@@ -97,12 +97,14 @@ class MemoryProvider(MemoryProviderBase):
             return {}
         except (OSError, ValueError) as e:
             logger.bind(tag=TAG).error(f"Profile memory unreadable: {type(e).__name__}")
-            return {}
-        return data if isinstance(data, dict) else {}
+            return None
+        return data if isinstance(data, dict) else None
 
     def _store(self, profile):
         with _file_lock:
             data = self._load()
+            if data is None:
+                raise ValueError("the memory file is unreadable; it is left as it is")
             data[self.role_id] = profile
             folder = os.path.dirname(self.memory_path)
             os.makedirs(folder, exist_ok=True)

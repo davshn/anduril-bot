@@ -148,6 +148,12 @@ class AppendTest(NotesTest):
         self.assertRegex(lines[1], DATED_LINE)
         self.assertEqual(len(lines), 2)
 
+    def test_a_new_note_named_with_its_extension_gets_it_once(self):
+        result = json.loads(self.call("notes_append", note="Viajes.md", text="Ir a Cartagena."))
+
+        self.assertEqual(result["note"], "Viajes")
+        self.assertEqual(self.all_files(), ["Anduril/Viajes.md"])
+
     def test_unsafe_names_and_bad_text_write_nothing(self):
         for note, text in (
             ("../fuera", "x"),

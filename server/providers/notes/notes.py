@@ -204,6 +204,8 @@ def append(vault, folder, note, text):
         created = False
     else:
         name = unicodedata.normalize("NFC", (note or "").strip())
+        if name.lower().endswith(".md"):
+            name = name[:-3].rstrip()
         if not NOTE_NAME.fullmatch(name) or name.endswith("."):
             return "Not saved: a note name has letters, numbers, spaces and simple punctuation, up to 80 characters."
         if os.path.lexists(folder) and folder_root(vault, folder) is None:

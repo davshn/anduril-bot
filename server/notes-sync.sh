@@ -55,6 +55,7 @@ keep_conflict_copies() {
     stamp=$(date '+%Y-%m-%d %H%M')
     saved=$(mktemp -d)
     commit_local "notes: Anduril's notes" || return 1
+    base=""
     if base=$(git merge-base HEAD "origin/$branch"); then
         git diff --name-only --diff-filter=AM "$base" HEAD >"$saved/list" || return 1
     else
@@ -68,15 +69,24 @@ keep_conflict_copies() {
         fi
         git show "HEAD:$file" >"$saved/$n" || return 1
         printf '%s\n' "$file" >"$saved/$n.name"
+        # A note the owner did not touch keeps Anduril's version in place.
+        if ! git cat-file -e "origin/$branch:$file" 2>/dev/null ||
+            { [ -n "$base" ] && git diff --quiet "$base" "origin/$branch" -- "$file"; }; then
+            : >"$saved/$n.own"
+        fi
     done <"$saved/list"
     git reset --quiet --hard "origin/$branch" || return 1
     for name_file in "$saved"/*.name; do
         [ -e "$name_file" ] || continue
         file=$(cat "$name_file")
-        copy="${file%.md} (conflicto Anduril $stamp).md"
-        mkdir -p "$(dirname "$copy")"
-        cp "${name_file%.name}" "$copy"
-        log "kept Anduril's version of a note that the owner also changed, as a conflict copy"
+        if [ -e "${name_file%.name}.own" ]; then
+            target=$file
+        else
+            target="${file%.md} (conflicto Anduril $stamp).md"
+            log "kept Anduril's version of a note that the owner also changed, as a conflict copy"
+        fi
+        mkdir -p "$(dirname "$target")"
+        cp "${name_file%.name}" "$target"
     done
     rm -rf "$saved"
     commit_local "notes: keep Anduril's lines that clashed with the owner's"

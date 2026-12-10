@@ -143,6 +143,16 @@ class ProfileMemoryTest(unittest.TestCase):
         self.assertEqual(llm.calls, [])
         self.assertFalse(MEMORY_FILE.exists())
 
+    def test_an_unreadable_memory_file_is_never_overwritten(self):
+        MEMORY_FILE.parent.mkdir(exist_ok=True)
+        MEMORY_FILE.write_text('{"otro": "- Perfil de otro dispositivo"', encoding="utf-8")
+
+        result = save(new_provider(FakeLLM("- Nuevo.")))
+
+        self.assertEqual(result, "")
+        self.assertEqual(MEMORY_FILE.read_text(encoding="utf-8"), '{"otro": "- Perfil de otro dispositivo"')
+        self.assertTrue(any(level == "error" for level, _ in LOGGER.records))
+
     def test_a_model_error_keeps_the_old_profile_and_logs_no_content(self):
         save(new_provider(FakeLLM("- Vive en Bogotá.")))
         provider = new_provider(FakeLLM(error=RuntimeError("overloaded")))
