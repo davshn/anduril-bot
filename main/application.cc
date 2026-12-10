@@ -11,6 +11,9 @@
 #include "system_info.h"
 #include "text_glyph_payload.h"
 #include "websocket_protocol.h"
+#if CONFIG_NARSIL_WAKE_REPLY
+#include "narsil/wake_reply.h"
+#endif
 
 #include <driver/gpio.h>
 #include <esp_log.h>
@@ -25,6 +28,15 @@
 namespace {
 // Upstream answers initialize, waits a second, then reads the tools page by page.
 constexpr int64_t kToolsListWaitUs = 8 * 1000 * 1000;
+
+// What the device plays when the wake word starts listening.
+std::string_view WakeSound() {
+#if CONFIG_NARSIL_WAKE_REPLY
+    return WakeReplySound();
+#else
+    return Lang::Sounds::OGG_POPUP;
+#endif
+}
 }  // namespace
 
 Application::Application() : notify_player_(audio_service_) {
@@ -966,7 +978,7 @@ void Application::HandleWakeWordDetectedEvent() {
         if (state == kDeviceStateListening) {
             protocol_->SendStartListening(GetDefaultListeningMode());
             audio_service_.ResetDecoder();
-            audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+            audio_service_.PlaySound(WakeSound());
             // Re-enable wake word detection as it was stopped by the detection itself
             audio_service_.EnableWakeWordDetection(true);
         } else {
@@ -982,7 +994,9 @@ void Application::HandleWakeWordDetectedEvent() {
 
 void Application::BeginWakeWordInvoke(const std::string& wake_word) {
     // Must run in the main task with the device in idle state
+#if CONFIG_SEND_WAKE_WORD_DATA && !CONFIG_NARSIL_WAKE_REPLY
     audio_service_.EncodeWakeWord();
+#endif
 
     // Always pass through the connecting state, even if the audio channel is
     // already opened. ContinueWakeWordInvoke() rejects any other state, so
@@ -993,6 +1007,12 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
         audio_service_.EnableWakeWordDetection(true);
         return;
     }
+
+#if CONFIG_NARSIL_WAKE_REPLY
+    audio_service_.PlaySound(WakeSound());
+    // Opening the audio channel can take a second: answer first, then listen once it is done.
+    wake_reply_pending_ = true;
+#endif
 
     if (!protocol_->IsAudioChannelOpened()) {
         // Schedule to let the state change be processed first (UI update),
@@ -1025,7 +1045,7 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
     }
 
     ESP_LOGI(TAG, "Wake word detected: %s", wake_word.c_str());
-#if CONFIG_SEND_WAKE_WORD_DATA
+#if CONFIG_SEND_WAKE_WORD_DATA && !CONFIG_NARSIL_WAKE_REPLY
     // Encode and send the wake word data to the server
     while (auto packet = audio_service_.PopWakeWordPacket()) {
         protocol_->SendAudio(std::move(packet));
@@ -1036,7 +1056,9 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
 #else
     // Set flag to play popup sound after state changes to listening
     // (PlaySound here would be cleared by ResetDecoder in EnableVoiceProcessing)
+#if !CONFIG_NARSIL_WAKE_REPLY
     play_popup_on_listening_ = true;
+#endif
     SetListeningMode(GetDefaultListeningMode());
 #endif
 }
@@ -1083,7 +1105,9 @@ void Application::HandleStateChangedEvent() {
                 // voice processing. This prevents audio truncation when STOP arrives
                 // late due to network jitter. Instead of blocking the main loop here,
                 // defer the start until MAIN_EVENT_PLAYBACK_DRAINED arrives.
-                if (listening_mode_ == kListeningModeAutoStop && !audio_service_.IsPlaybackIdle()) {
+                // A stored wake reply still playing must finish too, or ResetDecoder cuts it.
+                if ((listening_mode_ == kListeningModeAutoStop || wake_reply_pending_) &&
+                    !audio_service_.IsPlaybackIdle()) {
                     pending_listening_start_ = true;
                 } else {
                     StartListeningAudio();
@@ -1191,6 +1215,7 @@ void Application::StartListeningAudio() {
     if (GetDeviceState() != kDeviceStateListening) {
         return;
     }
+    wake_reply_pending_ = false;
 
     // Send the start listening command
     protocol_->SendStartListening(listening_mode_);
@@ -1201,7 +1226,7 @@ void Application::StartListeningAudio() {
     // Play popup sound after ResetDecoder (in EnableVoiceProcessing) has been called
     if (play_popup_on_listening_) {
         play_popup_on_listening_ = false;
-        audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+        audio_service_.PlaySound(WakeSound());
     }
 }
 
