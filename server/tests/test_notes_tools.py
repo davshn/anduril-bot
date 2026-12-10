@@ -95,7 +95,8 @@ class NotesTest(unittest.TestCase):
         return path
 
     def all_files(self):
-        return sorted(p.relative_to(self.vault).as_posix() for p in self.vault.rglob("*") if p.is_file())
+        files = (p.relative_to(self.vault).as_posix() for p in self.vault.rglob("*") if p.is_file())
+        return sorted(name for name in files if not name.startswith(".git/"))
 
 
 class RegistrationTest(unittest.TestCase):
@@ -184,6 +185,40 @@ class AppendTest(NotesTest):
         logged = " ".join(message for _, message in LOGGER.records)
         self.assertNotIn("médico", logged)
         self.assertNotIn("Salud", logged)
+
+
+class SharedWithSyncTest(NotesTest):
+    def test_a_note_is_not_written_while_the_sync_holds_the_notes(self):
+        import fcntl
+
+        path = self.write_note("Robot.md", "# Robot\n")
+        with open(self.vault / ".git" / "anduril-notes.lock", "w") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            waited = plugin.LOCK_WAIT_SECONDS
+            plugin.LOCK_WAIT_SECONDS = 0.2
+            try:
+                result = self.call("notes_append", note="Robot", text="Nueva.")
+            finally:
+                plugin.LOCK_WAIT_SECONDS = waited
+
+        self.assertNotIn('"saved": true', result)
+        self.assertIn("busy", result)
+        self.assertEqual(path.read_text(encoding="utf-8"), "# Robot\n")
+
+    def test_a_note_that_vanishes_during_a_sync_gives_a_clear_answer(self):
+        self.write_note("Robot.md", "# Robot\n")
+        original = plugin.read_note
+
+        def vanished(path):
+            raise FileNotFoundError(path)
+
+        plugin.read_note = vanished
+        try:
+            for name, kwargs in (("notes_read", {"note": "Robot"}), ("notes_search", {"query": "robot"})):
+                with self.subTest(name=name):
+                    self.assertIn("could not be read", self.call(name, **kwargs))
+        finally:
+            plugin.read_note = original
 
 
 class LinkTest(NotesTest):
