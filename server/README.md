@@ -33,6 +33,8 @@ If the path secret leaks, change it in `server.env` and in `server.websocket`, r
 | Anduril's answers, as text          | Fish Audio (`api.fish.audio`) |
 | The words of a YouTube search       | Google (`www.googleapis.com`), only with a YouTube key |
 | The artist and title of a song you ask for | LRCLIB (`lrclib.net`), for its lyrics |
+| Your profile, and the notes she searches or reads | Anthropic (`api.anthropic.com`), in the prompt and the tools' answers |
+| The notes folder, both ways | Your private GitHub repository, only with the [notes](#memory) set up |
 
 The audio between the belly and the VM now crosses the internet, inside TLS.
 
@@ -273,6 +275,41 @@ docker compose logs xiaozhi-esp32-server 2>&1 | grep -E "Claude calls self_alarm
 
 `Claude calls self_alarm_set` is an alarm being set; `大模型收到用户消息: Alarma: …` ("the model received the user's message") is one ringing.
 
+### Memory
+
+A conversation ends when you say goodbye, after 45 seconds of silence or after a command, and the server forgets it. Two memories carry what matters to the next one:
+
+- **A short profile of you.** When a conversation closes, Claude rewrites a profile of at most 1,500 characters, in Spanish: who you are, your preferences, one line per active project, what is pending. It skips commands already carried out and never keeps passwords or card numbers. The next conversation reads it in the prompt's `<memory>` section. It lives on the VM only, in `data/.narsil-memory.json` (mode 600), one entry per device; delete that file to make her forget. This is the `mem_profile` provider (`providers/memory/mem_profile.py`), a Spanish rewrite of the image's `mem_local_short`. It costs one more Claude call per conversation.
+- **Your notes, in Obsidian.** Anduril keeps one note per project or topic in the `Anduril` folder of an [Obsidian](https://obsidian.md) vault that is also a private GitHub repository. She calls `notes_search` and `notes_read` before answering about one of your projects, and `notes_append` when you say "recuerda que…" or tell her lasting news about a project. `notes_append` only adds a dated line, `- 2026-12-10: …`, or creates the note; it never changes or deletes what is written, so you can edit those notes freely. She sees only `.md` files inside that folder: she skips hidden folders such as `.obsidian` and never follows a link out of it. A line holds up to 500 characters, a note up to 200 KB, and she reads the start and the newest lines of a long note. Each search or read adds about a second before she answers.
+
+The notes reach the VM through `notes-sync` (`notes-sync.sh`), a small container of its own that runs only with the `notes` Compose profile. Every 2 minutes it commits what Anduril wrote, rebases it on your changes from GitHub and pushes. If Git cannot merge your changes and hers, every note you both changed keeps your version and hers is saved next to it as `<note> (conflicto Anduril <date> <time>).md`; her other notes stay as she left them. It reaches GitHub with a deploy key that opens only that repository and that the voice server never sees, and it trusts only GitHub's published host keys (`notes-sync.known_hosts`). Without the repository, the notes tools answer that the notes are not set up, and the profile still works.
+
+To set it up:
+
+1. **Create the repository.** On GitHub, create an empty private repository, here `anduril-notes`.
+2. **Make it your vault.** Install Obsidian, which is free, and Git for Windows. Clone the repository, for example into `Documents\anduril-notes`, and in Obsidian choose **Open folder as vault**. In **Settings → Community plugins**, turn them on, then browse for **Git**, install and enable it. In its settings, turn on automatic commit-and-sync every few minutes and pull on startup, so your edits reach GitHub and hers reach you.
+3. **Give the VM a deploy key.** On the VM:
+
+   ```sh
+   cd ~/anduril-bot/server
+   ssh-keygen -t ed25519 -N "" -C anduril-notes -f notes-key
+   chmod 600 notes-key
+   cat notes-key.pub
+   ```
+
+   In the repository's **Settings → Deploy keys**, add that public key and tick **Allow write access**. `notes-key` is a secret: it stays on the VM and is never committed (`.gitignore`).
+4. **Point Compose at it.** In `~/anduril-bot/server`, create `.env` with your repository's SSH address and the profile, then an empty `notes` folder:
+
+   ```sh
+   printf 'NOTES_REPO=git@github.com:<you>/anduril-notes.git\nCOMPOSE_PROFILES=notes\n' > .env
+   mkdir -p notes
+   ```
+
+5. **Copy the settings.** Into `data/.config.yaml`, copy from `config.example.yaml`: `Memory: NarsilProfile` under `selected_module`, the `Memory` block, `notes` under `plugins`, and `notes_search`, `notes_read` and `notes_append` under `Intent.function_call.functions`.
+6. **Start it.** `docker compose up -d --build`. `docker compose logs notes-sync` says `cloned the notes repository`, and `docker compose logs xiaozhi-esp32-server | grep -F "Profile memory saved"` shows the profile's size after a conversation, never its text.
+
+Then try "Andúril, recuerda que mi robot usa un ESP32-P4": a few minutes later Obsidian shows the line in a note in the `Anduril` folder.
+
 ### The time Claude sees
 
 Two clocks come from the VM, and both must be in your time zone:
@@ -311,7 +348,7 @@ The server starts without real keys; only a conversation needs them. `docker com
 
 ## Host tests
 
-The Claude, Groq and Fish Audio providers' request logic, including Claude's tool calls, the YouTube search (its request, recorded-format answers and errors), and the exit phrases, silence timeout and tool settings in `config.example.yaml`, have unit tests that need no SDK, no server image and no key:
+The Claude, Groq and Fish Audio providers' request logic, including Claude's tool calls, the YouTube search (its request, recorded-format answers and errors), the owner's profile and notes tools, the notes sync (against local Git repositories, where Git and a POSIX shell exist), and the exit phrases, silence timeout and tool settings in `config.example.yaml`, have unit tests that need no SDK, no server image and no key:
 
 ```sh
 python -m unittest discover -s server/tests -v

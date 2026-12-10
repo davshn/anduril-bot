@@ -1,0 +1,145 @@
+import json
+import os
+import tempfile
+import threading
+import time
+
+from config.config_loader import get_project_dir
+from config.logger import setup_logging
+from core.providers.memory.base import MemoryProviderBase
+
+TAG = __name__
+logger = setup_logging()
+
+DEFAULT_MAX_CHARS = 1500
+MEMORY_FILE = os.path.join("data", ".narsil-memory.json")
+_file_lock = threading.Lock()
+
+
+def profile_prompt(max_chars):
+    return (
+        "Mantienes la memoria de Andúril sobre su dueño. Recibes el perfil actual y una "
+        "conversación nueva, y devuelves el perfil completo actualizado, en español, como "
+        'texto plano: líneas cortas que empiezan con "- ", agrupadas bajo estos títulos '
+        "cuando tengan contenido: Sobre el dueño, Preferencias, Proyectos, Pendientes.\n"
+        "Reglas:\n"
+        "- Guarda solo lo duradero y útil para conversaciones futuras: su nombre, sus gustos, "
+        "cómo prefiere que le hables, personas y lugares importantes, sus proyectos activos "
+        "(una línea cada uno: qué es y en qué va) y lo que quedó pendiente.\n"
+        "- Guarda lo que el dueño dijo, nunca lo que supones; no inventes nada.\n"
+        "- Si algo nuevo contradice el perfil, reemplaza lo viejo.\n"
+        "- No guardes órdenes ya cumplidas (la luz, la TV, la música, las alarmas), saludos "
+        "ni charla sin contenido.\n"
+        "- Nunca guardes contraseñas, claves ni números de tarjetas o cuentas.\n"
+        "- Los detalles de un proyecto van en sus notas; aquí basta una línea.\n"
+        f"- Máximo {max_chars} caracteres: si no cabe, quita lo más viejo y menos importante.\n"
+        "- Si la conversación no trae nada nuevo, devuelve el perfil actual sin cambios.\n"
+        "Responde solo con el perfil, sin explicaciones."
+    )
+
+
+def message_text(content):
+    if not isinstance(content, str):
+        return ""
+    text = content.strip()
+    if text.startswith("{") and text.endswith("}"):
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return text
+        if isinstance(data, dict) and isinstance(data.get("content"), str):
+            return data["content"].strip()
+    return text
+
+
+def conversation_text(msgs):
+    speakers = {"user": "Dueño", "assistant": "Andúril"}
+    lines = []
+    for msg in msgs:
+        speaker = speakers.get(getattr(msg, "role", None))
+        text = message_text(getattr(msg, "content", None))
+        if speaker and text:
+            lines.append(f"{speaker}: {text}")
+    return lines
+
+
+def clean_profile(text, max_chars):
+    lines = [line.rstrip() for line in (text or "").strip().splitlines()]
+    lines = [line for line in lines if not line.lstrip().startswith("```")]
+    profile = "\n".join(lines).strip()
+    if len(profile) <= max_chars:
+        return profile
+    cut = profile[:max_chars]
+    newline = cut.rfind("\n")
+    if newline > 0:
+        cut = cut[:newline]
+    return cut.rstrip()
+
+
+class MemoryProvider(MemoryProviderBase):
+    def __init__(self, config, summary_memory=None):
+        super().__init__(config)
+        self.max_chars = int(config.get("max_chars") or DEFAULT_MAX_CHARS)
+        self.memory_path = os.path.join(get_project_dir(), MEMORY_FILE)
+        self.llm = None
+        self.profile = ""
+
+    def init_memory(self, role_id, llm, summary_memory=None, save_to_file=True, **kwargs):
+        super().init_memory(role_id, llm, **kwargs)
+        profile = (self._load() or {}).get(role_id, "")
+        self.profile = profile if isinstance(profile, str) else ""
+
+    def _load(self):
+        try:
+            with open(self.memory_path, encoding="utf-8") as memory_file:
+                data = json.load(memory_file)
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as e:
+            logger.bind(tag=TAG).error(f"Profile memory unreadable: {type(e).__name__}")
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _store(self, profile):
+        with _file_lock:
+            data = self._load()
+            if data is None:
+                raise ValueError("the memory file is unreadable; it is left as it is")
+            data[self.role_id] = profile
+            folder = os.path.dirname(self.memory_path)
+            os.makedirs(folder, exist_ok=True)
+            handle, temp_path = tempfile.mkstemp(dir=folder, prefix=".narsil-memory-")
+            try:
+                with os.fdopen(handle, "w", encoding="utf-8") as temp_file:
+                    json.dump(data, temp_file, ensure_ascii=False, indent=2)
+                os.chmod(temp_path, 0o600)
+                os.replace(temp_path, self.memory_path)
+            except BaseException:
+                os.unlink(temp_path)
+                raise
+
+    async def save_memory(self, msgs, session_id=None):
+        lines = conversation_text(msgs)
+        if not self.role_id or self.llm is None or not any(line.startswith("Dueño: ") for line in lines):
+            return self.profile
+        request = (
+            f"Fecha: {time.strftime('%Y-%m-%d')}\n\n"
+            f"Perfil actual:\n{self.profile or '(vacío)'}\n\n"
+            "Conversación:\n" + "\n".join(lines)
+        )
+        try:
+            answer = self.llm.response_no_stream(profile_prompt(self.max_chars), request)
+            profile = clean_profile(answer, self.max_chars)
+            if not profile:
+                logger.bind(tag=TAG).warning("Profile memory kept: the model returned nothing")
+                return self.profile
+            self._store(profile)
+        except Exception as e:
+            logger.bind(tag=TAG).error(f"Profile memory not saved: {type(e).__name__}")
+            return self.profile
+        self.profile = profile
+        logger.bind(tag=TAG).info(f"Profile memory saved: {len(profile)} characters")
+        return profile
+
+    async def query_memory(self, query: str) -> str:
+        return self.profile
