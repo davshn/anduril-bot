@@ -731,7 +731,7 @@ Custom wake word detected: command_id=1, string=anduril, prob=0.412345
 
 ### Her answer to the wake word
 
-When the belly hears the wake word, it answers by itself with one of three short replies recorded in Anduril's voice, picked at random: "¿Sí?", "Dime." or "Sssí, aquí estoy." It plays the reply at once, while it connects to the server, and starts listening when both are done. The wake word does not go to the server, so you do not wait for Claude and Fish Audio to answer it. A wake word said while she speaks or listens gets a reply too.
+When the belly hears the wake word, it answers by itself with one of three short replies recorded in Anduril's voice, picked at random: "¿Sí?", "Dime." or "Sssí, aquí estoy." It plays the reply at once, while it connects to the server, and starts listening when both are done. The wake word does not go to the server, so you do not wait for Claude and Fish Audio to answer it. A wake word said while she speaks or listens gets the usual short beep instead: the microphone is already open then, and a spoken reply would reach the recognizer, which once heard it as "Adiós" and ended the conversation.
 
 The replies are Ogg Opus files in `main/narsil/sounds/` (16 kHz, mono), built into the firmware by `CONFIG_NARSIL_WAKE_REPLY`, which both belly variants turn on. Without it the belly sends the wake word to the server, as upstream Xiaozhi does. To change a reply, generate it with the same Fish Audio voice as the server (`reference_id` in its `data/.config.yaml`), trim the silence, convert it, keep the file name and rebuild:
 

@@ -102,7 +102,7 @@ class WakeReplyWiringTest(unittest.TestCase):
         source = strip_comments((ROOT / "main" / "application.cc").read_text(encoding="utf-8"))
         body = function_body(source, "void Application::BeginWakeWordInvoke(")
         connecting = body.index("SetDeviceState(kDeviceStateConnecting)")
-        reply = body.index("#if CONFIG_NARSIL_WAKE_REPLY\n    audio_service_.PlaySound(WakeSound());")
+        reply = body.index("#if CONFIG_NARSIL_WAKE_REPLY\n    audio_service_.PlaySound(WakeReplySound());")
         self.assertLess(connecting, reply)
         self.assertLess(reply, body.index("IsAudioChannelOpened()"))
         self.assertIn("wake_reply_pending_ = true;", body)
@@ -121,11 +121,24 @@ class WakeReplyWiringTest(unittest.TestCase):
         body = function_body(source, "void Application::StartListeningAudio(")
         self.assertIn("wake_reply_pending_ = false;", body)
 
-    def test_listening_plays_the_reply_instead_of_the_popup(self):
+    def test_a_wake_word_mid_conversation_keeps_the_popup(self):
+        # The microphone is already live there, so a spoken reply would reach the recognizer.
         source = strip_comments((ROOT / "main" / "application.cc").read_text(encoding="utf-8"))
-        body = function_body(source, "void Application::StartListeningAudio(")
-        self.assertIn("audio_service_.PlaySound(WakeSound())", body)
-        self.assertNotIn("Lang::Sounds::OGG_POPUP", body)
+        self.assertIn(
+            "audio_service_.PlaySound(Lang::Sounds::OGG_POPUP)",
+            function_body(source, "void Application::StartListeningAudio("),
+        )
+        self.assertIn(
+            "audio_service_.PlaySound(Lang::Sounds::OGG_POPUP)",
+            function_body(source, "void Application::HandleWakeWordDetectedEvent("),
+        )
+        self.assertEqual(source.count("WakeReplySound()"), 1)
+
+    def test_idle_forgets_a_reply_that_never_led_to_listening(self):
+        source = strip_comments((ROOT / "main" / "application.cc").read_text(encoding="utf-8"))
+        body = function_body(source, "void Application::HandleStateChangedEvent(")
+        idle = body[body.index("case kDeviceStateIdle:") : body.index("case kDeviceStateConnecting:")]
+        self.assertIn("wake_reply_pending_ = false;", idle)
 
 
 if __name__ == "__main__":

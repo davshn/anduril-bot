@@ -28,15 +28,6 @@
 namespace {
 // Upstream answers initialize, waits a second, then reads the tools page by page.
 constexpr int64_t kToolsListWaitUs = 8 * 1000 * 1000;
-
-// What the device plays when the wake word starts listening.
-std::string_view WakeSound() {
-#if CONFIG_NARSIL_WAKE_REPLY
-    return WakeReplySound();
-#else
-    return Lang::Sounds::OGG_POPUP;
-#endif
-}
 }  // namespace
 
 Application::Application() : notify_player_(audio_service_) {
@@ -978,7 +969,7 @@ void Application::HandleWakeWordDetectedEvent() {
         if (state == kDeviceStateListening) {
             protocol_->SendStartListening(GetDefaultListeningMode());
             audio_service_.ResetDecoder();
-            audio_service_.PlaySound(WakeSound());
+            audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
             // Re-enable wake word detection as it was stopped by the detection itself
             audio_service_.EnableWakeWordDetection(true);
         } else {
@@ -1009,7 +1000,7 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
     }
 
 #if CONFIG_NARSIL_WAKE_REPLY
-    audio_service_.PlaySound(WakeSound());
+    audio_service_.PlaySound(WakeReplySound());
     // Opening the audio channel can take a second: answer first, then listen once it is done.
     wake_reply_pending_ = true;
 #endif
@@ -1078,6 +1069,7 @@ void Application::HandleStateChangedEvent() {
     switch (new_state) {
         case kDeviceStateUnknown:
         case kDeviceStateIdle:
+            wake_reply_pending_ = false;
             // Keep a just-raised network error visible. SetDeviceState(idle)
             // queues STATE_CHANGED after Alert(), and the idle handler would
             // otherwise wipe the status, emotion, and chat message.
@@ -1226,7 +1218,7 @@ void Application::StartListeningAudio() {
     // Play popup sound after ResetDecoder (in EnableVoiceProcessing) has been called
     if (play_popup_on_listening_) {
         play_popup_on_listening_ = false;
-        audio_service_.PlaySound(WakeSound());
+        audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
     }
 }
 
