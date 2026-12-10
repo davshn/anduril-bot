@@ -23,6 +23,25 @@ services:
       - ./providers/fishaudio/fishaudio.py:/opt/xiaozhi-esp32-server/core/providers/tts/fishaudio.py:ro
       - ./providers/youtube/search_youtube.py:/opt/xiaozhi-esp32-server/plugins_func/functions/search_youtube.py:ro
       - ./providers/youtube/play_song.py:/opt/xiaozhi-esp32-server/plugins_func/functions/play_song.py:ro
+      - ./providers/notes/notes.py:/opt/xiaozhi-esp32-server/plugins_func/functions/notes.py:ro
+      - ./providers/memory/mem_profile.py:/opt/xiaozhi-esp32-server/core/providers/memory/mem_profile/mem_profile.py:ro
+      - ./notes:/opt/xiaozhi-esp32-server/notes
+
+  notes-sync:
+    build:
+      context: .
+      dockerfile: notes-sync.Dockerfile
+    image: narsil-notes-sync
+    container_name: narsil-notes-sync
+    restart: unless-stopped
+    logging: *logging
+    profiles: ["notes"]
+    environment:
+      TZ: "<-05>5"
+      NOTES_REPO: ${NOTES_REPO:-}
+    volumes:
+      - ./notes:/notes
+      - ./notes-key:/run/secrets/notes-key:ro
 
   caddy:
     image: caddy:2.11

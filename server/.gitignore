@@ -1,3 +1,7 @@
 server.env
 data/
 models/
+.env
+notes/
+notes-key
+notes-key.pub
