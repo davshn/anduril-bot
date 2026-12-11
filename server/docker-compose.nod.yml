@@ -1,0 +1,12 @@
+services:
+  caddy:
+    networks:
+      - default
+      - nod
+    volumes:
+      - ./sites/nod.caddy:/etc/caddy/sites/nod.caddy:ro
+
+networks:
+  nod:
+    external: true
+    name: nod_outbound
