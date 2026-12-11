@@ -55,7 +55,9 @@ plugins:
     host: ""
     token: ""
     bot_id: ""
-    wait_seconds: 25
+    wait_seconds: 10
+    follow_seconds: 180
+    pending_seconds: 900
 
 Memory:
   NarsilProfile:

@@ -13,6 +13,10 @@ logger = setup_logging()
 
 DEFAULT_MAX_CHARS = 1500
 MEMORY_FILE = os.path.join("data", ".narsil-memory.json")
+NOD_NEWS_FILE = os.path.join("data", ".nod-pending.json")
+NOD_NEWS_HEADER = (
+    "Noticias de Nod que aún no le contaste al dueño (cuéntaselas primero, breves y con tus palabras):"
+)
 _file_lock = threading.Lock()
 
 
@@ -63,6 +67,20 @@ def conversation_text(msgs):
     return lines
 
 
+def write_private_json(path, data, prefix):
+    folder = os.path.dirname(path)
+    os.makedirs(folder, exist_ok=True)
+    handle, temp_path = tempfile.mkstemp(dir=folder, prefix=prefix)
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as temp_file:
+            json.dump(data, temp_file, ensure_ascii=False, indent=2)
+        os.chmod(temp_path, 0o600)
+        os.replace(temp_path, path)
+    except BaseException:
+        os.unlink(temp_path)
+        raise
+
+
 def clean_profile(text, max_chars):
     lines = [line.rstrip() for line in (text or "").strip().splitlines()]
     lines = [line for line in lines if not line.lstrip().startswith("```")]
@@ -81,6 +99,7 @@ class MemoryProvider(MemoryProviderBase):
         super().__init__(config)
         self.max_chars = int(config.get("max_chars") or DEFAULT_MAX_CHARS)
         self.memory_path = os.path.join(get_project_dir(), MEMORY_FILE)
+        self.nod_news_path = os.path.join(get_project_dir(), NOD_NEWS_FILE)
         self.llm = None
         self.profile = ""
 
@@ -106,17 +125,7 @@ class MemoryProvider(MemoryProviderBase):
             if data is None:
                 raise ValueError("the memory file is unreadable; it is left as it is")
             data[self.role_id] = profile
-            folder = os.path.dirname(self.memory_path)
-            os.makedirs(folder, exist_ok=True)
-            handle, temp_path = tempfile.mkstemp(dir=folder, prefix=".narsil-memory-")
-            try:
-                with os.fdopen(handle, "w", encoding="utf-8") as temp_file:
-                    json.dump(data, temp_file, ensure_ascii=False, indent=2)
-                os.chmod(temp_path, 0o600)
-                os.replace(temp_path, self.memory_path)
-            except BaseException:
-                os.unlink(temp_path)
-                raise
+            write_private_json(self.memory_path, data, ".narsil-memory-")
 
     async def save_memory(self, msgs, session_id=None):
         lines = conversation_text(msgs)
@@ -141,5 +150,35 @@ class MemoryProvider(MemoryProviderBase):
         logger.bind(tag=TAG).info(f"Profile memory saved: {len(profile)} characters")
         return profile
 
+    def _take_nod_news(self):
+        try:
+            with open(self.nod_news_path, encoding="utf-8") as news_file:
+                items = json.load(news_file)
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError) as e:
+            logger.bind(tag=TAG).error(f"Nod news unreadable: {type(e).__name__}")
+            return []
+        if not isinstance(items, list):
+            return []
+        fresh = [
+            item
+            for item in items
+            if isinstance(item, dict) and not item.get("delivered") and isinstance(item.get("text"), str)
+        ]
+        if not fresh:
+            return []
+        for item in fresh:
+            item["delivered"] = True
+        try:
+            write_private_json(self.nod_news_path, items, ".nod-pending-")
+        except OSError as e:
+            logger.bind(tag=TAG).error(f"Nod news not marked as told: {type(e).__name__}")
+        return [item["text"] for item in fresh]
+
     async def query_memory(self, query: str) -> str:
-        return self.profile
+        news = self._take_nod_news()
+        if not news:
+            return self.profile
+        block = NOD_NEWS_HEADER + "\n" + "\n".join(f"- {text}" for text in news)
+        return f"{self.profile}\n\n{block}" if self.profile else block

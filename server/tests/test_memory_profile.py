@@ -190,5 +190,51 @@ class ProfileMemoryTest(unittest.TestCase):
         self.assertIn("characters", logged)
 
 
+NOD_FILE = Path(PROJECT_DIR) / "data" / ".nod-pending.json"
+
+
+class NodNewsTest(unittest.TestCase):
+    def setUp(self):
+        LOGGER.records.clear()
+        for path in (MEMORY_FILE, NOD_FILE):
+            if path.exists():
+                path.unlink()
+        MEMORY_FILE.parent.mkdir(exist_ok=True)
+        MEMORY_FILE.write_text(json.dumps({"aa:bb:cc:dd:ee:ff": "- Vive en Bogotá."}), encoding="utf-8")
+
+    def write_news(self, *items):
+        NOD_FILE.write_text(json.dumps(list(items), ensure_ascii=False), encoding="utf-8")
+
+    def test_news_from_nod_reach_the_next_conversation_once(self):
+        self.write_news(
+            {"text": "Sobre «vuelos a Lima»: el más barato sale el martes.", "at": "2026-12-11 10:00", "delivered": False},
+            {"text": "Sobre «algo viejo»: ya contado.", "at": "2026-12-10 10:00", "delivered": True},
+        )
+        provider = new_provider(FakeLLM())
+
+        first = asyncio.run(provider.query_memory("hola"))
+        second = asyncio.run(provider.query_memory("y qué más"))
+
+        self.assertTrue(first.startswith("- Vive en Bogotá.\n\n"))
+        self.assertIn("Noticias de Nod", first)
+        self.assertIn("- Sobre «vuelos a Lima»: el más barato sale el martes.", first)
+        self.assertNotIn("algo viejo", first)
+        self.assertEqual(second, "- Vive en Bogotá.")
+        stored = json.loads(NOD_FILE.read_text(encoding="utf-8"))
+        self.assertTrue(all(item["delivered"] for item in stored))
+        self.assertEqual(stat.S_IMODE(NOD_FILE.stat().st_mode), 0o600)
+
+    def test_without_news_the_memory_is_the_profile(self):
+        provider = new_provider(FakeLLM())
+        self.assertEqual(asyncio.run(provider.query_memory("hola")), "- Vive en Bogotá.")
+
+    def test_an_unreadable_news_file_is_left_alone(self):
+        NOD_FILE.write_text("{not json", encoding="utf-8")
+        provider = new_provider(FakeLLM())
+        self.assertEqual(asyncio.run(provider.query_memory("hola")), "- Vive en Bogotá.")
+        self.assertEqual(NOD_FILE.read_text(encoding="utf-8"), "{not json")
+        self.assertIn(("error", "Nod news unreadable: JSONDecodeError"), LOGGER.records)
+
+
 if __name__ == "__main__":
     unittest.main()

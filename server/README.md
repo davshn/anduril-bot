@@ -356,7 +356,13 @@ Nod's containers cap their own memory at about 7 GB together. To keep the voice 
 
 ### Ask Nod from the bot
 
-`nod_ask` sends the owner's question to a bot of its own in Nod, so voice questions stay out of the owner's main chat, and waits about `wait_seconds` (25 by default, 60 at most) for the answer. When Nod needs longer, or its answer cannot be read, it keeps working, and `nod_last_reply` reads its answer later instead of sending the question twice. When Nod waits for an approval or a choice, the bot tells the owner to answer it in the Nod app. The tools use the HTTP API of Nod's own web app, which Nod does not document as public, so check them after updating Nod.
+The bot hands Nod what needs the web, the owner's connected apps or a longer task ("investiga…", "averigua…", "revisa mi correo…") without the owner naming Nod. `nod_ask` sends the request to a bot of its own in Nod, so voice requests stay out of the owner's main chat, and waits about `wait_seconds` (10 by default, 25 at most) for the answer. When Nod needs longer, or its answer cannot be read, the bot says it is on it and follows Nod in the background instead of sending the request twice:
+
+- While the conversation is open, it keeps the conversation alive for up to `follow_seconds` (180 by default) and tells the answer as soon as it arrives, after the bot stops speaking. The device shows that turn as a message starting with `[Aviso de Nod]`.
+- If the conversation has ended, it keeps following for up to `pending_seconds` (900 by default) and saves the answer in `data/.nod-pending.json`; the profile memory hands it to the bot at the start of the next conversation, once.
+- `nod_last_reply` still reads Nod's latest answer on request.
+
+When Nod waits for an approval or a choice, the bot tells the owner to answer it in the Nod app. The follow-up starts the turn through the voice server's own `startToChat`, which is internal to the server image, so check it after updating that image too. The tools use the HTTP API of Nod's own web app, which Nod does not document as public, so check them after updating Nod.
 
 The override above also joins the voice server to `nod_outbound`, where only Nod's server and Caddy sit, so the bot reaches `http://nod-server-1:4310` without leaving the VM. Nod accepts only the `Host` of its `NOD_PUBLIC_URL`, which the `host` setting sends.
 
@@ -378,7 +384,9 @@ The override above also joins the voice server to `nod_outbound`, where only Nod
        host: nod.example.com
        token: <NOD_AUTH_TOKEN>
        bot_id: <the bot's id>
-       wait_seconds: 25
+       wait_seconds: 10
+       follow_seconds: 180
+       pending_seconds: 900
    ```
 
 3. Restart the voice server: `docker compose up -d --force-recreate xiaozhi-esp32-server`.

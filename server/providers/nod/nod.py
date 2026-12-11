@@ -1,4 +1,7 @@
 import asyncio
+import json
+import os
+import tempfile
 import time
 import uuid
 
@@ -11,8 +14,16 @@ TAG = __name__
 logger = setup_logging()
 
 DEFAULT_URL = "http://nod-server-1:4310"
-DEFAULT_WAIT_SECONDS = 25
-MAX_WAIT_SECONDS = 60
+DEFAULT_WAIT_SECONDS = 10
+MAX_WAIT_SECONDS = 25
+DEFAULT_FOLLOW_SECONDS = 180
+DEFAULT_PENDING_SECONDS = 900
+FOLLOW_POLL_SECONDS = 5
+SPEAKING_WAIT_SECONDS = 30
+PENDING_FILE = os.path.join("data", ".nod-pending.json")
+MAX_PENDING_KEPT = 20
+MAX_NEWS_QUESTION_CHARS = 200
+NOTICE = "[Aviso de Nod]"
 POLL_SECONDS = 1.5
 REQUEST_TIMEOUT = 5.0
 MAX_QUESTION_CHARS = 2000
@@ -20,16 +31,15 @@ MAX_ANSWER_CHARS = 1500
 MAX_ERROR_CHARS = 200
 BUSY = ("queued", "running")
 NOT_SET_UP = "Nod is not set up yet: tell the owner, and do not retry."
-STILL_WORKING = {
-    "status": "still_working",
-    "note": "Nod is still working on it on its own. Read its answer later with nod_last_reply.",
-}
+LATER = (
+    f"Tell the owner in a few words that you are on it and will tell them when it is ready. "
+    f"The answer comes back by itself in a message starting with {NOTICE}, or at the start of "
+    "the next conversation if this one ends first; nod_last_reply also reads it."
+)
+STILL_WORKING = {"status": "still_working", "note": f"Nod is still working on it. {LATER}"}
 SENT_UNREAD = {
     "status": "sent",
-    "note": (
-        "Nod got the question, but its answer could not be read just now. Do not ask it again: "
-        "read the answer later with nod_last_reply."
-    ),
+    "note": f"Nod got the question, but its answer could not be read just now. Do not ask it again. {LATER}",
 }
 
 NOD_ASK_FUNCTION_DESC = {
@@ -37,17 +47,20 @@ NOD_ASK_FUNCTION_DESC = {
     "function": {
         "name": "nod_ask",
         "description": (
-            "Ask Nod, the owner's personal agent, which can use the owner's connected apps "
-            "(mail, calendar, documents and more), browse the web and run longer tasks. Use it "
-            "when the owner asks you to ask or tell Nod something, or for a task only Nod can do. "
-            "Pass the owner's request as the question, in their words. Nod may need longer than "
-            "the wait: then it keeps working on its own, and nod_last_reply reads its answer later. "
-            "When Nod needs the owner's approval, tell the owner to answer it in the Nod app."
+            "Hand a task to Nod, your helper agent: it researches on the web, uses the owner's "
+            "connected apps (mail, calendar, documents and more) and runs longer tasks. Call it on "
+            "your own, without the owner naming Nod, whenever a request needs any of that: "
+            "investigate, find out, look up, compare, check the mail or the calendar, prepare "
+            "something. Do not call it for what you can answer yourself in a sentence. Pass the "
+            "request in the owner's words, with the context Nod needs. When Nod needs longer, it "
+            f"keeps working and its answer comes back in a message starting with {NOTICE}: tell it "
+            "to the owner then, briefly and in your words; nod_last_reply also reads it. When Nod "
+            "needs the owner's approval, tell the owner to answer it in the Nod app."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "question": {"type": "string", "description": "What to ask or tell Nod."},
+                "question": {"type": "string", "description": "The task or question for Nod."},
             },
             "required": ["question"],
         },
@@ -157,7 +170,9 @@ def outcome(turns, messages, turn_id, message_id):
     return result
 
 
-async def ask(config, question, client_factory=httpx.AsyncClient, sleep=asyncio.sleep, clock=time.monotonic):
+async def ask(
+    config, question, client_factory=httpx.AsyncClient, sleep=asyncio.sleep, clock=time.monotonic, on_waiting=None
+):
     question = (question or "").strip()[:MAX_QUESTION_CHARS]
     if not question:
         return "No question for Nod: ask the owner what to ask."
@@ -181,11 +196,15 @@ async def ask(config, question, client_factory=httpx.AsyncClient, sleep=asyncio.
                 if listed and not any(t.get("status") in BUSY for t in turns):
                     break
                 if clock() + POLL_SECONDS > deadline:
+                    if on_waiting:
+                        on_waiting(turn_id, message_id)
                     return STILL_WORKING
                 await sleep(POLL_SECONDS)
             return outcome(turns, await nod.messages(), turn_id, message_id)
     except (NodError, httpx.HTTPError, ValueError, AttributeError) as error:
         logger.bind(tag=TAG).error(f"Nod answer not read: {type(error).__name__}")
+        if on_waiting and isinstance(sent, dict) and sent.get("turnId"):
+            on_waiting(sent.get("turnId"), sent.get("messageId"))
         return SENT_UNREAD
 
 
@@ -214,6 +233,139 @@ async def last_reply(config, client_factory=httpx.AsyncClient):
     }
 
 
+def news_line(question, result):
+    topic = f"Sobre «{shorten(question, MAX_NEWS_QUESTION_CHARS)}»:"
+    if result is None:
+        return f"{topic} Nod seguía trabajando después de varios minutos; su respuesta se puede leer con nod_last_reply."
+    answer = result.get("answer")
+    if result["status"] == "needs_owner":
+        line = f"{topic} Nod espera que el dueño responda en la app de Nod."
+        return f"{line} {answer}" if answer else line
+    if answer:
+        return f"{topic} {answer}"
+    if result["status"] == "failed":
+        return f"{topic} Nod no pudo terminarlo."
+    return f"{topic} Nod terminó, pero dejó el resultado solo en la app de Nod."
+
+
+def session_open(conn):
+    stop_event = getattr(conn, "stop_event", None)
+    if stop_event is None or stop_event.is_set() or getattr(conn, "executor", None) is None:
+        return False
+    websocket = getattr(conn, "websocket", None)
+    return websocket is not None and getattr(getattr(websocket, "state", None), "name", "") != "CLOSED"
+
+
+def write_json(path, data):
+    folder = os.path.dirname(os.path.abspath(path))
+    os.makedirs(folder, exist_ok=True)
+    handle, temp_path = tempfile.mkstemp(dir=folder, prefix=".nod-pending-")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as temp_file:
+            json.dump(data, temp_file, ensure_ascii=False, indent=2)
+        os.chmod(temp_path, 0o600)
+        os.replace(temp_path, path)
+    except BaseException:
+        os.unlink(temp_path)
+        raise
+
+
+def add_pending(path, line):
+    try:
+        with open(path, encoding="utf-8") as pending_file:
+            items = json.load(pending_file)
+    except FileNotFoundError:
+        items = []
+    except ValueError:
+        logger.bind(tag=TAG).error("Nod news file unreadable: starting a new one")
+        items = []
+    items = [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+    waiting = [item for item in items if not item.get("delivered")]
+    told = [item for item in items if item.get("delivered")]
+    keep = max(0, MAX_PENDING_KEPT - len(waiting))
+    items = told[len(told) - keep :] + waiting if keep < len(told) else told + waiting
+    items.append({"text": line, "at": time.strftime("%Y-%m-%d %H:%M"), "delivered": False})
+    write_json(path, items)
+
+
+async def start_to_chat(conn, text):
+    from core.handle.receiveAudioHandle import startToChat
+
+    await startToChat(conn, text)
+
+
+async def poll_once(config, turn_id, message_id, client_factory):
+    async with client_factory(timeout=httpx.Timeout(REQUEST_TIMEOUT, connect=5.0)) as client:
+        nod = Nod(config, client)
+        turns = await nod.bot_turns()
+        if not any(t.get("id") == turn_id for t in turns) or any(t.get("status") in BUSY for t in turns):
+            return None
+        return outcome(turns, await nod.messages(), turn_id, message_id)
+
+
+def seconds(config, key, default):
+    try:
+        return max(0.0, float(config.get(key, default)))
+    except (TypeError, ValueError):
+        return default
+
+
+async def follow(
+    conn,
+    config,
+    question,
+    turn_id,
+    message_id,
+    client_factory=httpx.AsyncClient,
+    sleep=asyncio.sleep,
+    clock=time.monotonic,
+    inject=None,
+    now_ms=lambda: time.time() * 1000,
+):
+    start = clock()
+    keep_until = start + seconds(config, "follow_seconds", DEFAULT_FOLLOW_SECONDS)
+    give_up = start + seconds(config, "pending_seconds", DEFAULT_PENDING_SECONDS)
+    result = None
+    while clock() < give_up:
+        await sleep(FOLLOW_POLL_SECONDS)
+        if clock() < keep_until and session_open(conn):
+            conn.last_activity_time = now_ms()
+        try:
+            result = await poll_once(config, turn_id, message_id, client_factory)
+        except (NodError, httpx.HTTPError, ValueError, AttributeError) as error:
+            logger.bind(tag=TAG).error(f"Nod follow-up poll failed: {type(error).__name__}")
+            continue
+        if result is not None:
+            break
+    line = news_line(question, result)
+    if result is not None and session_open(conn):
+        waited = 0
+        while conn.client_is_speaking and waited < SPEAKING_WAIT_SECONDS and session_open(conn):
+            await sleep(1)
+            waited += 1
+        if session_open(conn) and not conn.client_is_speaking:
+            try:
+                await (inject or start_to_chat)(conn, f"{NOTICE} {line}")
+                return "spoken"
+            except Exception as error:
+                logger.bind(tag=TAG).error(f"Nod answer not spoken: {type(error).__name__}")
+    try:
+        add_pending(config.get("pending_file") or PENDING_FILE, line)
+    except OSError as error:
+        logger.bind(tag=TAG).error(f"Nod answer not kept: {type(error).__name__}")
+        return "lost"
+    return "pending"
+
+
+_followers = set()
+
+
+def start_follow(conn, config, question, turn_id, message_id):
+    task = asyncio.get_running_loop().create_task(follow(conn, config, question, turn_id, message_id))
+    _followers.add(task)
+    task.add_done_callback(_followers.discard)
+
+
 def reply(result):
     return ActionResponse(Action.REQLLM, result, None)
 
@@ -223,7 +375,11 @@ async def nod_ask(conn, question=None):
     config = settings(conn)
     if not is_set_up(config):
         return reply(NOT_SET_UP)
-    return reply(await ask(config, question))
+
+    def on_waiting(turn_id, message_id):
+        start_follow(conn, config, question, turn_id, message_id)
+
+    return reply(await ask(config, question, on_waiting=on_waiting))
 
 
 @register_function("nod_last_reply", NOD_LAST_REPLY_FUNCTION_DESC, ToolType.SYSTEM_CTL)

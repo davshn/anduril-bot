@@ -1,7 +1,11 @@
 import asyncio
 import importlib.util
+import json
+import os
 import re
 import sys
+import tempfile
+import threading
 import types
 import unittest
 import uuid
@@ -433,6 +437,202 @@ class NodToolTest(unittest.TestCase):
         routes(states=[state()], messages=bot_messages(OWNER_MESSAGE))
         result = run_tool("nod_last_reply", config())
         self.assertEqual(result.result, {"answer": None, "still_working": False})
+
+
+class FakeWebSocket:
+    def __init__(self):
+        self.state = types.SimpleNamespace(name="OPEN")
+
+
+
+
+class SpeakingConn(types.SimpleNamespace):
+    @property
+    def client_is_speaking(self):
+        return self.speaking_states.pop(0) if self.speaking_states else False
+
+
+def open_session(speaking=()):
+    return SpeakingConn(
+        stop_event=threading.Event(),
+        websocket=FakeWebSocket(),
+        executor=object(),
+        last_activity_time=0,
+        speaking_states=list(speaking),
+    )
+
+
+class NodFollowTest(unittest.TestCase):
+    def setUp(self):
+        LOGGER.records.clear()
+        FakeClient.calls = []
+        FakeClient.error = None
+        self.folder = tempfile.mkdtemp()
+        self.pending = Path(self.folder) / ".nod-pending.json"
+        self.injected = []
+
+    def tearDown(self):
+        logged = " ".join(message for _, message in LOGGER.records)
+        self.assertNotIn(TOKEN, logged)
+
+    async def inject(self, conn, text):
+        self.injected.append(text)
+
+    def follow(self, conn, values=None, clock=None, inject=None):
+        fake = clock or FakeTime()
+        settings = config(pending_file=str(self.pending), **(values or {}))
+        outcome = asyncio.run(
+            plugin.follow(
+                conn,
+                settings,
+                QUESTION,
+                TURN_ID,
+                MESSAGE_ID,
+                sleep=fake.sleep,
+                clock=fake.clock,
+                inject=inject or self.inject,
+                now_ms=lambda: fake.now * 1000,
+            )
+        )
+        return outcome, fake
+
+    def pending_items(self):
+        return json.loads(self.pending.read_text(encoding="utf-8")) if self.pending.exists() else []
+
+    def test_a_late_answer_is_told_in_the_open_conversation(self):
+        routes(
+            states=[state(turn(TURN_ID, "running")), state(turn(TURN_ID, "succeeded"))],
+            messages=bot_messages(OWNER_MESSAGE, message("m-1", "assistant", "Mañana llueve.", TURN_ID, "2026-12-11T10:00:30.000Z")),
+        )
+        outcome, _ = self.follow(open_session())
+        self.assertEqual(outcome, "spoken")
+        self.assertEqual(self.injected, [f"[Aviso de Nod] Sobre «{QUESTION}»: Mañana llueve."])
+        self.assertEqual(self.pending_items(), [])
+
+    def test_the_conversation_is_kept_open_while_waiting_but_not_forever(self):
+        routes(states=[state(turn(TURN_ID, "running"))])
+        conn = open_session()
+        fake = FakeTime()
+        marks = []
+
+        async def sleep(seconds):
+            await fake.sleep(seconds)
+            marks.append((fake.now, conn.last_activity_time))
+
+        settings = config(pending_file=str(self.pending), follow_seconds=20, pending_seconds=60)
+        asyncio.run(
+            plugin.follow(conn, settings, QUESTION, TURN_ID, MESSAGE_ID, sleep=sleep, clock=fake.clock,
+                          inject=self.inject, now_ms=lambda: fake.now * 1000)
+        )
+        kept = [activity for now, activity in marks if activity]
+        self.assertTrue(kept)
+        self.assertLessEqual(max(kept), (1000 + 20) * 1000)
+        self.assertEqual(sum(1 for now, _ in marks if now > 1000 + 20) > 0, True)
+
+    def test_it_waits_for_the_bot_to_stop_speaking_before_telling(self):
+        routes(messages=bot_messages(OWNER_MESSAGE, message("m-2", "assistant", "Listo.", TURN_ID, "2026-12-11T10:00:30.000Z")))
+        conn = open_session(speaking=[True, True, True])
+        outcome, fake = self.follow(conn)
+        self.assertEqual(outcome, "spoken")
+        self.assertEqual(fake.slept, [plugin.FOLLOW_POLL_SECONDS, 1, 1, 1])
+
+    def test_an_answer_after_the_conversation_ended_waits_for_the_next_one(self):
+        routes(messages=bot_messages(OWNER_MESSAGE, message("m-3", "assistant", "El vuelo sale el martes.", TURN_ID, "2026-12-11T10:00:30.000Z")))
+        conn = open_session()
+        conn.stop_event.set()
+        outcome, _ = self.follow(conn)
+        self.assertEqual(outcome, "pending")
+        self.assertEqual(self.injected, [])
+        items = self.pending_items()
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["text"], f"Sobre «{QUESTION}»: El vuelo sale el martes.")
+        self.assertFalse(items[0]["delivered"])
+        self.assertEqual(os.stat(self.pending).st_mode & 0o777, 0o600)
+
+    def test_a_closed_websocket_also_counts_as_ended(self):
+        routes(messages=bot_messages(OWNER_MESSAGE, message("m-4", "assistant", "Hecho.", TURN_ID, "2026-12-11T10:00:30.000Z")))
+        conn = open_session()
+        conn.websocket.state.name = "CLOSED"
+        self.assertEqual(self.follow(conn)[0], "pending")
+
+    def test_a_failed_injection_keeps_the_answer_for_later(self):
+        routes(messages=bot_messages(OWNER_MESSAGE, message("m-5", "assistant", "Hecho.", TURN_ID, "2026-12-11T10:00:30.000Z")))
+
+        async def broken(conn, text):
+            raise AttributeError("executor")
+
+        outcome, _ = self.follow(open_session(), inject=broken)
+        self.assertEqual(outcome, "pending")
+        self.assertEqual(len(self.pending_items()), 1)
+
+    def test_an_approval_is_told_as_waiting_for_the_owner(self):
+        routes(
+            states=[state(turn(TURN_ID, "waiting"))],
+            messages=bot_messages(
+                OWNER_MESSAGE,
+                message("m-6", "assistant", "¿Envío el correo?", TURN_ID, "2026-12-11T10:00:30.000Z",
+                        approval={"id": "a", "state": "pending"}),
+            ),
+        )
+        self.follow(open_session())
+        self.assertIn("responda en la app de Nod", self.injected[0])
+        self.assertIn("¿Envío el correo?", self.injected[0])
+
+    def test_a_short_outage_while_following_is_retried(self):
+        routes(
+            states=[FakeResponse(502, {"error": "bad gateway"}), state(turn(TURN_ID, "succeeded"))],
+            messages=bot_messages(OWNER_MESSAGE, message("m-7", "assistant", "Hecho.", TURN_ID, "2026-12-11T10:00:30.000Z")),
+        )
+        self.assertEqual(self.follow(open_session())[0], "spoken")
+
+    def test_after_the_limit_it_leaves_a_note_for_the_next_conversation(self):
+        routes(states=[state(turn(TURN_ID, "running"))])
+        conn = open_session()
+        outcome, fake = self.follow(conn, values={"pending_seconds": 30})
+        self.assertEqual(outcome, "pending")
+        self.assertLessEqual(fake.now - 1000, 30 + plugin.FOLLOW_POLL_SECONDS)
+        self.assertIn("nod_last_reply", self.pending_items()[0]["text"])
+
+    def test_old_delivered_news_are_pruned(self):
+        old = [{"text": f"n{i}", "at": "x", "delivered": True} for i in range(40)]
+        self.pending.write_text(json.dumps(old), encoding="utf-8")
+        routes(messages=bot_messages(OWNER_MESSAGE, message("m-8", "assistant", "Hecho.", TURN_ID, "2026-12-11T10:00:30.000Z")))
+        conn = open_session()
+        conn.stop_event.set()
+        self.follow(conn)
+        items = self.pending_items()
+        self.assertLessEqual(len(items), plugin.MAX_PENDING_KEPT + 1)
+        self.assertEqual(items[-1]["text"], f"Sobre «{QUESTION}»: Hecho.")
+
+    def test_nod_ask_starts_following_when_nod_needs_longer(self):
+        routes(states=[state(turn(TURN_ID, "running"))])
+        started = []
+        original = plugin.start_follow
+        plugin.start_follow = lambda *args: started.append(args[2:])
+        try:
+            result = run_tool("nod_ask", config(wait_seconds=0), question=QUESTION)
+        finally:
+            plugin.start_follow = original
+        self.assertEqual(result.result["status"], "still_working")
+        self.assertIn("[Aviso de Nod]", result.result["note"])
+        self.assertEqual(started, [(QUESTION, TURN_ID, MESSAGE_ID)])
+
+    def test_nod_ask_does_not_follow_an_answered_question(self):
+        routes(messages=bot_messages(OWNER_MESSAGE, message("m-9", "assistant", "Hecho.", TURN_ID, "2026-12-11T10:00:30.000Z")))
+        started = []
+        original = plugin.start_follow
+        plugin.start_follow = lambda *args: started.append(args)
+        try:
+            run_tool("nod_ask", config(), question=QUESTION)
+        finally:
+            plugin.start_follow = original
+        self.assertEqual(started, [])
+
+    def test_the_description_lets_claude_use_nod_without_being_named(self):
+        description = REGISTERED["nod_ask"][0]["function"]["description"]
+        self.assertIn("without the owner naming Nod", description)
+        self.assertIn("investigate", description)
+        self.assertIn("[Aviso de Nod]", description)
 
 
 class NodDeploymentTest(unittest.TestCase):
