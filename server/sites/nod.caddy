@@ -1,0 +1,5 @@
+{$NOD_DOMAIN} {
+	import tls_{$CADDY_TLS:acme}
+
+	reverse_proxy nod-server-1:4310
+}

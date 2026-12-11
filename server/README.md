@@ -328,6 +328,32 @@ cd server && docker compose up -d --build
 
 Your `server.env` and `data/` are not tracked, so a pull leaves them alone, and a new setting in `config.example.yaml` reaches the VM only when you add it to `data/.config.yaml` yourself. For example, a server set up before Spanish was pinned needs `type: groq` and `language: es` under `ASR.GroqASR`, and a server set up before Anduril had her own prompt still speaks as Narsil: copy `prompt`, `end_prompt`, `close_connection_no_voice_time` and `exit_commands` from `config.example.yaml` into `data/.config.yaml`, since `setup-vm.sh` never overwrites it, and run `docker compose restart xiaozhi-esp32-server`. Before moving to a newer server image in the `Dockerfile`, read its `config.yaml` for new settings, as the server's deployment guide asks.
 
+## Nod beside the bot
+
+[Nod](https://nod.n8n.io/) can run on the same VM, behind this Caddy, on its own subdomain. Nod's own HTTPS profile would publish ports 80 and 443, which Caddy already holds, so it stays off and Caddy forwards to Nod instead.
+
+1. **DNS.** Point an A record, such as `nod.example.com`, at the VM's public IP. Caddy gets its certificate through the same TLS-ALPN challenge, on port 443.
+2. **Nod.** Follow Nod's [self-host guide](https://nod.n8n.io/docs/deploy/self-host/) from source with the Compose project named `nod`, so its server container is `nod-server-1` and its network `nod_outbound`, and with `NOD_PUBLIC_URL=https://nod.example.com` in its `.env`:
+
+   ```sh
+   git clone --depth 1 https://github.com/n8n-io/nod.git ~/nod
+   cd ~/nod/deployment/self-host
+   COMPOSE_PROJECT_NAME=nod sh setup.sh
+   ```
+
+   Its `NOD_AUTH_TOKEN`, in that `.env`, is the only key to the web app, and it opens everything Nod can reach: keep it in a password manager. Leave `NOD_BIND_ADDRESS` on loopback.
+3. **Caddy.** Add `NOD_DOMAIN=nod.example.com` to `server.env`, then load the override that joins Caddy to Nod's network and mounts `sites/nod.caddy`:
+
+   ```sh
+   cd ~/anduril-bot/server
+   echo "COMPOSE_FILE=docker-compose.yml:docker-compose.nod.yml" >> .env
+   docker compose up -d
+   ```
+
+   Without the override, the `import` at the end of the `Caddyfile` matches no file and Caddy serves only the bot. Start Nod before the override: Compose refuses to start Caddy while `nod_outbound` does not exist.
+
+Nod's containers cap their own memory at about 7 GB together. To keep the voice server first in line for the two OCPUs without capping Nod, give Nod's `server`, `browser` and `workspace` services `cpu_shares: 512` in a Compose file passed after its own; the bot keeps Docker's default of 1024, so the shares matter only while both are busy.
+
 ## Test locally
 
 On a PC with Docker, Caddy's internal certificate authority stands in for Let's Encrypt:
