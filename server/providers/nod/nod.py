@@ -14,12 +14,23 @@ DEFAULT_URL = "http://nod-server-1:4310"
 DEFAULT_WAIT_SECONDS = 25
 MAX_WAIT_SECONDS = 60
 POLL_SECONDS = 1.5
-REQUEST_TIMEOUT = 10.0
+REQUEST_TIMEOUT = 5.0
 MAX_QUESTION_CHARS = 2000
 MAX_ANSWER_CHARS = 1500
 MAX_ERROR_CHARS = 200
 BUSY = ("queued", "running")
 NOT_SET_UP = "Nod is not set up yet: tell the owner, and do not retry."
+STILL_WORKING = {
+    "status": "still_working",
+    "note": "Nod is still working on it on its own. Read its answer later with nod_last_reply.",
+}
+SENT_UNREAD = {
+    "status": "sent",
+    "note": (
+        "Nod got the question, but its answer could not be read just now. Do not ask it again: "
+        "read the answer later with nod_last_reply."
+    ),
+}
 
 NOD_ASK_FUNCTION_DESC = {
     "type": "function",
@@ -155,23 +166,27 @@ async def ask(config, question, client_factory=httpx.AsyncClient, sleep=asyncio.
         async with client_factory(timeout=httpx.Timeout(REQUEST_TIMEOUT, connect=5.0)) as client:
             nod = Nod(config, client)
             sent = await nod.send(question)
-            turn_id, message_id = sent.get("turnId"), sent.get("messageId")
-            while True:
-                turns = await nod.bot_turns()
-                if not any(t.get("status") in BUSY for t in turns):
-                    break
-                if clock() + POLL_SECONDS > deadline:
-                    return {
-                        "status": "still_working",
-                        "note": "Nod is still working on it on its own. Read its answer later with nod_last_reply.",
-                    }
-                await sleep(POLL_SECONDS)
-            return outcome(turns, await nod.messages(), turn_id, message_id)
     except NodError as error:
         return error.message
     except (httpx.HTTPError, ValueError, AttributeError) as error:
         logger.bind(tag=TAG).error(f"Nod not reached: {type(error).__name__}")
         return "Nod could not be reached just now. Try once more later, or tell the owner."
+    try:
+        async with client_factory(timeout=httpx.Timeout(REQUEST_TIMEOUT, connect=5.0)) as client:
+            nod = Nod(config, client)
+            turn_id, message_id = sent.get("turnId"), sent.get("messageId")
+            while True:
+                turns = await nod.bot_turns()
+                listed = any(t.get("id") == turn_id for t in turns)
+                if listed and not any(t.get("status") in BUSY for t in turns):
+                    break
+                if clock() + POLL_SECONDS > deadline:
+                    return STILL_WORKING
+                await sleep(POLL_SECONDS)
+            return outcome(turns, await nod.messages(), turn_id, message_id)
+    except (NodError, httpx.HTTPError, ValueError, AttributeError) as error:
+        logger.bind(tag=TAG).error(f"Nod answer not read: {type(error).__name__}")
+        return SENT_UNREAD
 
 
 async def last_reply(config, client_factory=httpx.AsyncClient):

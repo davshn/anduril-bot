@@ -356,7 +356,7 @@ Nod's containers cap their own memory at about 7 GB together. To keep the voice 
 
 ### Ask Nod from the bot
 
-`nod_ask` sends the owner's question to a bot of its own in Nod, so voice questions stay out of the owner's main chat, and waits up to `wait_seconds` (25 by default, 60 at most) for the answer. When Nod needs longer, it keeps working, and `nod_last_reply` reads its answer later. When Nod waits for an approval or a choice, the bot tells the owner to answer it in the Nod app. The tools use the HTTP API of Nod's own web app, which Nod does not document as public, so check them after updating Nod.
+`nod_ask` sends the owner's question to a bot of its own in Nod, so voice questions stay out of the owner's main chat, and waits about `wait_seconds` (25 by default, 60 at most) for the answer. When Nod needs longer, or its answer cannot be read, it keeps working, and `nod_last_reply` reads its answer later instead of sending the question twice. When Nod waits for an approval or a choice, the bot tells the owner to answer it in the Nod app. The tools use the HTTP API of Nod's own web app, which Nod does not document as public, so check them after updating Nod.
 
 The override above also joins the voice server to `nod_outbound`, where only Nod's server and Caddy sit, so the bot reaches `http://nod-server-1:4310` without leaving the VM. Nod accepts only the `Host` of its `NOD_PUBLIC_URL`, which the `host` setting sends.
 

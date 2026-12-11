@@ -382,8 +382,29 @@ class NodToolTest(unittest.TestCase):
         self.assertIn("could not be reached", ask())
 
     def test_a_removed_bot_is_reported(self):
-        routes(messages=FakeResponse(404, {"error": "This bot was removed."}))
+        routes(post=FakeResponse(404, {"error": "This bot was removed."}))
         self.assertIn("bot_id", ask())
+
+    def test_once_the_question_is_sent_a_read_failure_never_asks_to_send_it_again(self):
+        for failing in (
+            {"states": [FakeResponse(500, {"error": "boom"})]},
+            {"messages": FakeResponse(200, ValueError("not json"))},
+        ):
+            routes(**failing)
+            result = ask()
+            self.assertEqual(result["status"], "sent")
+            self.assertIn("Do not ask it again", result["note"])
+            self.assertIn("nod_last_reply", result["note"])
+        self.assertEqual(len([c for c in FakeClient.calls if c["method"] == "POST"]), 2)
+
+    def test_a_turn_not_listed_yet_is_waited_for(self):
+        routes(
+            states=[state(), state(turn(TURN_ID, "running")), state(turn(TURN_ID, "succeeded"))],
+            messages=bot_messages(OWNER_MESSAGE, message("m-10", "assistant", "Hecho.", TURN_ID, "2026-12-11T10:00:06.000Z")),
+        )
+        fake = FakeTime()
+        self.assertEqual(ask(clock=fake), {"status": "answered", "answer": "Hecho."})
+        self.assertEqual(len(fake.slept), 2)
 
     def test_the_tool_wraps_the_result_for_claude(self):
         routes(messages=bot_messages(OWNER_MESSAGE, message("m-8", "assistant", "Listo.", TURN_ID, "2026-12-11T10:00:06.000Z")))
