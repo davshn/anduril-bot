@@ -50,13 +50,13 @@ class ToolCallingTest(unittest.TestCase):
     def test_device_tools_reach_the_model_through_function_calling(self):
         self.assertRegex(read_config(), r"(?m)^  Intent: function_call$")
 
-    def test_the_youtube_and_notes_plugins_are_the_extra_server_plugins(self):
+    def test_the_youtube_notes_and_nod_plugins_are_the_extra_server_plugins(self):
         block = re.search(r"(?m)^Intent:\n  function_call:\n((?:    .*\n)+)", read_config())
         self.assertIsNotNone(block)
         self.assertIn("    type: function_call\n", block.group(1))
         self.assertEqual(
             re.findall(r"(?m)^      - (\S+)$", block.group(1)),
-            ["search_youtube", "play_song", "notes_search", "notes_read", "notes_append"],
+            ["search_youtube", "play_song", "notes_search", "notes_read", "notes_append", "nod_ask", "nod_last_reply"],
         )
 
     def test_the_notes_live_in_one_folder_of_the_synced_vault(self):
@@ -64,6 +64,12 @@ class ToolCallingTest(unittest.TestCase):
 
     def test_youtube_key_is_empty_in_the_repository(self):
         self.assertRegex(read_config(), r'(?m)^plugins:\n  search_youtube:\n    api_key: ""$')
+
+    def test_nod_token_and_bot_are_empty_in_the_repository(self):
+        self.assertRegex(
+            read_config(),
+            r'(?m)^  nod:\n    url: http://nod-server-1:4310\n    host: ""\n    token: ""\n    bot_id: ""\n    wait_seconds: 25$',
+        )
 
     def test_the_owner_profile_is_the_memory_between_conversations(self):
         text = read_config()

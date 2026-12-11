@@ -24,6 +24,7 @@ services:
       - ./providers/youtube/search_youtube.py:/opt/xiaozhi-esp32-server/plugins_func/functions/search_youtube.py:ro
       - ./providers/youtube/play_song.py:/opt/xiaozhi-esp32-server/plugins_func/functions/play_song.py:ro
       - ./providers/notes/notes.py:/opt/xiaozhi-esp32-server/plugins_func/functions/notes.py:ro
+      - ./providers/nod/nod.py:/opt/xiaozhi-esp32-server/plugins_func/functions/nod.py:ro
       - ./providers/memory/mem_profile.py:/opt/xiaozhi-esp32-server/core/providers/memory/mem_profile/mem_profile.py:ro
       - ./notes:/opt/xiaozhi-esp32-server/notes
 
