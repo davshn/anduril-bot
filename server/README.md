@@ -354,6 +354,37 @@ Your `server.env` and `data/` are not tracked, so a pull leaves them alone, and 
 
 Nod's containers cap their own memory at about 7 GB together. To keep the voice server first in line for the two OCPUs without capping Nod, give Nod's `server`, `browser` and `workspace` services `cpu_shares: 512` in a Compose file passed after its own; the bot keeps Docker's default of 1024, so the shares matter only while both are busy.
 
+### Ask Nod from the bot
+
+`nod_ask` sends the owner's question to a bot of its own in Nod, so voice questions stay out of the owner's main chat, and waits up to `wait_seconds` (25 by default, 60 at most) for the answer. When Nod needs longer, it keeps working, and `nod_last_reply` reads its answer later. When Nod waits for an approval or a choice, the bot tells the owner to answer it in the Nod app. The tools use the HTTP API of Nod's own web app, which Nod does not document as public, so check them after updating Nod.
+
+The override above also joins the voice server to `nod_outbound`, where only Nod's server and Caddy sit, so the bot reaches `http://nod-server-1:4310` without leaving the VM. Nod accepts only the `Host` of its `NOD_PUBLIC_URL`, which the `host` setting sends.
+
+1. Create the bot in Nod once, with the token from Nod's `.env`, and note the `id` it answers:
+
+   ```sh
+   TOKEN=$(sed -n 's/^NOD_AUTH_TOKEN=//p' ~/nod/deployment/self-host/.env)
+   curl -s -X POST https://nod.example.com/api/bots \
+     -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+     -d '{"name":"Anduril"}'
+   ```
+
+2. Fill in `plugins.nod` in `data/.config.yaml`, keep that file readable only by its owner (`chmod 600`), and add `nod_ask` and `nod_last_reply` to `Intent.function_call.functions`:
+
+   ```yaml
+   plugins:
+     nod:
+       url: http://nod-server-1:4310
+       host: nod.example.com
+       token: <NOD_AUTH_TOKEN>
+       bot_id: <the bot's id>
+       wait_seconds: 25
+   ```
+
+3. Restart the voice server: `docker compose up -d --force-recreate xiaozhi-esp32-server`.
+
+Without a token or a bot, both tools answer that Nod is not set up. The token opens everything Nod can reach, and the bot never logs it or the questions.
+
 ## Test locally
 
 On a PC with Docker, Caddy's internal certificate authority stands in for Let's Encrypt:

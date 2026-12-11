@@ -6,6 +6,11 @@ services:
     volumes:
       - ./sites/nod.caddy:/etc/caddy/sites/nod.caddy:ro
 
+  xiaozhi-esp32-server:
+    networks:
+      - default
+      - nod
+
 networks:
   nod:
     external: true

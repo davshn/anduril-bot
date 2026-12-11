@@ -41,6 +41,8 @@ Intent:
       - notes_search
       - notes_read
       - notes_append
+      - nod_ask
+      - nod_last_reply
 
 plugins:
   search_youtube:
@@ -48,6 +50,12 @@ plugins:
   notes:
     path: notes
     folder: Anduril
+  nod:
+    url: http://nod-server-1:4310
+    host: ""
+    token: ""
+    bot_id: ""
+    wait_seconds: 25
 
 Memory:
   NarsilProfile:
