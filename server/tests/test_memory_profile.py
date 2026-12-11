@@ -235,6 +235,35 @@ class NodNewsTest(unittest.TestCase):
         self.assertEqual(NOD_FILE.read_text(encoding="utf-8"), "{not json")
         self.assertIn(("error", "Nod news unreadable: JSONDecodeError"), LOGGER.records)
 
+    def test_news_asked_from_another_device_waits_for_that_device(self):
+        self.write_news(
+            {"text": "Para el otro.", "at": "a", "device": "11:22:33:44:55:66", "delivered": False},
+            {"text": "Para este.", "at": "b", "device": "aa:bb:cc:dd:ee:ff", "delivered": False},
+        )
+        memory = asyncio.run(new_provider(FakeLLM()).query_memory("hola"))
+        self.assertIn("Para este.", memory)
+        self.assertNotIn("Para el otro.", memory)
+        stored = {item["text"]: item["delivered"] for item in json.loads(NOD_FILE.read_text(encoding="utf-8"))}
+        self.assertEqual(stored, {"Para el otro.": False, "Para este.": True})
+
+    def test_news_is_told_once_even_if_it_cannot_be_marked(self):
+        self.write_news({"text": "Una vez.", "at": "a", "delivered": False})
+        provider = new_provider(FakeLLM())
+        original = provider_module.write_private_json
+
+        def broken(*_):
+            raise OSError("read-only")
+
+        provider_module.write_private_json = broken
+        try:
+            first = asyncio.run(provider.query_memory("hola"))
+            second = asyncio.run(provider.query_memory("otra"))
+        finally:
+            provider_module.write_private_json = original
+        self.assertIn("Una vez.", first)
+        self.assertNotIn("Una vez.", second)
+        self.assertIn(("error", "Nod news not marked as told: OSError"), LOGGER.records)
+
 
 if __name__ == "__main__":
     unittest.main()

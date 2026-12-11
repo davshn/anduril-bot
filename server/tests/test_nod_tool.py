@@ -506,7 +506,7 @@ class NodFollowTest(unittest.TestCase):
         )
         outcome, _ = self.follow(open_session())
         self.assertEqual(outcome, "spoken")
-        self.assertEqual(self.injected, [f"[Aviso de Nod] Sobre «{QUESTION}»: Mañana llueve."])
+        self.assertEqual(self.injected, [f"[Aviso de Nod] Sobre «{QUESTION}»: Mañana llueve. {plugin.NOT_ORDERS}"])
         self.assertEqual(self.pending_items(), [])
 
     def test_the_conversation_is_kept_open_while_waiting_but_not_forever(self):
@@ -627,6 +627,39 @@ class NodFollowTest(unittest.TestCase):
         finally:
             plugin.start_follow = original
         self.assertEqual(started, [])
+
+    def test_a_corrupt_news_file_is_kept_aside(self):
+        self.pending.write_text("{not json", encoding="utf-8")
+        routes(messages=bot_messages(OWNER_MESSAGE, message("m-13", "assistant", "Hecho.", TURN_ID, "2026-12-11T10:00:30.000Z")))
+        conn = open_session()
+        conn.stop_event.set()
+        self.follow(conn)
+        self.assertEqual(Path(str(self.pending) + ".bad").read_text(encoding="utf-8"), "{not json")
+        self.assertEqual(len(self.pending_items()), 1)
+
+    def test_the_news_remembers_which_device_asked(self):
+        routes(messages=bot_messages(OWNER_MESSAGE, message("m-14", "assistant", "Hecho.", TURN_ID, "2026-12-11T10:00:30.000Z")))
+        conn = open_session()
+        conn.device_id = "aa:bb:cc:dd:ee:ff"
+        conn.stop_event.set()
+        self.follow(conn)
+        self.assertEqual(self.pending_items()[0]["device"], "aa:bb:cc:dd:ee:ff")
+
+    def test_an_unread_answer_is_followed_too(self):
+        routes(states=[FakeResponse(502, {"error": "bad gateway"})])
+        followed = []
+        result = asyncio.run(
+            plugin.ask(config(), QUESTION, sleep=FakeTime().sleep, clock=FakeTime().clock,
+                       on_waiting=lambda *ids: followed.append(ids))
+        )
+        self.assertEqual(result["status"], "sent")
+        self.assertEqual(followed, [(TURN_ID, MESSAGE_ID)])
+
+    def test_a_question_that_was_not_sent_is_not_followed(self):
+        routes(post=FakeResponse(503, {"error": "no provider"}))
+        followed = []
+        asyncio.run(plugin.ask(config(), QUESTION, on_waiting=lambda *ids: followed.append(ids)))
+        self.assertEqual(followed, [])
 
     def test_the_description_lets_claude_use_nod_without_being_named(self):
         description = REGISTERED["nod_ask"][0]["function"]["description"]
