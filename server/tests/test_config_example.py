@@ -68,7 +68,7 @@ class ToolCallingTest(unittest.TestCase):
     def test_nod_token_and_bot_are_empty_in_the_repository(self):
         self.assertRegex(
             read_config(),
-            r'(?m)^  nod:\n    url: http://nod-server-1:4310\n    host: ""\n    token: ""\n    bot_id: ""\n    wait_seconds: 25$',
+            r'(?m)^  nod:\n    url: http://nod-server-1:4310\n    host: ""\n    token: ""\n    bot_id: ""\n    wait_seconds: 10\n    follow_seconds: 180\n    pending_seconds: 900$',
         )
 
     def test_the_owner_profile_is_the_memory_between_conversations(self):
