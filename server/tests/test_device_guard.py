@@ -248,12 +248,9 @@ class DockerfileHookTest(unittest.TestCase):
 
 
 class DeploymentFilesTest(unittest.TestCase):
-    def test_the_example_config_lists_one_example_pair_and_skips_no_token_check(self):
+    def test_the_example_config_lists_no_device_and_skips_no_token_check(self):
         text = CONFIG_EXAMPLE.read_text(encoding="utf-8").replace("\r\n", "\n")
-        self.assertIn(
-            '    allowed_devices: []\n    devices:\n      "aa:bb:cc:dd:ee:ff": 00000000-0000-0000-0000-000000000000\n',
-            text,
-        )
+        self.assertIn("    allowed_devices: []\n    devices: {}\n    expire_seconds: 31536000\n", text)
 
     def test_caddy_hides_the_server_software(self):
         text = CADDYFILE.read_text(encoding="utf-8")

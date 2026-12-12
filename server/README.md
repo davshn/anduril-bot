@@ -156,7 +156,7 @@ You need a domain or subdomain you control, here the made-up `voice.example.com`
    docker compose logs xiaozhi-esp32-server 2>&1 | grep -F "device not listed"
    ```
 
-   Check that the `device-id` is your belly's MAC, then put the pair in `data/.config.yaml` under `server.auth.devices`, in place of the example, and restart with `docker compose up -d`. Restart the belly too.
+   Check that the `device-id` is your belly's MAC, then put the pair in `data/.config.yaml` under `server.auth.devices`, in place of the empty `{}`, and restart with `docker compose up -d`. Restart the belly too.
 
    ```yaml
    server:
@@ -423,10 +423,10 @@ Add-Content server.env "CADDY_TLS=internal"
 (Get-Content server.env) -replace "voice.example.com", "localhost" | Set-Content server.env
 $env:HTTPS_PORT = "8443"
 docker compose up -d --build
-curl.exe -k -X POST -H "device-id: aa:bb:cc:dd:ee:ff" -H "client-id: 00000000-0000-0000-0000-000000000000" https://localhost:8443/CHANGE-ME-run-openssl-rand-hex-24/xiaozhi/ota/
+curl.exe -k -X POST -H "device-id: aa:bb:cc:dd:ee:ff" -H "client-id: local-test" https://localhost:8443/CHANGE-ME-run-openssl-rand-hex-24/xiaozhi/ota/
 ```
 
-It answers with the `wss://` address and a token, because the example config lists that pair; any other pair gets 404. The server starts without real keys; only a conversation needs them. `docker compose down` stops it.
+It answers 404 and the server logs `OTA refused, device not listed`, because the example config lists no device. List that pair under `server.auth.devices` in `data/.config.yaml`, run `docker compose restart xiaozhi-esp32-server`, and the same request answers with the `wss://` address and a token. The server starts without real keys; only a conversation needs them. `docker compose down` stops it.
 
 ## Host tests
 
