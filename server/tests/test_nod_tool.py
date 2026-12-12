@@ -222,6 +222,11 @@ class NodToolTest(unittest.TestCase):
         self.assertEqual(kind, "SYSTEM_CTL")
         self.assertEqual(desc["function"]["parameters"]["required"], [])
 
+    def test_the_owners_to_dos_go_to_nod_too(self):
+        description = REGISTERED["nod_ask"][0]["function"]["description"]
+        self.assertIn("to-do", description)
+        self.assertIn("shared list", description)
+
     def test_without_token_or_bot_it_says_nod_is_not_set_up_and_calls_nothing(self):
         for values in ({}, config(token=""), config(bot_id="")):
             result = run_tool("nod_ask", values, question=QUESTION)
