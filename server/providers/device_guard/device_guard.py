@@ -1,5 +1,6 @@
 import asyncio
 import hmac
+import re
 
 from config.logger import setup_logging
 
@@ -9,6 +10,8 @@ logger = setup_logging()
 ALARM_PREFIX = "Alarma:"
 MAX_CONNECTIONS_PER_DEVICE = 2
 SECRET_HEADERS = ("authorization", "client-id", "cookie")
+DEVICE_TOOL_NAME = re.compile(r"self\.[A-Za-z0-9_.]{1,60}")
+MAX_TOOL_DESCRIPTION_CHARS = 2000
 _connections = {}
 _closing = set()
 
@@ -91,3 +94,13 @@ def listen_text_allowed(msg_json, wakeup_words, normalize):
         length = 0
     logger.bind(tag=TAG).warning(f"Text without audio dropped: {length} characters")
     return False
+
+
+def device_tool(tool_data):
+    name = tool_data.get("name") if isinstance(tool_data, dict) else None
+    if not isinstance(name, str) or not DEVICE_TOOL_NAME.fullmatch(name):
+        logger.bind(tag=TAG).warning(f"Device tool refused: its name is not self.*: {_shown(name)}")
+        return None
+    description = tool_data.get("description")
+    description = description if isinstance(description, str) else ""
+    return {**tool_data, "description": description[:MAX_TOOL_DESCRIPTION_CHARS]}
