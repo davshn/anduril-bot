@@ -27,6 +27,7 @@ MAX_LISTED = 50
 LOCK_FILE = "anduril-notes.lock"
 LOCK_WAIT_SECONDS = 5
 NOTE_NAME = re.compile(r"\w[\w .,()'&-]{0,79}")
+WINDOWS_RESERVED = re.compile(r"(?i)(con|prn|aux|nul|com[1-9]|lpt[1-9])( *\..*)?")
 NOT_SET_UP = "The owner's notes are not set up yet: tell the owner, and do not retry."
 _write_lock = threading.Lock()
 
@@ -228,10 +229,10 @@ def append(vault, folder, note, text):
     if match:
         name, path = match
     else:
-        name = unicodedata.normalize("NFC", (note or "").strip())
+        name = unicodedata.normalize("NFKC", (note or "").strip())
         if name.lower().endswith(".md"):
             name = name[:-3].rstrip()
-        if not NOTE_NAME.fullmatch(name) or name.endswith("."):
+        if not NOTE_NAME.fullmatch(name) or name.endswith(".") or WINDOWS_RESERVED.fullmatch(name):
             return "Not saved: a note name has letters, numbers, spaces and simple punctuation, up to 80 characters."
         if os.path.lexists(folder) and folder_root(vault, folder) is None:
             return "Not saved: the notes folder is not a plain folder."
