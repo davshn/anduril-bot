@@ -20,10 +20,14 @@
 
 	handle_path /{$BOT_PATH_SECRET}/* {
 		handle /xiaozhi/v1/* {
-			reverse_proxy xiaozhi-esp32-server:8000
+			reverse_proxy xiaozhi-esp32-server:8000 {
+				header_down -Server
+			}
 		}
 		handle /xiaozhi/ota/* {
-			reverse_proxy xiaozhi-esp32-server:8003
+			reverse_proxy xiaozhi-esp32-server:8003 {
+				header_down -Server
+			}
 		}
 		handle {
 			respond 404
