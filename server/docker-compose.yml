@@ -13,6 +13,13 @@ services:
     container_name: xiaozhi-esp32-server
     restart: unless-stopped
     logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - DAC_OVERRIDE
+      - FOWNER
     environment:
       TZ: "<-05>5"
     volumes:
@@ -36,6 +43,8 @@ services:
     container_name: narsil-notes-sync
     restart: unless-stopped
     logging: *logging
+    security_opt:
+      - no-new-privileges:true
     profiles: ["notes"]
     environment:
       TZ: "<-05>5"
@@ -49,6 +58,12 @@ services:
     container_name: narsil-caddy
     restart: unless-stopped
     logging: *logging
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - NET_BIND_SERVICE
     depends_on:
       - xiaozhi-esp32-server
     env_file: server.env

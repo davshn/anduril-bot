@@ -202,6 +202,7 @@ WebSocket text frames carry JSON. The most common `"type"` values and their sema
        "text": "Hi XiaoZhi"
      }
      ```
+   - The same message can carry text the device did not hear. It then adds `"source"`, which says what sent it; the Narsil belly sends `"source": "alarm"` with the request of an alarm that fires. A wake word has no `source`.
 
 5. **MCP**
    - The recommended channel for IoT control. Device capability discovery and tool invocation all flow through `type: "mcp"` messages whose `payload` is JSON-RPC 2.0 (see [MCP protocol document](./mcp-protocol.md)).

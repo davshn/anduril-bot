@@ -74,8 +74,9 @@ struct Due {
 // when it is later than that, such as after the belly was off.
 Due CheckDue(const Alarm& alarm, int64_t now);
 
-// The sentence the belly sends to the server as the owner's words when it fires.
-std::string FireText(const Alarm& alarm);
+// What the belly names as the source of a fired request. The server takes text that was not
+// heard only with it, and writes "Alarma: " before the request for the model.
+inline constexpr char kFireSource[] = "alarm";
 
 // The belly's time and date, then every alarm by its next moment.
 std::string ListText(const std::vector<Alarm>& list, int64_t now);

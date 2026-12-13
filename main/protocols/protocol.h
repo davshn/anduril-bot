@@ -66,7 +66,8 @@ public:
     virtual bool SendAudio(std::unique_ptr<AudioStreamPacket> packet) = 0;
     // Called in the existing application/network-send context, never a timer callback.
     virtual void ProcessPending() {}
-    virtual void SendWakeWordDetected(const std::string& wake_word);
+    // `source` says what sent text that was not heard, such as "alarm"; empty for a wake word.
+    virtual void SendWakeWordDetected(const std::string& wake_word, const std::string& source = "");
     virtual void SendStartListening(ListeningMode mode);
     virtual void SendStopListening();
     virtual void SendAbortSpeaking(AbortReason reason);

@@ -124,9 +124,7 @@ int main() {
             auto text = alarms::Cancel(list, std::stoi(f[1]));
             std::cout << list.size() << "\t" << text << "\n";
         } else if (op == "F") {
-            alarms::Alarm alarm;
-            alarm.request = f[1];
-            std::cout << alarms::FireText(alarm) << "\n";
+            std::cout << alarms::kFireSource << "\n";
         } else if (op == "K") {
             std::cout << (alarms::ClockKnown(std::stoll(f[1])) ? 1 : 0) << "\n";
         }
@@ -401,8 +399,26 @@ class ListAndCancelTest(unittest.TestCase):
             ["3", "No hay alarma 7."],
         ])
 
-    def test_fired_request_is_marked_for_the_server(self):
-        self.assertEqual(run_driver([("F", "prende la luz")])[0], ["Alarma: prende la luz"])
+    def test_fired_request_names_the_alarm_as_its_source(self):
+        self.assertEqual(run_driver([("F",)])[0], ["alarm"])
+        fire = (ROOT / "main" / "narsil" / "alarms.cc").read_text(encoding="utf-8")
+        self.assertIn("app.InvokeText(alarm.request, alarms::kFireSource);", fire)
+
+    def test_the_request_is_sent_without_a_text_prefix(self):
+        for name in ("alarms.cc", "alarm_schedule.cc"):
+            source = (ROOT / "main" / "narsil" / name).read_text(encoding="utf-8")
+            self.assertNotIn('"Alarma: " +', source)
+
+    def test_the_source_travels_as_its_own_field_only_when_given(self):
+        protocol = (ROOT / "main" / "protocols" / "protocol.cc").read_text(encoding="utf-8")
+        body = protocol[protocol.index("void Protocol::SendWakeWordDetected("):]
+        body = body[: body.index("\n}\n")]
+        self.assertIn('cJSON_AddStringToObject(root, "text", wake_word.c_str());', body)
+        self.assertRegex(
+            body, r'if \(!source\.empty\(\)\) \{\s+cJSON_AddStringToObject\(root, "source", source\.c_str\(\)\);'
+        )
+        application = (ROOT / "main" / "application.cc").read_text(encoding="utf-8")
+        self.assertIn("protocol_->SendWakeWordDetected(text, pending_text_source_);", application)
 
 
 if __name__ == "__main__":

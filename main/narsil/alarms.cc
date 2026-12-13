@@ -132,14 +132,13 @@ void Fire(const alarms::Alarm& alarm) {
         WakeTv();
     }
 #endif
-    std::string text = alarms::FireText(alarm);
     for (int attempt = 1; attempt <= kAttempts; attempt++) {
         if (!WaitFor([&app] { return app.GetDeviceState() == kDeviceStateIdle; },
                      kIdleWaitSeconds)) {
             ESP_LOGW(TAG, "Alarm %d: the belly stayed busy", alarm.id);
             break;
         }
-        app.InvokeText(text);
+        app.InvokeText(alarm.request, alarms::kFireSource);
         // A slow connection stays in Connecting; only a return to Idle means it failed.
         bool started = false;
         bool left_idle = false;
@@ -159,7 +158,7 @@ void Fire(const alarms::Alarm& alarm) {
             WaitFor([] { return false; }, kRetrySeconds);
         }
     }
-    app.Schedule([text]() {
+    app.Schedule([text = alarm.request]() {
         Application::GetInstance().Alert("Alarma", text.c_str(), "", Lang::Sounds::OGG_POPUP);
     });
 }
@@ -238,8 +237,8 @@ void RegisterTools() {
     auto& server = McpServer::GetInstance();
     server.AddTool(
         "self.alarm.set",
-        "Set an alarm on the belly. At that time on the belly's own clock, the belly sends "
-        "you \"Alarma: \" and the request, as if the owner said it, and you carry it out then "
+        "Set an alarm on the belly. At that time on the belly's own clock, you get "
+        "\"Alarma: \" and the request, and you carry it out then "
         "with the usual tools (light, TV, play_song...). Use it for \"pon una alarma\", "
         "\"despiértame a las 7 con música\", \"a las 6 prende la luz\" or \"en 20 minutos "
         "apaga la tele\". Never work out the date or the time yourself: pass what the owner "

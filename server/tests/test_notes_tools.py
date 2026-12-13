@@ -155,6 +155,16 @@ class AppendTest(NotesTest):
         self.assertEqual(result["note"], "Viajes")
         self.assertEqual(self.all_files(), ["Anduril/Viajes.md"])
 
+    def test_a_new_note_name_is_written_in_its_plain_form(self):
+        result = json.loads(self.call("notes_append", note="Ｎota ２", text="Algo."))
+
+        self.assertEqual(result["note"], "Nota 2")
+        self.assertEqual(self.all_files(), ["Anduril/Nota 2.md"])
+
+    def test_names_that_only_start_like_a_reserved_one_are_fine(self):
+        self.assertIn('"saved": true', self.call("notes_append", note="Consola", text="Algo."))
+        self.assertIn('"saved": true', self.call("notes_append", note="Con calma", text="Algo."))
+
     def test_unsafe_names_and_bad_text_write_nothing(self):
         for note, text in (
             ("../fuera", "x"),
@@ -163,6 +173,11 @@ class AppendTest(NotesTest):
             (".oculta", "x"),
             ("", "x"),
             ("n" * 81, "x"),
+            ("CON", "x"),
+            ("nul", "x"),
+            ("Com1", "x"),
+            ("LPT9.md", "x"),
+            ("aux.txt", "x"),
             ("Robot", ""),
             ("Robot", "   "),
             ("Robot", "y" * 501),

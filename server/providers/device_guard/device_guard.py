@@ -1,5 +1,7 @@
 import asyncio
 import hmac
+import json
+import re
 
 from config.logger import setup_logging
 
@@ -7,8 +9,14 @@ TAG = __name__
 logger = setup_logging()
 
 ALARM_PREFIX = "Alarma:"
+ALARM_SOURCE = "alarm"
+ALARM_REFUSED_TOOLS = frozenset({"nod_ask", "notes_append", "self_alarm_set"})
+ALARM_REFUSAL = "Not available while an alarm fires: carry out the alarm with the other tools and do not call this one."
+SPOKEN_ALARM_PREFIX = re.compile(r"(?:[\s¡¿\"'«“‘\-–—]*alarma\s*[:：]\s*)+", re.IGNORECASE)
 MAX_CONNECTIONS_PER_DEVICE = 2
 SECRET_HEADERS = ("authorization", "client-id", "cookie")
+DEVICE_TOOL_NAME = re.compile(r"self\.[A-Za-z0-9_.]{1,60}")
+MAX_TOOL_DESCRIPTION_CHARS = 2000
 _connections = {}
 _closing = set()
 
@@ -77,17 +85,76 @@ def admit_connection(device_id, websocket):
     _connections[key] = live
 
 
-def listen_text_allowed(msg_json, wakeup_words, normalize):
+def alarm_text(msg_json, wakeup_words, normalize):
+    """The sentence of an alarm the belly fired, or None. Any other text without audio that is not a wake word is dropped."""
     text = msg_json.get("text")
     if text is None:
-        return True
+        return None
+    length = 0
     if isinstance(text, str):
-        if text.startswith(ALARM_PREFIX):
-            return True
-        if normalize(text)[1] in (wakeup_words or ()):
-            return True
         length = len(text)
-    else:
-        length = 0
+        marked = msg_json.get("source") == ALARM_SOURCE
+        request = text[len(ALARM_PREFIX):] if text.startswith(ALARM_PREFIX) else text if marked else ""
+        request = request.strip()
+        if request:
+            msg_json["text"] = f"{ALARM_PREFIX} {request}"
+            return msg_json["text"]
+        if not marked and normalize(text)[1] in (wakeup_words or ()):
+            return None
+    msg_json.pop("text", None)
     logger.bind(tag=TAG).warning(f"Text without audio dropped: {length} characters")
-    return False
+    return None
+
+
+def _without_alarm_prefix(text):
+    match = SPOKEN_ALARM_PREFIX.match(text)
+    if not match:
+        return text
+    return text[match.end():] or "Alarma"
+
+
+def turn_text(text, fired_alarm):
+    """A sentence about to reach the model, and whether it is the alarm the belly just fired.
+
+    Only the belly's own message starts an alarm turn, so a spoken sentence loses a leading "Alarma:"."""
+    if not isinstance(text, str):
+        return text, False
+    if fired_alarm is not None and text == fired_alarm:
+        return text, True
+    stripped = text.strip()
+    if stripped.startswith("{") and stripped.endswith("}"):
+        try:
+            data = json.loads(stripped)
+        except ValueError:
+            data = None
+        if isinstance(data, dict) and isinstance(data.get("content"), str):
+            content = _without_alarm_prefix(data["content"])
+            if content == data["content"]:
+                return text, False
+            return json.dumps({**data, "content": content}, ensure_ascii=False), False
+    return _without_alarm_prefix(text), False
+
+
+def _tool_name(function):
+    inner = function.get("function") if isinstance(function, dict) else None
+    return inner.get("name") if isinstance(inner, dict) else None
+
+
+def alarm_tools(functions, alarm_turn):
+    if not alarm_turn or functions is None:
+        return functions
+    return [function for function in functions if _tool_name(function) not in ALARM_REFUSED_TOOLS]
+
+
+def alarm_refusal(name, alarm_turn):
+    return ALARM_REFUSAL if alarm_turn and name in ALARM_REFUSED_TOOLS else None
+
+
+def device_tool(tool_data):
+    name = tool_data.get("name") if isinstance(tool_data, dict) else None
+    if not isinstance(name, str) or not DEVICE_TOOL_NAME.fullmatch(name):
+        logger.bind(tag=TAG).warning(f"Device tool refused: its name is not self.*: {_shown(name)}")
+        return None
+    description = tool_data.get("description")
+    description = description if isinstance(description, str) else ""
+    return {**tool_data, "description": description[:MAX_TOOL_DESCRIPTION_CHARS]}
