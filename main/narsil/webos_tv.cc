@@ -368,8 +368,8 @@ std::string StringField(const cJSON* json, const char* name) {
 
 class Session {
 public:
-    // Connects over TLS when a certificate pin is known, else over plain ws. When pairing,
-    // TLS is tried first and plain ws only if the TV has no TLS port at all.
+    // Connects over TLS with the certificate pin saved at pairing. Pairing needs TLS, so the
+    // TV's key never travels in the clear; plain ws remains only for a TV paired before that.
     bool Open(const std::string& ip, const std::string& pin, bool pairing, std::string* error) {
         if ((!pin.empty() || pairing) && link_.Open(ip, true, pin)) {
             return true;
@@ -380,15 +380,18 @@ public:
                          : "the TV did not answer: it may be off";
             return false;
         }
-        if (pairing && PortOpen(ip, webos::kSecurePort)) {
-            *error = "the TV's encrypted port answered but the TLS handshake failed";
+        if (pairing) {
+            *error = PortOpen(ip, webos::kSecurePort)
+                         ? "the TV's encrypted port answered but the TLS handshake failed"
+                         : "the TV has no encrypted port, and the belly does not pair without "
+                           "encryption: update the TV's software and try again";
             return false;
         }
         if (!link_.Open(ip, false, "")) {
-            *error = pairing ? "could not connect to the TV at " + ip
-                             : "the TV did not answer: it may be off";
+            *error = "the TV did not answer: it may be off";
             return false;
         }
+        ESP_LOGW(TAG, "TV session without encryption: pair the TV again to use TLS");
         return true;
     }
 

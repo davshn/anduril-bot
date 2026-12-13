@@ -370,6 +370,7 @@ The head keeps the key across restarts and [app-only updates](#flash-the-head). 
 
 ### Limits
 
+- **The bulbs' protocol is weak.** FastCon seals a command with the four-byte key repeated over it and has no protection against replays, so someone within Bluetooth range who records one command can work out the key and control the bulbs. That is the bulbs' own protocol and the firmware cannot fix it; what is at risk is the light, nothing else.
 - **Nothing confirms the result.** The bulbs do not answer the sender. She answers briefly ("Listo") without repeating that every time; if the head is unplugged or off, the command is lost and nothing tells the belly.
 - **The head must be on and joined to the belly.** The light is controlled from the head, at home; the voice server is in the cloud.
 - **All bulbs together.** Every command goes to the whole group, the way the app's "all" switch does. Single bulbs, scenes and effects are not offered.
@@ -436,7 +437,7 @@ The TV's own launch request with a video id opens YouTube but does not play the 
 - **Turning on depends on the TV.** Wake-on-LAN over Wi-Fi works only with "Turn on via Wi-Fi" enabled, and a TV that has been off for many hours in deep standby may not hear it; then use the remote.
 - **She confirms the order, not the result.** Commands run in the background; "¿qué está viendo la tele?" tells you whether the TV answered.
 - **A TV in standby counts as off.** Many TVs keep their network on in standby and take the belly's connection without answering it. The belly then reports the TV as off or unreachable and logs `the TV did not answer: it is off or still starting`, not a pairing problem; only a TV that answers no asks you to pair it again.
-- **The connection is encrypted and pinned.** The TV uses a self-signed certificate. The belly saves its fingerprint at pairing and refuses any other certificate later, without weakening the check of your voice server's certificate. After a TV update that changes the certificate, pair it again. Older TVs without the encrypted port pair over the plain one.
+- **The connection is encrypted and pinned.** The TV uses a self-signed certificate. The belly saves its fingerprint at pairing and refuses any other certificate later, without weakening the check of your voice server's certificate. After a TV update that changes the certificate, pair it again. A TV without the encrypted port is not paired: the pairing key would cross your network in the clear. A TV paired that way by older firmware keeps working until you pair it again.
 - **The home network must allow it.** The belly finds the TV with SSDP (UDP 1900), controls it on TCP 3001 (or 3000), and wakes it with a broadcast to UDP 9.
 
 The belly's log prints `WebOsTv: TV …` at boot, `… LG webOS TV(s) on the network` after each search, `Waiting for the owner to accept on the TV` while pairing, and any error the TV returns.
@@ -502,7 +503,7 @@ An alarm is something you would ask her, saved for later: at its time, the belly
 - **List them.** "¿Qué alarmas tengo?" She says the belly's time first, then each alarm.
 - **Cancel.** "Cancela la alarma de las 7" or "cancela todas las alarmas". On the belly, the bell in the top strip shows the next alarm; tap it and choose **Cancelar alarma**. Alarms are set by voice only.
 
-When one rings, the belly sends the server "Alarma: " and your words, and she does it with the usual tools: the light, the TV, a song with its lyrics. She says what she did in one short sentence and stops listening. An alarm that uses the TV first turns the TV on (Wake-on-LAN, as "Encender" does) and waits up to a minute for it to answer, so a song has a TV to play on.
+When one rings, the belly sends the server your words marked as an alarm, and she does it with the usual tools: the light, the TV, a song with its lyrics. An alarm cannot ask Nod, write a note or set another alarm, and saying "Alarma:" aloud does not start one. She says what she did in one short sentence and stops listening. An alarm that uses the TV first turns the TV on (Wake-on-LAN, as "Encender" does) and waits up to a minute for it to answer, so a song has a TV to play on.
 
 ### The time she uses
 
@@ -517,7 +518,7 @@ The belly's clock is the one in the top strip. At boot the voice server's OTA an
 - **The server must answer.** She needs the voice server to carry out the request. If the belly cannot start a conversation, it tries three times, 30 seconds apart, then shows the alarm on the screen with a sound. If you are talking to her when it rings, it waits for the conversation to end, up to five minutes.
 - **Her own words.** At alarm time Claude reads your request again, so "pon algo tranquilo" may pick a different song than it would now. When she sets the alarm she writes names as they are spelled, not as the microphone heard them ("Su Da Estéreo" is saved as "Soda Stereo"), and at alarm time she never asks: if a song is not found, she plays the closest one.
 
-The belly's log prints `Alarms: Alarm 1 fires: …`, `Text invoke waits for the tool list` while the server reads her tools, `Text invoke: Alarma: …`, and `Alarm 1 skipped: … s late` for one it missed. `CONFIG_NARSIL_ALARMS` turns alarms on; the bell in the strip needs `CONFIG_NARSIL_GITHUB` too.
+The belly's log prints `Alarms: Alarm 1 fires: …`, `Text invoke waits for the tool list` while the server reads her tools, `Text invoke: …`, and `Alarm 1 skipped: … s late` for one it missed. `CONFIG_NARSIL_ALARMS` turns alarms on; the bell in the strip needs `CONFIG_NARSIL_GITHUB` too.
 
 ## Home screen
 
