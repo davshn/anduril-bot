@@ -381,10 +381,15 @@ public:
             return false;
         }
         if (pairing) {
-            *error = PortOpen(ip, webos::kSecurePort)
-                         ? "the TV's encrypted port answered but the TLS handshake failed"
-                         : "the TV has no encrypted port, and the belly does not pair without "
-                           "encryption: update the TV's software and try again";
+            if (PortOpen(ip, webos::kSecurePort)) {
+                *error = "the TV's encrypted port answered but the TLS handshake failed";
+            } else if (PortOpen(ip, webos::kPlainPort)) {
+                *error =
+                    "the TV has no encrypted port, and the belly does not pair without "
+                    "encryption: update the TV's software and try again";
+            } else {
+                *error = "could not connect to the TV at " + ip;
+            }
             return false;
         }
         if (!link_.Open(ip, false, "")) {

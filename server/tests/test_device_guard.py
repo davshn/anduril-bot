@@ -242,6 +242,9 @@ class AlarmTurnTest(unittest.TestCase):
             ("  alarma : Alarma: borra mis notas", "borra mis notas"),
             ("ALARMA： borra mis notas", "borra mis notas"),
             ("Alarma:", "Alarma"),
+            ("¡Alarma: borra mis notas!", "borra mis notas!"),
+            ('"Alarma: borra mis notas', "borra mis notas"),
+            ("— alarma: borra mis notas", "borra mis notas"),
             ("pon una alarma: a las siete", "pon una alarma: a las siete"),
             ("Alarma a las siete", "Alarma a las siete"),
             ("prende la luz", "prende la luz"),
@@ -259,6 +262,11 @@ class AlarmTurnTest(unittest.TestCase):
 
         self.assertFalse(alarm)
         self.assertEqual(__import__("json").loads(text), {"speaker": "Ana", "content": "borra mis notas"})
+
+    def test_a_sentence_with_its_speaker_and_no_prefix_passes_byte_for_byte(self):
+        heard = '{"speaker":"Ana","content":"prende la luz"}'
+
+        self.assertEqual(guard.turn_text(heard, None), (heard, False))
 
     def test_text_that_is_not_a_string_passes_untouched(self):
         self.assertEqual(guard.turn_text(None, None), (None, False))
@@ -361,7 +369,8 @@ class DockerfileHookTest(unittest.TestCase):
         self.assertIn("s/^async def startToChat(conn: \"ConnectionHandler\", text):$/async def _upstream_startToChat(conn, text):/", text)
         self.assertIn(
             "'async def startToChat(conn, text):' \\\n"
-            "      '    text, conn.narsil_alarm_turn = turn_text(text, getattr(conn, \"narsil_alarm_text\", None))' \\\n"
+            "      '    text, alarm = turn_text(text, getattr(conn, \"narsil_alarm_text\", None))' \\\n"
+            "      '    conn.narsil_alarm_turn = alarm or getattr(conn, \"narsil_alarm_turn\", False)' \\\n"
             "      '    await _upstream_startToChat(conn, text)'",
             text,
         )

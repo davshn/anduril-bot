@@ -503,7 +503,7 @@ An alarm is something you would ask her, saved for later: at its time, the belly
 - **List them.** "¿Qué alarmas tengo?" She says the belly's time first, then each alarm.
 - **Cancel.** "Cancela la alarma de las 7" or "cancela todas las alarmas". On the belly, the bell in the top strip shows the next alarm; tap it and choose **Cancelar alarma**. Alarms are set by voice only.
 
-When one rings, the belly sends the server your words marked as an alarm, and she does it with the usual tools: the light, the TV, a song with its lyrics. An alarm cannot ask Nod, write a note or set another alarm, and saying "Alarma:" aloud does not start one. She says what she did in one short sentence and stops listening. An alarm that uses the TV first turns the TV on (Wake-on-LAN, as "Encender" does) and waits up to a minute for it to answer, so a song has a TV to play on.
+When one rings, the belly sends the server your words marked as an alarm, and she does it with the usual tools: the light, the TV, a song with its lyrics. An alarm cannot ask Nod, write a note or set another alarm, and saying "Alarma:" aloud does not start one. Update your server before you flash this firmware: an older server drops the alarm. She says what she did in one short sentence and stops listening. An alarm that uses the TV first turns the TV on (Wake-on-LAN, as "Encender" does) and waits up to a minute for it to answer, so a song has a TV to play on.
 
 ### The time she uses
 

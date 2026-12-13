@@ -100,7 +100,8 @@ RUN cd core && \
       -e '/^from core\.handle\.abortHandle import handleAbortMessage$/a from core.device_guard import turn_text' handle/receiveAudioHandle.py && \
     printf '%s\n' '' '' \
       'async def startToChat(conn, text):' \
-      '    text, conn.narsil_alarm_turn = turn_text(text, getattr(conn, "narsil_alarm_text", None))' \
+      '    text, alarm = turn_text(text, getattr(conn, "narsil_alarm_text", None))' \
+      '    conn.narsil_alarm_turn = alarm or getattr(conn, "narsil_alarm_turn", False)' \
       '    await _upstream_startToChat(conn, text)' >> handle/receiveAudioHandle.py && \
     test "$(grep -c '^async def startToChat(' handle/receiveAudioHandle.py)" = 1 && \
     grep -q '^from core.device_guard import turn_text$' handle/receiveAudioHandle.py && \

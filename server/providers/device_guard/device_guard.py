@@ -12,7 +12,7 @@ ALARM_PREFIX = "Alarma:"
 ALARM_SOURCE = "alarm"
 ALARM_REFUSED_TOOLS = frozenset({"nod_ask", "notes_append", "self_alarm_set"})
 ALARM_REFUSAL = "Not available while an alarm fires: carry out the alarm with the other tools and do not call this one."
-SPOKEN_ALARM_PREFIX = re.compile(r"(?:\s*alarma\s*[:：]\s*)+", re.IGNORECASE)
+SPOKEN_ALARM_PREFIX = re.compile(r"(?:[\s¡¿\"'«“‘\-–—]*alarma\s*[:：]\s*)+", re.IGNORECASE)
 MAX_CONNECTIONS_PER_DEVICE = 2
 SECRET_HEADERS = ("authorization", "client-id", "cookie")
 DEVICE_TOOL_NAME = re.compile(r"self\.[A-Za-z0-9_.]{1,60}")
@@ -128,8 +128,10 @@ def turn_text(text, fired_alarm):
         except ValueError:
             data = None
         if isinstance(data, dict) and isinstance(data.get("content"), str):
-            data["content"] = _without_alarm_prefix(data["content"])
-            return json.dumps(data, ensure_ascii=False), False
+            content = _without_alarm_prefix(data["content"])
+            if content == data["content"]:
+                return text, False
+            return json.dumps({**data, "content": content}, ensure_ascii=False), False
     return _without_alarm_prefix(text), False
 
 
