@@ -21,13 +21,18 @@ RUN cd core/providers/tools && \
     grep -q '^    async def handle_llm_function_call($' unified_tool_handler.py && \
     grep -q '^from \.unified_tool_manager import ToolManager$' unified_tool_handler.py && \
     sed -i -e 's/^    async def handle_llm_function_call($/    async def _run_llm_function_call(/' \
-      -e '/^from \.unified_tool_manager import ToolManager$/a from .tool_errors import for_claude' unified_tool_handler.py && \
+      -e '/^from \.unified_tool_manager import ToolManager$/a from .tool_errors import for_claude\nfrom core.device_guard import alarm_refusal' unified_tool_handler.py && \
+    grep -q '^from plugins_func\.register import Action, ActionResponse$' unified_tool_handler.py && \
     printf '%s\n' '' \
       '    async def handle_llm_function_call(self, conn, function_call_data):' \
+      '        refusal = alarm_refusal(function_call_data.get("name", ""), getattr(conn, "narsil_alarm_turn", False))' \
+      '        if refusal:' \
+      '            return ActionResponse(action=Action.REQLLM, result=refusal)' \
       '        response = await self._run_llm_function_call(conn, function_call_data)' \
       '        return for_claude(function_call_data.get("name", ""), response)' >> unified_tool_handler.py && \
     grep -q '^    async def _run_llm_function_call($' unified_tool_handler.py && \
     grep -q '^from .tool_errors import for_claude$' unified_tool_handler.py && \
+    grep -q '^from core.device_guard import alarm_refusal$' unified_tool_handler.py && \
     test "$(grep -c '^    async def handle_llm_function_call(' unified_tool_handler.py)" = 1 && \
     python -m py_compile unified_tool_handler.py && \
     cd device_mcp && \
@@ -78,21 +83,38 @@ RUN cd core && \
     grep -q '^    async def handle(self, conn: "ConnectionHandler", msg_json: Dict\[str, Any\]) -> None:$' handle/textHandler/listenMessageHandler.py && \
     grep -q '^from core\.utils\.util import remove_punctuation_and_length$' handle/textHandler/listenMessageHandler.py && \
     sed -i -e 's/^    async def handle(self, conn: "ConnectionHandler", msg_json: Dict\[str, Any\]) -> None:$/    async def _upstream_handle(self, conn, msg_json):/' \
-      -e '/^from core\.utils\.util import remove_punctuation_and_length$/a from core.device_guard import listen_text_allowed' handle/textHandler/listenMessageHandler.py && \
+      -e '/^from core\.utils\.util import remove_punctuation_and_length$/a from core.device_guard import alarm_text' handle/textHandler/listenMessageHandler.py && \
     printf '%s\n' '' \
       '    async def handle(self, conn, msg_json):' \
-      '        if not listen_text_allowed(msg_json, conn.config.get("wakeup_words"), remove_punctuation_and_length):' \
-      '            msg_json.pop("text", None)' \
-      '        await self._upstream_handle(conn, msg_json)' >> handle/textHandler/listenMessageHandler.py && \
+      '        conn.narsil_alarm_text = alarm_text(msg_json, conn.config.get("wakeup_words"), remove_punctuation_and_length)' \
+      '        try:' \
+      '            await self._upstream_handle(conn, msg_json)' \
+      '        finally:' \
+      '            conn.narsil_alarm_text = None' >> handle/textHandler/listenMessageHandler.py && \
     test "$(grep -c '^    async def handle(' handle/textHandler/listenMessageHandler.py)" = 1 && \
-    grep -q '^from core.device_guard import listen_text_allowed$' handle/textHandler/listenMessageHandler.py && \
+    grep -q '^from core.device_guard import alarm_text$' handle/textHandler/listenMessageHandler.py && \
     python -m py_compile handle/textHandler/listenMessageHandler.py && \
+    test "$(grep -c '^async def startToChat(conn: "ConnectionHandler", text):$' handle/receiveAudioHandle.py)" = 1 && \
+    grep -q '^from core\.handle\.abortHandle import handleAbortMessage$' handle/receiveAudioHandle.py && \
+    sed -i -e 's/^async def startToChat(conn: "ConnectionHandler", text):$/async def _upstream_startToChat(conn, text):/' \
+      -e '/^from core\.handle\.abortHandle import handleAbortMessage$/a from core.device_guard import turn_text' handle/receiveAudioHandle.py && \
+    printf '%s\n' '' '' \
+      'async def startToChat(conn, text):' \
+      '    text, alarm = turn_text(text, getattr(conn, "narsil_alarm_text", None))' \
+      '    conn.narsil_alarm_turn = alarm or getattr(conn, "narsil_alarm_turn", False)' \
+      '    await _upstream_startToChat(conn, text)' >> handle/receiveAudioHandle.py && \
+    test "$(grep -c '^async def startToChat(' handle/receiveAudioHandle.py)" = 1 && \
+    grep -q '^from core.device_guard import turn_text$' handle/receiveAudioHandle.py && \
+    python -m py_compile handle/receiveAudioHandle.py && \
+    test "$(grep -c '^            functions = list(self\.func_handler\.get_functions())$' connection.py)" = 1 && \
+    sed -i -e 's/^            functions = list(self\.func_handler\.get_functions())$/            functions = alarm_tools(list(self.func_handler.get_functions()), getattr(self, "narsil_alarm_turn", False))/' connection.py && \
+    grep -q '^            functions = alarm_tools(list(self.func_handler.get_functions()), getattr(self, "narsil_alarm_turn", False))$' connection.py && \
     test "$(grep -c 'conn - Headers: {self\.headers}' connection.py)" = 1 && \
     test "$(grep -c '^import traceback$' connection.py)" = 1 && \
     sed -i -e 's/conn - Headers: {self\.headers}/conn - Headers: {redact_headers(self.headers)}/' \
-      -e '/^import traceback$/a from core.device_guard import redact_headers' connection.py && \
+      -e '/^import traceback$/a from core.device_guard import alarm_tools, redact_headers' connection.py && \
     grep -q 'conn - Headers: {redact_headers(self.headers)}' connection.py && \
-    grep -q '^from core.device_guard import redact_headers$' connection.py && \
+    grep -q '^from core.device_guard import alarm_tools, redact_headers$' connection.py && \
     python -m py_compile connection.py && \
     cd providers/tools/device_mcp && \
     test "$(grep -c '^    async def add_tool(self, tool_data: dict):$' mcp_client.py)" = 1 && \

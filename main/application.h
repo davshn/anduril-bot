@@ -114,10 +114,11 @@ public:
     void WakeWordInvoke(const std::string& wake_word);
 
     /**
-     * Start a conversation with `text` as the owner's first sentence (thread-safe).
-     * Does nothing unless the device is idle; the server answers it like speech.
+     * Start a conversation with `text` as its first sentence (thread-safe). `source` tells
+     * the server what sent it, such as "alarm": the server drops text it cannot place.
+     * Does nothing unless the device is idle.
      */
-    void InvokeText(const std::string& text);
+    void InvokeText(const std::string& text, const std::string& source);
     /**
      * The voice server has read the last page of the belly's tools on this audio channel
      * (thread-safe). A text invoke waits for it, so the server can call those tools.
@@ -151,6 +152,7 @@ private:
     esp_timer_handle_t startup_wake_word_hint_timer_ = nullptr;
     esp_timer_handle_t pending_text_timer_ = nullptr;
     std::string pending_text_;
+    std::string pending_text_source_;
     bool tools_listed_ = false;
     DeviceStateMachine state_machine_;
     ListeningMode listening_mode_ = kListeningModeAutoStop;
@@ -188,7 +190,7 @@ private:
     void ContinueOpenAudioChannel(ListeningMode mode);
     void BeginWakeWordInvoke(const std::string& wake_word);
     void ContinueWakeWordInvoke(const std::string& wake_word);
-    void ContinueTextInvoke(const std::string& text);
+    void ContinueTextInvoke(const std::string& text, const std::string& source);
     void SendPendingText();
     void StartListeningAudio();
     void ConfigureWakeWordForListening();

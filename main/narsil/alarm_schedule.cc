@@ -420,8 +420,6 @@ Due CheckDue(const Alarm& alarm, int64_t now) {
     return {on_time ? DueAction::kFire : DueAction::kSkip, next};
 }
 
-std::string FireText(const Alarm& alarm) { return "Alarma: " + alarm.request; }
-
 std::string ListText(const std::vector<Alarm>& list, int64_t now) {
     int year, month, month_day;
     Civil(DayOf(now), &year, &month, &month_day);
