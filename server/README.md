@@ -12,15 +12,17 @@ Nothing in this folder holds a secret. Keys, the path secret and the server's si
 
 ## How it is protected
 
-The server's README says it has not passed a network security assessment, and its authentication alone does not keep strangers out: with `server.auth.enabled: true`, the WebSocket requires a signed token, but the OTA endpoint hands that token to anyone who asks for it (`core/api/ota_handler.py`). So the server never faces the internet directly.
+The server's README says it has not passed a network security assessment, and its authentication alone does not keep strangers out: with `server.auth.enabled: true`, the WebSocket requires a signed token, but the image's OTA endpoint hands that token to anyone who asks for it (`core/api/ota_handler.py`). So the server never faces the internet directly, and the `Dockerfile` adds a device list on top.
 
 - **One open port.** Caddy is the only container that publishes a port, 443. The voice server publishes none; Caddy reaches it on the Compose network.
 - **A path secret.** Caddy answers only under `https://<domain>/<path secret>/`, strips the secret, and forwards `/xiaozhi/ota/` and `/xiaozhi/v1/` to the server. Every other path gets 404. The secret lives in the belly's NVS (inside the OTA URL you type in the portal) and on the VM.
 - **Tokens.** `server.auth` stays on with a fixed `auth_key`, so every WebSocket needs the token the OTA answer gave the belly. `allowed_devices` is empty: a device listed there skips the token check, and the default list holds a made-up MAC that anyone could claim. Tokens last a year (`expire_seconds`); the belly gets a new one each time it boots.
+- **A device list.** The path secret travels in every URL, so it is not the only key. `server.auth.devices` maps each belly's `device-id` (its MAC) to its `client-id`, a random UUID the belly keeps in its NVS and sends as a header, never in a URL. The OTA endpoint answers 404 to any other pair, so it gives it no token, and the WebSocket refuses it even with a token that is still valid. With an empty list, nobody gets in. A listed device holds at most two connections: a third closes the oldest. See [List the belly](#list-the-belly). A server set up before this lets nobody in until you list the belly: pull, `docker compose up -d --build`, then follow that step.
+- **No text without a voice.** A device can send a sentence as text instead of audio (`listen` with `state: detect`). The server takes that text only when it is one of its `wakeup_words` or starts with `Alarma:`, which is what the belly sends when an alarm rings; any other text is dropped and logged as `Text without audio dropped`.
 - **TLS.** Caddy gets a Let's Encrypt certificate through the TLS-ALPN challenge on port 443, so port 80 stays closed. The belly validates it with ESP-IDF's certificate bundle; Xiaozhi's firmware accepts `https://` OTA URLs and `wss://` WebSocket URLs (`main/ota.cc`, `docs/ota.md`).
 - **Firewall.** Oracle's security list allows only TCP 22 and 443. On the VM, Oracle's Ubuntu images ship iptables rules that reject inbound traffic other than SSH (`sudo iptables -L INPUT` shows them); Docker publishes 443 through its own chains, so that list needs no new rule. Keep SSH on keys only: `sudo sshd -T | grep passwordauthentication` must print `no`.
 
-- **Logs.** Treat `docker compose logs` as secret. The voice server logs every connection's headers, including the belly's token, and Caddy's error log can show a request's path, secret included, for example when the server is restarting. Caddy keeps no access log. Both containers rotate their logs at 10 MB, three files each.
+- **Logs.** Treat `docker compose logs` as secret. The voice server logs every connection's headers, with the token and the `client-id` replaced by `***`, but it logs the `client-id` of a device it refuses, so you can list it; and Caddy's error log can show a request's path, secret included, for example when the server is restarting. Caddy keeps no access log. Both containers rotate their logs at 10 MB, three files each.
 
 If the path secret leaks, change it in `server.env` and in `server.websocket`, restart, and type the new OTA URL on the belly. A new `auth_key` invalidates every token at once.
 
@@ -147,8 +149,23 @@ You need a domain or subdomain you control, here the made-up `voice.example.com`
 
    Caddy reports `certificate obtained successfully`, and the server reports `初始化组件: llm成功 ClaudeLLM` ("component initialized: llm succeeded").
 
-7. **Check the OTA URL.** `grep BOT_PATH_SECRET server.env` prints the path secret. Open `https://voice.example.com/<path secret>/xiaozhi/ota/` in a browser. It answers `OTA接口运行正常` ("the OTA interface is working normally") followed by the `wss://` address it sends to devices. `https://voice.example.com/` alone answers 404.
-8. **Point the belly at it.** If the belly already has your Wi-Fi, press its BOOT button while it is still starting up to enter Wi-Fi setup. Join `Xiaozhi-XXXX`, open `http://192.168.4.1`, and in the **Advanced** tab type the OTA URL from step 7. Save; the belly restarts.
+7. **Point the belly at it.** `grep BOT_PATH_SECRET server.env` prints the path secret; the OTA URL is `https://voice.example.com/<path secret>/xiaozhi/ota/`. A browser gets 404 there, as on every other path: the endpoint answers only a listed belly. If the belly already has your Wi-Fi, press its BOOT button while it is still starting up to enter Wi-Fi setup. Join `Xiaozhi-XXXX`, open `http://192.168.4.1`, and in the **Advanced** tab type the OTA URL. Save; the belly restarts.
+8. <a id="list-the-belly"></a>**List the belly.** The server refuses it the first time and logs the pair it sent:
+
+   ```sh
+   docker compose logs xiaozhi-esp32-server 2>&1 | grep -F "device not listed"
+   ```
+
+   Check that the `device-id` is your belly's MAC, then put the pair in `data/.config.yaml` under `server.auth.devices`, in place of the empty `{}`, and restart with `docker compose up -d`. Restart the belly too.
+
+   ```yaml
+   server:
+     auth:
+       devices:
+         "aa:bb:cc:dd:ee:ff": 00000000-0000-0000-0000-000000000000
+   ```
+
+   The `client-id` is now a key: anyone with it, the MAC and the path secret can talk as you. Erasing the belly's NVS makes a new one, which you list the same way.
 9. **Talk.** Say "Hi ESP" and ask "¿quién eres?". `docker compose logs -f xiaozhi-esp32-server` shows the belly connecting, the recognized text, and the answer.
 
 ### Ending a conversation
@@ -279,7 +296,7 @@ docker compose logs xiaozhi-esp32-server 2>&1 | grep -E "Claude calls self_alarm
 
 A conversation ends when you say goodbye, after 45 seconds of silence or after a command, and the server forgets it. Two memories carry what matters to the next one:
 
-- **A short profile of you.** When a conversation closes, Claude rewrites a profile of at most 1,500 characters, in Spanish: who you are, your preferences, one line per active project, what is pending. It skips commands already carried out and never keeps passwords or card numbers. The next conversation reads it in the prompt's `<memory>` section. It lives on the VM only, in `data/.narsil-memory.json` (mode 600), one entry per device; delete that file to make her forget. This is the `mem_profile` provider (`providers/memory/mem_profile.py`), a Spanish rewrite of the image's `mem_local_short`. It costs one more Claude call per conversation.
+- **A short profile of you.** When a conversation closes, Claude rewrites a profile of at most 1,500 characters, in Spanish: who you are, your preferences, one line per active project, what is pending. It skips commands already carried out and never keeps passwords or card numbers. The next conversation reads it in the prompt's `<memory>` section. It lives on the VM only, in `data/.narsil-memory.json` (mode 600), one entry per device; delete that file to make her forget. Each save first copies the file to `data/.narsil-memory.json.1`, and a rewrite that drops more than half of a profile of 200 characters or more is refused (`Profile memory kept: the new one lost more than half of it`), so one conversation cannot wipe it. To shorten it on purpose, edit the file. This is the `mem_profile` provider (`providers/memory/mem_profile.py`), a Spanish rewrite of the image's `mem_local_short`. It costs one more Claude call per conversation.
 - **Your notes, in Obsidian.** Anduril keeps one note per project or topic in the `Anduril` folder of an [Obsidian](https://obsidian.md) vault that is also a private GitHub repository. She calls `notes_search` and `notes_read` before answering about one of your projects, and `notes_append` when you say "recuerda que…" or tell her lasting news about a project. `notes_append` only adds a dated line, `- 2026-12-10: …`, or creates the note; it never changes or deletes what is written, so you can edit those notes freely. She sees only `.md` files inside that folder: she skips hidden folders such as `.obsidian` and never follows a link out of it. A line holds up to 500 characters, a note up to 200 KB, and she reads the start and the newest lines of a long note. Each search or read adds about a second before she answers.
 
 The notes reach the VM through `notes-sync` (`notes-sync.sh`), a small container of its own that runs only with the `notes` Compose profile. Every 2 minutes it commits what Anduril wrote, rebases it on your changes from GitHub and pushes. If Git cannot merge your changes and hers, every note you both changed keeps your version and hers is saved next to it as `<note> (conflicto Anduril <date> <time>).md`; her other notes stay as she left them, and a note you deleted stays deleted. While she writes a note the sync waits, and she waits for the sync, through a lock in the repository's `.git` folder, so no line she reported as saved is lost. It reaches GitHub with a deploy key that opens only that repository and that the voice server never sees, and it trusts only GitHub's published host keys (`notes-sync.known_hosts`). Without the repository, the notes tools answer that the notes are not set up, and the profile still works.
@@ -406,14 +423,14 @@ Add-Content server.env "CADDY_TLS=internal"
 (Get-Content server.env) -replace "voice.example.com", "localhost" | Set-Content server.env
 $env:HTTPS_PORT = "8443"
 docker compose up -d --build
-curl.exe -k https://localhost:8443/CHANGE-ME-run-openssl-rand-hex-24/xiaozhi/ota/
+curl.exe -k -X POST -H "device-id: aa:bb:cc:dd:ee:ff" -H "client-id: local-test" https://localhost:8443/CHANGE-ME-run-openssl-rand-hex-24/xiaozhi/ota/
 ```
 
-The server starts without real keys; only a conversation needs them. `docker compose down` stops it.
+It answers 404 and the server logs `OTA refused, device not listed`, because the example config lists no device. List that pair under `server.auth.devices` in `data/.config.yaml`, run `docker compose restart xiaozhi-esp32-server`, and the same request answers with the `wss://` address and a token. The server starts without real keys; only a conversation needs them. `docker compose down` stops it.
 
 ## Host tests
 
-The Claude, Groq and Fish Audio providers' request logic, including Claude's tool calls, the YouTube search (its request, recorded-format answers and errors), the owner's profile and notes tools, the notes sync (against local Git repositories, where Git and a POSIX shell exist), and the exit phrases, silence timeout and tool settings in `config.example.yaml`, have unit tests that need no SDK, no server image and no key:
+The Claude, Groq and Fish Audio providers' request logic, including Claude's tool calls, the YouTube search (its request, recorded-format answers and errors), the device list and the text guard, the owner's profile and notes tools, the notes sync (against local Git repositories, where Git and a POSIX shell exist), and the exit phrases, silence timeout and tool settings in `config.example.yaml`, have unit tests that need no SDK, no server image and no key:
 
 ```sh
 python -m unittest discover -s server/tests -v

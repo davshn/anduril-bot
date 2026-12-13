@@ -265,5 +265,62 @@ class NodNewsTest(unittest.TestCase):
         self.assertIn(("error", "Nod news not marked as told: OSError"), LOGGER.records)
 
 
+class ProfileProtectionTest(unittest.TestCase):
+    LONG_PROFILE = "\n".join(f"- Dato número {n} sobre el dueño." for n in range(10))
+    BACKUP_FILE = MEMORY_FILE.with_name(MEMORY_FILE.name + ".1")
+
+    def setUp(self):
+        LOGGER.records.clear()
+        for path in (MEMORY_FILE, self.BACKUP_FILE):
+            if path.exists():
+                path.unlink()
+
+    def test_an_answer_that_drops_most_of_a_long_profile_keeps_the_old_one(self):
+        save(new_provider(FakeLLM(self.LONG_PROFILE)))
+
+        result = save(new_provider(FakeLLM("Hola.")))
+
+        self.assertEqual(result, self.LONG_PROFILE)
+        stored = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(stored["aa:bb:cc:dd:ee:ff"], self.LONG_PROFILE)
+        self.assertTrue(any("lost more than half" in message for _, message in LOGGER.records))
+
+    def test_a_short_profile_can_still_be_replaced_by_a_shorter_one(self):
+        save(new_provider(FakeLLM("- Vive en Bogotá y trabaja desde casa.")))
+
+        result = save(new_provider(FakeLLM("- Vive en Cali.")))
+
+        self.assertEqual(result, "- Vive en Cali.")
+
+    def test_each_save_keeps_the_previous_file_as_a_private_backup(self):
+        save(new_provider(FakeLLM("- Vive en Bogotá.")))
+        self.assertFalse(self.BACKUP_FILE.exists())
+
+        save(new_provider(FakeLLM("- Vive en Cali.")))
+
+        backup = json.loads(self.BACKUP_FILE.read_text(encoding="utf-8"))
+        self.assertEqual(backup["aa:bb:cc:dd:ee:ff"], "- Vive en Bogotá.")
+        self.assertEqual(stat.S_IMODE(self.BACKUP_FILE.stat().st_mode), 0o600)
+
+    def test_the_example_sentences_of_the_image_are_not_the_owner_speaking(self):
+        example = Message("user", "给我讲个故事吧")
+        example.is_temporary = True
+        llm = FakeLLM()
+
+        save(new_provider(llm), [example, Message("assistant", "Había una vez")])
+        self.assertEqual(llm.calls, [])
+
+        save(new_provider(llm), [example, Message("user", "me gusta el té")])
+        self.assertNotIn("给我讲个故事吧", llm.calls[0][1])
+        self.assertIn("Dueño: me gusta el té", llm.calls[0][1])
+
+    def test_the_prompt_says_the_bot_own_sentences_are_not_a_source(self):
+        llm = FakeLLM()
+
+        save(new_provider(llm))
+
+        self.assertIn("Lo que dice Andúril no es fuente", llm.calls[0][0])
+
+
 if __name__ == "__main__":
     unittest.main()

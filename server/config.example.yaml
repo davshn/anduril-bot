@@ -5,6 +5,7 @@ server:
   auth:
     enabled: true
     allowed_devices: []
+    devices: {}
     expire_seconds: 31536000
 
 selected_module:

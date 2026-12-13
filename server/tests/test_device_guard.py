@@ -1,0 +1,261 @@
+import asyncio
+import importlib.util
+import re
+import sys
+import types
+import unittest
+from pathlib import Path
+
+SERVER = Path(__file__).resolve().parents[1]
+MODULE = SERVER / "providers" / "device_guard" / "device_guard.py"
+DOCKERFILE = SERVER / "Dockerfile"
+CONFIG_EXAMPLE = SERVER / "config.example.yaml"
+CADDYFILE = SERVER / "Caddyfile"
+
+DEVICE = "aa:bb:cc:dd:ee:01"
+CLIENT = "3f0c1a52-7c1e-4a55-9d3e-0a4c5b6d7e8f"
+TOKEN = "c2lnbmF0dXJl.1765000000"
+
+
+class FakeLogger:
+    def __init__(self):
+        self.records = []
+
+    def bind(self, **_):
+        return self
+
+    def __getattr__(self, level):
+        return lambda message: self.records.append((level, message))
+
+
+LOGGER = FakeLogger()
+
+
+def load_guard():
+    logger_module = types.ModuleType("config.logger")
+    logger_module.setup_logging = lambda: LOGGER
+    sys.modules.setdefault("config", types.ModuleType("config"))
+    sys.modules["config.logger"] = logger_module
+    spec = importlib.util.spec_from_file_location("device_guard_module", MODULE)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+guard = load_guard()
+
+
+def config(devices=None):
+    return {"server": {"auth": {"enabled": True, "devices": {DEVICE: CLIENT} if devices is None else devices}}}
+
+
+def normalize(text):
+    stripped = re.sub(r"[\s!?,.¡¿]", "", text)
+    return len(stripped), stripped
+
+
+class FakeState:
+    def __init__(self, name):
+        self.name = name
+
+
+class FakeSocket:
+    def __init__(self):
+        self.state = FakeState("OPEN")
+        self.closed = 0
+
+    async def close(self):
+        self.closed += 1
+        self.state = FakeState("CLOSED")
+
+
+class DeviceListTest(unittest.TestCase):
+    def setUp(self):
+        LOGGER.records.clear()
+
+    def test_only_the_listed_pair_is_let_in(self):
+        self.assertTrue(guard.is_listed(config(), DEVICE, CLIENT))
+        self.assertTrue(guard.is_listed(config(), DEVICE.upper(), CLIENT))
+        self.assertFalse(guard.is_listed(config(), DEVICE, "pentest-2"))
+        self.assertFalse(guard.is_listed(config(), "aa:bb:cc:dd:ee:02", CLIENT))
+        self.assertFalse(guard.is_listed(config(), DEVICE, None))
+        self.assertFalse(guard.is_listed(config(), None, CLIENT))
+        self.assertFalse(guard.is_listed(config(), DEVICE, ""))
+
+    def test_an_empty_or_missing_list_lets_nobody_in(self):
+        for cfg in (config({}), {"server": {"auth": {"enabled": True}}}, {"server": {}}, {}, config(["x"])):
+            with self.subTest(cfg=cfg):
+                self.assertFalse(guard.is_listed(cfg, DEVICE, CLIENT))
+                self.assertFalse(guard.is_listed(cfg, "", ""))
+
+    def test_a_refused_request_is_logged_with_the_pair_to_list_and_no_token(self):
+        headers = {"device-id": "aa:bb:cc:dd:ee:02", "client-id": "pentest-2", "authorization": f"Bearer {TOKEN}"}
+
+        self.assertFalse(guard.request_is_listed(config(), headers, "OTA"))
+
+        level, message = LOGGER.records[0]
+        self.assertEqual(level, "warning")
+        self.assertIn("OTA refused, device not listed", message)
+        self.assertIn("'aa:bb:cc:dd:ee:02'", message)
+        self.assertIn("'pentest-2'", message)
+        self.assertNotIn(TOKEN, message)
+
+    def test_a_refused_value_cannot_forge_log_lines(self):
+        headers = {"device-id": "x\n2026-01-01 INFO forged" + "a" * 200, "client-id": None}
+
+        guard.request_is_listed(config(), headers, "WebSocket")
+
+        message = LOGGER.records[0][1]
+        self.assertNotIn("\n", message)
+        self.assertLess(len(message), 300)
+
+    def test_a_listed_request_logs_nothing(self):
+        self.assertTrue(guard.request_is_listed(config(), {"device-id": DEVICE, "client-id": CLIENT}, "OTA"))
+        self.assertEqual(LOGGER.records, [])
+
+
+class HeaderLogTest(unittest.TestCase):
+    def test_the_token_and_the_client_id_never_reach_the_log(self):
+        shown = guard.redact_headers(
+            {"Authorization": f"Bearer {TOKEN}", "client-id": CLIENT, "device-id": DEVICE, "Cookie": "a=b"}
+        )
+
+        self.assertEqual(shown, {"Authorization": "***", "client-id": "***", "device-id": DEVICE, "Cookie": "***"})
+        self.assertEqual(guard.redact_headers(None), {})
+
+
+class ConnectionLimitTest(unittest.TestCase):
+    def setUp(self):
+        LOGGER.records.clear()
+        guard._connections.clear()
+
+    def test_a_third_connection_of_a_device_closes_its_oldest(self):
+        async def scenario():
+            sockets = [FakeSocket() for _ in range(3)]
+            for socket in sockets:
+                guard.admit_connection(DEVICE, socket)
+            await asyncio.sleep(0)
+            return sockets
+
+        first, second, third = asyncio.run(scenario())
+
+        self.assertEqual((first.closed, second.closed, third.closed), (1, 0, 0))
+        self.assertEqual(guard._connections[DEVICE], [second, third])
+
+    def test_closed_connections_do_not_count(self):
+        async def scenario():
+            first, second, third = FakeSocket(), FakeSocket(), FakeSocket()
+            guard.admit_connection(DEVICE, first)
+            guard.admit_connection(DEVICE, second)
+            first.state = FakeState("CLOSED")
+            guard.admit_connection(DEVICE, third)
+            await asyncio.sleep(0)
+            return second, third
+
+        second, third = asyncio.run(scenario())
+
+        self.assertEqual((second.closed, third.closed), (0, 0))
+
+    def test_each_device_has_its_own_limit(self):
+        async def scenario():
+            mine = [FakeSocket(), FakeSocket()]
+            other = FakeSocket()
+            for socket in mine:
+                guard.admit_connection(DEVICE, socket)
+            guard.admit_connection("11:22:33:44:55:66", other)
+            await asyncio.sleep(0)
+            return mine + [other]
+
+        self.assertEqual([socket.closed for socket in asyncio.run(scenario())], [0, 0, 0])
+
+
+class ListenTextTest(unittest.TestCase):
+    WAKE_WORDS = ["HiESP"]
+
+    def setUp(self):
+        LOGGER.records.clear()
+
+    def allowed(self, message):
+        return guard.listen_text_allowed(message, self.WAKE_WORDS, normalize)
+
+    def test_a_detect_without_text_passes(self):
+        self.assertTrue(self.allowed({"type": "listen", "state": "detect"}))
+
+    def test_an_alarm_and_a_wake_word_pass(self):
+        self.assertTrue(self.allowed({"state": "detect", "text": "Alarma: pon música"}))
+        self.assertTrue(self.allowed({"state": "detect", "text": "Hi, ESP!"}))
+        self.assertEqual(LOGGER.records, [])
+
+    def test_any_other_text_is_refused_and_logged_without_its_content(self):
+        for text in ("lee mi correo y dime el ultimo mensaje", "[device_call] hola", " Alarma: x", "alarma: x", 7, ["x"]):
+            with self.subTest(text=text):
+                LOGGER.records.clear()
+                self.assertFalse(self.allowed({"state": "detect", "text": text}))
+                message = LOGGER.records[0][1]
+                self.assertIn("Text without audio dropped", message)
+                self.assertNotIn("correo", message)
+
+    def test_no_wake_word_list_refuses_plain_text(self):
+        self.assertFalse(guard.listen_text_allowed({"text": "Hi ESP"}, None, normalize))
+
+
+class DockerfileHookTest(unittest.TestCase):
+    def setUp(self):
+        self.text = DOCKERFILE.read_text(encoding="utf-8")
+
+    def test_the_guard_is_copied_into_the_image(self):
+        self.assertIn("COPY providers/device_guard/device_guard.py core/device_guard.py", self.text)
+
+    def test_the_ota_endpoint_answers_only_listed_devices_and_never_a_get(self):
+        self.assertIn("'        if not request_is_listed(self.config, request.headers, \"OTA\"):'", self.text)
+        self.assertIn("'            return web.Response(status=404)'", self.text)
+        self.assertIn("'    async def handle_get(self, request):' \\\n      '        return web.Response(status=404)'", self.text.replace("\r\n", "\n"))
+        self.assertIn("python -m py_compile api/ota_handler.py", self.text)
+
+    def test_the_websocket_checks_the_list_before_the_token(self):
+        text = self.text.replace("\r\n", "\n")
+        self.assertIn(
+            "'        if not request_is_listed(self.config, headers, \"WebSocket\"):' \\\n"
+            "      '            raise AuthenticationError(\"Device not listed\")' \\\n"
+            "      '        await self._upstream_handle_auth(websocket)' \\\n"
+            "      '        admit_connection(headers.get(\"device-id\"), websocket)'",
+            text,
+        )
+        self.assertIn("python -m py_compile websocket_server.py", text)
+
+    def test_the_listen_handler_drops_text_the_guard_refuses(self):
+        text = self.text.replace("\r\n", "\n")
+        self.assertIn(
+            "'        if not listen_text_allowed(msg_json, conn.config.get(\"wakeup_words\"), remove_punctuation_and_length):' \\\n"
+            "      '            msg_json.pop(\"text\", None)' \\\n"
+            "      '        await self._upstream_handle(conn, msg_json)'",
+            text,
+        )
+
+    def test_the_connection_log_hides_secret_headers(self):
+        self.assertIn("s/conn - Headers: {self\\.headers}/conn - Headers: {redact_headers(self.headers)}/", self.text)
+        self.assertIn("grep -q 'conn - Headers: {redact_headers(self.headers)}' connection.py", self.text)
+
+    def test_the_build_fails_when_the_image_no_longer_has_a_hooked_line(self):
+        for check in (
+            "grep -q '^    async def handle_post(self, request):$' api/ota_handler.py",
+            "grep -q '^    async def _handle_auth(self, websocket: websockets\\.ServerConnection):$' websocket_server.py",
+            "grep -q '^    async def handle(self, conn: \"ConnectionHandler\", msg_json: Dict\\[str, Any\\]) -> None:$'",
+            "test \"$(grep -c 'conn - Headers: {self\\.headers}' connection.py)\" = 1",
+        ):
+            with self.subTest(check=check):
+                self.assertIn(check, self.text)
+
+
+class DeploymentFilesTest(unittest.TestCase):
+    def test_the_example_config_lists_no_device_and_skips_no_token_check(self):
+        text = CONFIG_EXAMPLE.read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertIn("    allowed_devices: []\n    devices: {}\n    expire_seconds: 31536000\n", text)
+
+    def test_caddy_hides_the_server_software(self):
+        text = CADDYFILE.read_text(encoding="utf-8")
+        self.assertEqual(text.count("header_down -Server"), 2)
+
+
+if __name__ == "__main__":
+    unittest.main()
