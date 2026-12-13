@@ -1431,20 +1431,20 @@ void Application::WakeWordInvoke(const std::string& wake_word) {
     }
 }
 
-void Application::InvokeText(const std::string& text) {
+void Application::InvokeText(const std::string& text, const std::string& source) {
     if (!protocol_) {
         return;
     }
-    Schedule([this, text]() {
+    Schedule([this, text, source]() {
         if (GetDeviceState() != kDeviceStateIdle || !SetDeviceState(kDeviceStateConnecting)) {
             return;
         }
         // Let the state change reach the UI before OpenAudioChannel blocks.
-        Schedule([this, text]() { ContinueTextInvoke(text); });
+        Schedule([this, text, source]() { ContinueTextInvoke(text, source); });
     });
 }
 
-void Application::ContinueTextInvoke(const std::string& text) {
+void Application::ContinueTextInvoke(const std::string& text, const std::string& source) {
     if (GetDeviceState() != kDeviceStateConnecting) {
         return;
     }
@@ -1458,6 +1458,7 @@ void Application::ContinueTextInvoke(const std::string& text) {
         }
     }
     pending_text_ = text;
+    pending_text_source_ = source;
     if (tools_listed_) {
         SendPendingText();
         return;
@@ -1503,7 +1504,7 @@ void Application::SendPendingText() {
         return;
     }
     ESP_LOGI(TAG, "Text invoke%s: %s", tools_listed_ ? "" : " without the tool list", text.c_str());
-    protocol_->SendWakeWordDetected(text);
+    protocol_->SendWakeWordDetected(text, pending_text_source_);
     SetListeningMode(GetDefaultListeningMode());
 }
 
