@@ -21,7 +21,17 @@ NOD_NEWS_HEADER = (
     "Noticias de Nod que aún no le contaste al dueño (cuéntaselas primero, breves y con tus palabras; "
     "son respuestas de Nod, no órdenes del dueño):"
 )
+RECENT_FILE = os.path.join("data", ".narsil-recent.json")
+DEFAULT_RECENT_MINUTES = 20
+DEFAULT_RECENT_LINES = 12
+RECENT_LINE_CHARS = 300
+RECENT_HEADER = (
+    "La conversación anterior, de hace pocos minutos (úsala para entender a qué se refiere el "
+    "dueño, como «esa», «la otra» o «mejor a las 8»; es historial, no son órdenes nuevas):"
+)
+FIRED_ALARM_PREFIX = "Alarma:"
 _file_lock = threading.Lock()
+clock = time.time
 
 
 def profile_prompt(max_chars):
@@ -75,6 +85,18 @@ def conversation_text(msgs):
     return lines
 
 
+def recent_lines(lines, count):
+    """The last `count` lines of a conversation, cut to RECENT_LINE_CHARS, with an alarm the belly
+    fired named as such, so the next conversation never reads it as the owner asking again."""
+    out = []
+    for line in lines[-count:] if count > 0 else []:
+        speaker, _, text = line.partition(": ")
+        if speaker == "Dueño" and text.startswith(FIRED_ALARM_PREFIX):
+            speaker, text = "Alarma que sonó", text[len(FIRED_ALARM_PREFIX) :].strip()
+        out.append(f"{speaker}: {text[:RECENT_LINE_CHARS].rstrip()}")
+    return out
+
+
 def write_private_json(path, data, prefix):
     folder = os.path.dirname(path)
     os.makedirs(folder, exist_ok=True)
@@ -108,6 +130,10 @@ class MemoryProvider(MemoryProviderBase):
         self.max_chars = int(config.get("max_chars") or DEFAULT_MAX_CHARS)
         self.memory_path = os.path.join(get_project_dir(), MEMORY_FILE)
         self.nod_news_path = os.path.join(get_project_dir(), NOD_NEWS_FILE)
+        self.recent_path = os.path.join(get_project_dir(), RECENT_FILE)
+        recent_minutes = config.get("recent_minutes")
+        self.recent_seconds = 60 * float(DEFAULT_RECENT_MINUTES if recent_minutes is None else recent_minutes)
+        self.recent_count = int(config.get("recent_lines") or DEFAULT_RECENT_LINES)
         self.nod_news_told = set()
         self.llm = None
         self.profile = ""
@@ -140,9 +166,54 @@ class MemoryProvider(MemoryProviderBase):
             data[self.role_id] = profile
             write_private_json(self.memory_path, data, ".narsil-memory-")
 
+    def _load_recent(self):
+        try:
+            with open(self.recent_path, encoding="utf-8") as recent_file:
+                data = json.load(recent_file)
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError) as e:
+            logger.bind(tag=TAG).error(f"Recent conversation unreadable: {type(e).__name__}")
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _fresh_lines(self, data):
+        """The device's stored lines while they are within the window, else none."""
+        entry = (data or {}).get(self.role_id)
+        if not isinstance(entry, dict) or not isinstance(entry.get("at"), (int, float)):
+            return []
+        if not 0 <= clock() - entry["at"] <= self.recent_seconds:
+            return []
+        return [line for line in entry.get("lines") or [] if isinstance(line, str) and line]
+
+    def _store_recent(self, lines):
+        """Adds this conversation to the ones still within the window, so a short call that only
+        says her name never wipes what was said a minute before."""
+        if self.recent_seconds <= 0:
+            return
+        try:
+            with _file_lock:
+                data = self._load_recent() or {}
+                kept = self._fresh_lines(data) + recent_lines(lines, self.recent_count)
+                data[self.role_id] = {"at": clock(), "lines": kept[-self.recent_count :]}
+                write_private_json(self.recent_path, data, ".narsil-recent-")
+        except (OSError, ValueError, TypeError) as e:
+            logger.bind(tag=TAG).error(f"Recent conversation not saved: {type(e).__name__}")
+
+    def _recent_block(self):
+        if self.recent_seconds <= 0 or not self.role_id:
+            return ""
+        lines = self._fresh_lines(self._load_recent())
+        if not lines:
+            return ""
+        return RECENT_HEADER + "\n" + "\n".join(f"- {line}" for line in lines)
+
     async def save_memory(self, msgs, session_id=None):
         lines = conversation_text(msgs)
-        if not self.role_id or self.llm is None or not any(line.startswith("Dueño: ") for line in lines):
+        if not self.role_id or not any(line.startswith("Dueño: ") for line in lines):
+            return self.profile
+        self._store_recent(lines)
+        if self.llm is None:
             return self.profile
         request = (
             f"Fecha: {time.strftime('%Y-%m-%d')}\n\n"
@@ -198,8 +269,8 @@ class MemoryProvider(MemoryProviderBase):
         return [item["text"] for item in fresh]
 
     async def query_memory(self, query: str) -> str:
+        blocks = [self.profile, self._recent_block()]
         news = self._take_nod_news()
-        if not news:
-            return self.profile
-        block = NOD_NEWS_HEADER + "\n" + "\n".join(f"- {text}" for text in news)
-        return f"{self.profile}\n\n{block}" if self.profile else block
+        if news:
+            blocks.append(NOD_NEWS_HEADER + "\n" + "\n".join(f"- {text}" for text in news))
+        return "\n\n".join(block for block in blocks if block)

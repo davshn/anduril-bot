@@ -77,6 +77,7 @@ def load_provider():
 
 provider_module = load_provider()
 MEMORY_FILE = Path(PROJECT_DIR) / "data" / ".narsil-memory.json"
+RECENT_FILE = Path(PROJECT_DIR) / "data" / ".narsil-recent.json"
 
 
 def conversation():
@@ -101,8 +102,9 @@ def save(provider, msgs=None):
 class ProfileMemoryTest(unittest.TestCase):
     def setUp(self):
         LOGGER.records.clear()
-        if MEMORY_FILE.exists():
-            MEMORY_FILE.unlink()
+        for path in (MEMORY_FILE, RECENT_FILE):
+            if path.exists():
+                path.unlink()
 
     def test_the_profile_is_updated_from_the_conversation_and_the_current_profile(self):
         MEMORY_FILE.parent.mkdir(exist_ok=True)
@@ -129,7 +131,9 @@ class ProfileMemoryTest(unittest.TestCase):
 
         provider = new_provider(FakeLLM())
 
-        self.assertEqual(asyncio.run(provider.query_memory("hola")), "- Prefiere respuestas cortas.")
+        memory = asyncio.run(provider.query_memory("hola"))
+        self.assertEqual(memory.split("\n\n")[0], "- Prefiere respuestas cortas.")
+        self.assertNotIn("Otro dispositivo", memory)
         stored = json.loads(MEMORY_FILE.read_text(encoding="utf-8"))
         self.assertEqual(stored["11:22:33:44:55:66"], "- Otro dispositivo.")
         self.assertEqual(stat.S_IMODE(MEMORY_FILE.stat().st_mode), 0o600)
@@ -196,7 +200,7 @@ NOD_FILE = Path(PROJECT_DIR) / "data" / ".nod-pending.json"
 class NodNewsTest(unittest.TestCase):
     def setUp(self):
         LOGGER.records.clear()
-        for path in (MEMORY_FILE, NOD_FILE):
+        for path in (MEMORY_FILE, NOD_FILE, RECENT_FILE):
             if path.exists():
                 path.unlink()
         MEMORY_FILE.parent.mkdir(exist_ok=True)
@@ -271,7 +275,7 @@ class ProfileProtectionTest(unittest.TestCase):
 
     def setUp(self):
         LOGGER.records.clear()
-        for path in (MEMORY_FILE, self.BACKUP_FILE):
+        for path in (MEMORY_FILE, self.BACKUP_FILE, RECENT_FILE):
             if path.exists():
                 path.unlink()
 
@@ -320,6 +324,135 @@ class ProfileProtectionTest(unittest.TestCase):
         save(new_provider(llm))
 
         self.assertIn("Lo que dice Andúril no es fuente", llm.calls[0][0])
+
+
+
+
+class RecentConversationTest(unittest.TestCase):
+    def setUp(self):
+        LOGGER.records.clear()
+        for path in (MEMORY_FILE, NOD_FILE, RECENT_FILE):
+            if path.exists():
+                path.unlink()
+        self.clock = [1_000_000.0]
+        self.original_clock = provider_module.clock
+        provider_module.clock = lambda: self.clock[0]
+
+    def tearDown(self):
+        provider_module.clock = self.original_clock
+
+    def chat(self, *pairs):
+        msgs = [Message("system", "Eres Andúril.")]
+        for owner, bot in pairs:
+            msgs += [Message("user", owner), Message("assistant", bot)]
+        return msgs
+
+    def test_the_last_conversation_reaches_the_next_one_as_history(self):
+        save(new_provider(FakeLLM("- Vive en Bogotá.")), self.chat(("Pon una alarma a las 7 con música", "Listo, a las 7.")))
+        self.clock[0] += 5 * 60
+
+        memory = asyncio.run(new_provider(FakeLLM()).query_memory("mejor a las 8"))
+
+        self.assertTrue(memory.startswith("- Vive en Bogotá.\n\n"))
+        self.assertIn("no son órdenes nuevas", memory)
+        self.assertIn("- Dueño: Pon una alarma a las 7 con música", memory)
+        self.assertIn("- Andúril: Listo, a las 7.", memory)
+        self.assertEqual(stat.S_IMODE(RECENT_FILE.stat().st_mode), 0o600)
+
+    def test_a_short_call_right_after_keeps_the_conversation_before_it(self):
+        save(new_provider(FakeLLM("- Perfil.")), self.chat(("Pon música de Soda Stereo", "Sonando.")))
+        self.clock[0] += 60
+        save(new_provider(FakeLLM("- Perfil.")), self.chat(("Andúril", "¿Sí?")))
+        self.clock[0] += 60
+
+        memory = asyncio.run(new_provider(FakeLLM()).query_memory("súbele"))
+
+        block = memory.split("\n\n", 1)[1].splitlines()[1:]
+        self.assertEqual(
+            block,
+            ["- Dueño: Pon música de Soda Stereo", "- Andúril: Sonando.", "- Dueño: Andúril", "- Andúril: ¿Sí?"],
+        )
+
+    def test_a_conversation_after_the_window_starts_the_history_again(self):
+        save(new_provider(FakeLLM("- Perfil.")), self.chat(("vieja", "x")))
+        self.clock[0] += 30 * 60
+        save(new_provider(FakeLLM("- Perfil.")), self.chat(("nueva", "y")))
+
+        memory = asyncio.run(new_provider(FakeLLM()).query_memory("hola"))
+
+        self.assertIn("- Dueño: nueva", memory)
+        self.assertNotIn("vieja", memory)
+
+    def test_an_old_conversation_is_left_out(self):
+        save(new_provider(FakeLLM("- Vive en Bogotá.")), self.chat(("Pon música de Soda Stereo", "Sonando.")))
+        self.clock[0] += 21 * 60
+
+        memory = asyncio.run(new_provider(FakeLLM()).query_memory("hola"))
+
+        self.assertEqual(memory, "- Vive en Bogotá.")
+
+    def test_the_window_and_the_number_of_lines_come_from_the_config(self):
+        config = {"type": "mem_profile", "recent_minutes": 60, "recent_lines": 2}
+        pairs = [(f"pregunta {n}", f"respuesta {n}") for n in range(3)]
+        save(new_provider(FakeLLM("- Perfil."), config=config), self.chat(*pairs))
+        self.clock[0] += 40 * 60
+
+        memory = asyncio.run(new_provider(FakeLLM(), config=config).query_memory("hola"))
+
+        self.assertIn("- Dueño: pregunta 2", memory)
+        self.assertIn("- Andúril: respuesta 2", memory)
+        self.assertNotIn("pregunta 1", memory)
+
+    def test_zero_minutes_turns_it_off(self):
+        config = {"type": "mem_profile", "recent_minutes": 0}
+        save(new_provider(FakeLLM("- Perfil."), config=config), self.chat(("hola", "¿Sí?")))
+
+        memory = asyncio.run(new_provider(FakeLLM(), config=config).query_memory("hola"))
+
+        self.assertEqual(memory, "- Perfil.")
+        self.assertFalse(RECENT_FILE.exists())
+
+    def test_it_is_kept_per_device_and_even_when_the_profile_cannot_be_updated(self):
+        save(new_provider(FakeLLM(error=RuntimeError("overloaded"))), self.chat(("pon la luz azul", "Listo.")))
+        save(new_provider(FakeLLM(error=RuntimeError("overloaded")), device="11:22:33:44:55:66"), self.chat(("otro", "x")))
+
+        memory = asyncio.run(new_provider(FakeLLM()).query_memory("hola"))
+
+        self.assertIn("- Dueño: pon la luz azul", memory)
+        self.assertNotIn("otro", memory)
+
+    def test_a_fired_alarm_is_never_history_the_owner_said(self):
+        save(new_provider(FakeLLM("- Perfil.")), self.chat(("Alarma: prende la luz", "Buenos días, ya prendí la luz.")))
+
+        memory = asyncio.run(new_provider(FakeLLM()).query_memory("gracias"))
+
+        self.assertIn("- Alarma que sonó: prende la luz", memory)
+        self.assertNotIn("Dueño: Alarma", memory)
+
+    def test_long_lines_are_cut(self):
+        save(new_provider(FakeLLM("- Perfil.")), self.chat(("palabra " * 200, "ok")))
+
+        memory = asyncio.run(new_provider(FakeLLM()).query_memory("hola"))
+
+        owner_line = next(line for line in memory.splitlines() if line.startswith("- Dueño: "))
+        self.assertLessEqual(len(owner_line), len("- Dueño: ") + 300)
+
+    def test_an_unreadable_file_gives_no_history_and_logs_no_content(self):
+        RECENT_FILE.parent.mkdir(exist_ok=True)
+        RECENT_FILE.write_text("{not json", encoding="utf-8")
+        MEMORY_FILE.write_text(json.dumps({"aa:bb:cc:dd:ee:ff": "- Perfil."}), encoding="utf-8")
+
+        memory = asyncio.run(new_provider(FakeLLM()).query_memory("hola"))
+
+        self.assertEqual(memory, "- Perfil.")
+        self.assertIn(("error", "Recent conversation unreadable: JSONDecodeError"), LOGGER.records)
+
+    def test_the_log_never_holds_the_recent_lines(self):
+        save(new_provider(FakeLLM("- Perfil.")), self.chat((f"Recuerda que {SECRET_FACT}", "Listo.")))
+        asyncio.run(new_provider(FakeLLM()).query_memory("hola"))
+
+        logged = " ".join(message for _, message in LOGGER.records)
+        self.assertNotIn("Bruno", logged)
 
 
 if __name__ == "__main__":

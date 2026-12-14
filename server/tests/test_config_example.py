@@ -79,6 +79,16 @@ class ToolCallingTest(unittest.TestCase):
     def test_claude_runs_without_thinking_so_the_history_can_change(self):
         self.assertRegex(read_config(), r"(?m)^    thinking: disabled$")
 
+    def test_haiku_runs_at_its_default_medium_effort(self):
+        text = read_config()
+        self.assertRegex(text, r"(?m)^    model_name: claude-haiku-5-5$")
+        self.assertRegex(text, r"(?m)^    effort: medium$")
+
+    def test_the_last_conversation_reaches_the_next_one_for_twenty_minutes(self):
+        text = read_config()
+        self.assertRegex(text, r"(?m)^    recent_minutes: 20$")
+        self.assertRegex(text, r"(?m)^    recent_lines: 12$")
+
 
 if __name__ == "__main__":
     unittest.main()

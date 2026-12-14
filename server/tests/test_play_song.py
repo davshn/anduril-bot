@@ -707,6 +707,72 @@ class RelevanceTest(RoutedTest):
         self.assertEqual(answer["suggestions"], ["Canción Inventada (Official Video)"])
         self.assertEqual(DEVICE_CALLS, [])
 
+    def test_a_long_word_misheard_by_a_letter_or_two_still_matches(self):
+        videos_route(("vidSoda00001", "Grupo Inventado - Persiana Americana", "Canal Prueba", 200))
+        for query, track in (("persiana amerikana", ""), ("pon persiana amerikana", "Persiana Amerikana")):
+            DEVICE_CALLS.clear()
+            answer = json.loads(run(conn(), query=query, artist="Grupo Inventado" if track else "", track=track).result)
+            self.assertEqual(answer["video_id"], "vidSoda00001", query)
+
+    def test_an_artist_alone_must_still_match_exactly(self):
+        videos_route(("vidOther001", "Tema Distinto", "Canal Inventado", 200))
+        answer = json.loads(run(query="pon música de Los Inventados", artist="Los Inventados").result)
+        self.assertEqual(answer["found"], False)
+        self.assertEqual(casts(), [])
+
+    def test_a_short_word_must_still_match_exactly(self):
+        videos_route(("vidAmor00001", "Kraken - Amor", "Canal Inventado", 200))
+        answer = json.loads(run(query="amar").result)
+        self.assertEqual(answer["found"], False)
+        self.assertEqual(casts(), [])
+
+    def test_a_different_long_word_is_not_taken_for_a_misheard_one(self):
+        videos_route(("vidOther001", "Grupo Inventado - Ventana Americana", "Canal Inventado", 200))
+        answer = json.loads(run(query="persiana americana").result)
+        self.assertEqual(answer["found"], False)
+        self.assertEqual(casts(), [])
+
+    def test_when_artist_and_track_find_nothing_the_owner_words_are_searched_once_more(self):
+        results = {
+            "Grupo Inventado Nombre Equivocado": [("vidWrong0001", "Otro Grupo - Otra Cosa", "Canal Prueba")],
+            "pon la de la ventana del grupo inventado": [("vidRight0001", "Grupo Inventado - La Ventana", "Canal Prueba")],
+        }
+
+        def search(params):
+            items = [
+                {"id": {"kind": "youtube#video", "videoId": vid}, "snippet": {"title": title, "channelTitle": channel, "channelId": "UCx"}}
+                for vid, title, channel in results.get(params["q"], [])
+            ]
+            return FakeResponse(200, {"items": items})
+
+        FakeClient.routes[YOUTUBE_SEARCH] = search
+        FakeClient.routes[YOUTUBE_VIDEOS] = FakeResponse(
+            200, {"items": [{"id": v, "contentDetails": {"duration": "PT200S"}} for v in ("vidWrong0001", "vidRight0001")]}
+        )
+
+        answer = json.loads(
+            run(query="pon la de la ventana del grupo inventado", artist="Grupo Inventado", track="Nombre Equivocado").result
+        )
+
+        self.assertEqual(answer["video_id"], "vidRight0001")
+        self.assertEqual(
+            [c["params"]["q"] for c in calls_to(YOUTUBE_SEARCH)],
+            ["Grupo Inventado Nombre Equivocado", "pon la de la ventana del grupo inventado"],
+        )
+
+    def test_the_second_search_still_needs_the_owner_words_and_offers_the_first_titles(self):
+        videos_route(("vidOther001", "Otro Grupo - Tema Distinto", "Canal Inventado", 200))
+        answer = json.loads(run(query="pon déjalo ser", artist="Los Inventados", track="Déjalo ser").result)
+        self.assertEqual(answer["found"], False)
+        self.assertEqual(answer["suggestions"], ["Otro Grupo - Tema Distinto"])
+        self.assertEqual(len(calls_to(YOUTUBE_SEARCH)), 2)
+        self.assertEqual(casts(), [])
+
+    def test_a_request_without_a_track_is_searched_only_once(self):
+        answer = json.loads(run(query="Pandorid").result)
+        self.assertEqual(answer["found"], False)
+        self.assertEqual(len(calls_to(YOUTUBE_SEARCH)), 1)
+
     def test_not_found_logs_only_counts(self):
         run(query="Pandorid")
         text = " ".join(message for _, message in LOGGER.records)
