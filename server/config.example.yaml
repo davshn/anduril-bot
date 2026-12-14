@@ -29,7 +29,7 @@ LLM:
     api_key: sk-ant-EXAMPLE-not-a-real-key
     model_name: claude-haiku-5-5
     max_tokens: 8192
-    effort: low
+    effort: medium
     fallbacks: none
     thinking: disabled
 
