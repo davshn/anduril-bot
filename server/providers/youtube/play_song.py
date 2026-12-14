@@ -1,4 +1,5 @@
 import asyncio
+import difflib
 import json
 import re
 import time
@@ -33,6 +34,8 @@ MAX_LINE_BYTES = 120
 MAX_PAYLOAD_BYTES = 16 * 1024
 REPEAT_SECONDS = 15.0
 SUGGESTIONS = 2
+FUZZY_MIN_LENGTH = 5
+FUZZY_RATIO = 0.8
 GUARD_ATTRIBUTE = "_play_song_guard"
 
 PLAY_SONG_FUNCTION_DESC = {
@@ -218,10 +221,30 @@ def significant(text):
     return [w for w in found if w not in STOP_WORDS] or found
 
 
+def word_found(word, found):
+    """True when `word` is in `found`, or, for a word of FUZZY_MIN_LENGTH letters or more, when a
+    word there differs from it only as speech recognition tends to ("amerikana", "americana")."""
+    if word in found:
+        return True
+    if len(word) < FUZZY_MIN_LENGTH:
+        return False
+    return any(
+        len(other) >= FUZZY_MIN_LENGTH and difflib.SequenceMatcher(None, word, other).ratio() >= FUZZY_RATIO
+        for other in found
+    )
+
+
+def all_found(needed, found, fuzzy):
+    if not fuzzy:
+        return set(needed) <= found
+    return all(word_found(word, found) for word in needed)
+
+
 def eligible(videos, entries, query, artist, track):
     """Videos worth playing: those whose title and channel hold every significant word of the
-    asked song or of the asked artist, or whose length matches a lyrics entry with the asked
-    track name."""
+    asked song, each allowing for a misheard letter or two, or every word of the asked artist,
+    exactly, or whose length matches a lyrics entry with the asked track name. The artist stays
+    exact so a channel with a similar word never passes for another artist."""
     by_artist = bool(artist) and not track
     needed = significant(artist if by_artist else track or query)
     wanted_artist = set(significant(artist)) if artist else None
@@ -229,7 +252,7 @@ def eligible(videos, entries, query, artist, track):
     for video in videos:
         channel = CAMEL_BOUNDARY.sub(" ", CHANNEL_NOISE.sub("", video["channel"] or ""))
         found = set(words(f"{video['title']} {channel}"))
-        if set(needed) <= found or (wanted_artist and wanted_artist <= found):
+        if all_found(needed, found, not by_artist) or (wanted_artist and all_found(wanted_artist, found, False)):
             out.append(video)
         elif not by_artist and video.get("duration") is not None and any(
             significant(e.get("track")) == needed and abs(e["duration"] - video["duration"]) <= LOOSE_MATCH_SECONDS
@@ -336,6 +359,19 @@ def _answer(text):
     return ActionResponse(Action.REQLLM, text, None)
 
 
+async def _lyrics(client_factory, videos, artist, track, lyrics):
+    """Synced lyrics entries for the first video, by the asked artist and track or its title."""
+    if not lyrics:
+        return []
+    guess_artist, guess_track = clean_title(videos[0]["title"], videos[0]["channel"])
+    try:
+        async with client_factory(timeout=httpx.Timeout(LRCLIB_TIMEOUT, connect=3.0)) as client:
+            return await find_lyrics(client, artist or guess_artist, track or guess_track, videos[0].get("duration"))
+    except (httpx.HTTPError, ValueError) as error:
+        logger.bind(tag=TAG).error(f"LRCLIB failed: {type(error).__name__}")
+        return []
+
+
 async def play(conn, config, query, artist="", track="", lyrics=True, client_factory=httpx.AsyncClient):
     api_key = str(config.get("api_key") or "").strip()
     if not api_key:
@@ -346,34 +382,41 @@ async def play(conn, config, query, artist="", track="", lyrics=True, client_fac
     if not (query or track):
         return _answer("Say which song to play.")
     started = time.monotonic()
-    try:
-        async with client_factory(timeout=httpx.Timeout(YOUTUBE_TIMEOUT, connect=4.0)) as client:
-            videos, error = await find_videos(client, api_key, f"{artist} {track}".strip() if track else query)
-    except (httpx.HTTPError, ValueError) as error:
-        logger.bind(tag=TAG).error(f"Song search failed: {type(error).__name__}")
-        return _answer("YouTube did not answer; try again in a moment.")
-    if error:
-        return _answer(error)
-    if not videos:
-        return _answer(f"No song found on YouTube for \"{query or track}\".")
-
-    entries = []
-    if lyrics:
-        guess_artist, guess_track = clean_title(videos[0]["title"], videos[0]["channel"])
+    first_search = f"{artist} {track}".strip() if track else query
+    attempts = [(first_search, artist, track)]
+    if track and query and words(query) != words(first_search):
+        # The model's artist and track can be wrong where the owner's own words are not.
+        attempts.append((query, "", ""))
+    suggestions = None
+    videos, entries, playable = [], [], []
+    for number, (search_text, wanted_artist, wanted_track) in enumerate(attempts):
         try:
-            async with client_factory(timeout=httpx.Timeout(LRCLIB_TIMEOUT, connect=3.0)) as client:
-                entries = await find_lyrics(
-                    client, artist or guess_artist, track or guess_track, videos[0].get("duration")
-                )
-        except (httpx.HTTPError, ValueError) as error:
-            logger.bind(tag=TAG).error(f"LRCLIB failed: {type(error).__name__}")
-    playable = eligible(videos, entries, query, artist, track)
+            async with client_factory(timeout=httpx.Timeout(YOUTUBE_TIMEOUT, connect=4.0)) as client:
+                videos, error = await find_videos(client, api_key, search_text)
+        except (httpx.HTTPError, ValueError) as failure:
+            logger.bind(tag=TAG).error(f"Song search failed: {type(failure).__name__}")
+            if number == 0:
+                return _answer("YouTube did not answer; try again in a moment.")
+            break
+        if error:
+            if number == 0:
+                return _answer(error)
+            break
+        if not videos:
+            continue
+        if suggestions is None:
+            suggestions = [video["title"] for video in videos[:SUGGESTIONS]]
+        entries = await _lyrics(client_factory, videos, wanted_artist, wanted_track, lyrics)
+        playable = eligible(videos, entries, query, wanted_artist, wanted_track)
+        if playable:
+            break
+    if suggestions is None:
+        return _answer(f"No song found on YouTube for \"{query or track}\".")
     if not playable:
         logger.bind(tag=TAG).info(
-            f"Song: {len(videos)} video(s), {len(entries)} synced lyric(s), not found, "
-            f"{round((time.monotonic() - started) * 1000)} ms"
+            f"Song: {len(videos)} video(s), {len(entries)} synced lyric(s), not found after "
+            f"{len(attempts)} search(es), {round((time.monotonic() - started) * 1000)} ms"
         )
-        suggestions = [video["title"] for video in videos[:SUGGESTIONS]]
         return _answer(
             json.dumps({"found": False, "asked": query or track, "suggestions": suggestions}, ensure_ascii=False)
         )
