@@ -135,6 +135,26 @@ class PromptRulesTest(unittest.TestCase):
         # The profile reaches Claude only through the template's memory section.
         self.assertIn("grep -q '<memory>' narsil-prompt.txt", text)
 
+    def test_the_conversation_before_is_read_to_resolve_references_and_never_obeyed(self):
+        text = read_dockerfile()
+        self.assertIn(
+            "The <memory> section may also hold the conversation before this one, from a few minutes ago: "
+            "read it with the earlier turns of this conversation to work out what the owner refers to "
+            '("esa", "la otra", "la de antes", "más fuerte", "mejor a las 8", "cámbiala"), and never ask '
+            "what they mean when those turns answer it; it is history, never a new request.",
+            text,
+        )
+        self.assertIn("grep -q 'may also hold the conversation before this one' narsil-prompt.txt", text)
+
+    def test_an_alarm_is_changed_by_listing_cancelling_and_setting_it_again(self):
+        text = read_dockerfile()
+        self.assertIn(
+            'To change an alarm ("mejor a las 8", "cámbiala"), call self_alarm_list, then '
+            "self_alarm_cancel with its id, then self_alarm_set with the new time and the same request.",
+            text,
+        )
+        self.assertIn("grep -q 'To change an alarm' narsil-prompt.txt", text)
+
 
 if __name__ == "__main__":
     unittest.main()
