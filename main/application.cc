@@ -273,18 +273,10 @@ void Application::Run() {
             protocol_->ProcessPending();
         }
 
-        if (bits & MAIN_EVENT_SEND_AUDIO) {
-            while (auto packet = audio_service_.PopPacketFromSendQueue()) {
-                if (protocol_ && !protocol_->SendAudio(std::move(packet))) {
-                    // Drop the remaining packets. Leaving them in the queue would
-                    // stall the Opus codec task (it waits for queue space), which in
-                    // turn deadlocks the whole audio input pipeline, as no new
-                    // MAIN_EVENT_SEND_AUDIO event would ever be triggered again.
-                    while (audio_service_.PopPacketFromSendQueue())
-                        ;
-                    break;
-                }
-            }
+        // Audio recorded after a wake reply waits in the send queue until
+        // StartListeningAudio() has told the server to listen.
+        if ((bits & MAIN_EVENT_SEND_AUDIO) && !wake_preroll_) {
+            SendQueuedAudio();
         }
 
         if (bits & MAIN_EVENT_WAKE_WORD_DETECTED) {
@@ -1000,9 +992,15 @@ void Application::BeginWakeWordInvoke(const std::string& wake_word) {
     }
 
 #if CONFIG_NARSIL_WAKE_REPLY
+    // Opening the audio channel can take a second or more. Answer at once and record
+    // from the end of the reply, so what the owner says meanwhile is not lost: the
+    // recording waits in the send queue until StartListeningAudio() sends it.
+    while (audio_service_.PopPacketFromSendQueue())
+        ;
+    audio_service_.EnableVoiceProcessing(true);
     audio_service_.PlaySound(WakeReplySound());
-    // Opening the audio channel can take a second: answer first, then listen once it is done.
-    wake_reply_pending_ = true;
+    audio_service_.DiscardInputUntilPlaybackDrains();
+    wake_preroll_ = true;
 #endif
 
     if (!protocol_->IsAudioChannelOpened()) {
@@ -1030,6 +1028,10 @@ void Application::ContinueWakeWordInvoke(const std::string& wake_word) {
             // Return to idle so the device is not stuck in the connecting
             // state (not every failure path reports a network error), and
             // wake word detection is re-enabled by the idle state handler.
+            // Drop the recording here too: a later state change queued in the
+            // same loop pass can hide idle from the state handler.
+            DropWakePreroll();
+            audio_service_.EnableVoiceProcessing(false);
             SetDeviceState(kDeviceStateIdle);
             return;
         }
@@ -1060,6 +1062,13 @@ void Application::HandleStateChangedEvent() {
     // Any state change invalidates a pending deferred listening start;
     // the Listening case below re-arms it when needed.
     pending_listening_start_ = false;
+    // Audio recorded after a wake reply is only for the listening that follows it.
+    // Any other state (idle after a failed open, or a reply already arriving)
+    // forgets it, or the send queue would stay held.
+    if (wake_preroll_ && new_state != kDeviceStateConnecting &&
+        new_state != kDeviceStateListening) {
+        DropWakePreroll();
+    }
 
     auto& board = Board::GetInstance();
     auto display = board.GetDisplay();
@@ -1069,7 +1078,6 @@ void Application::HandleStateChangedEvent() {
     switch (new_state) {
         case kDeviceStateUnknown:
         case kDeviceStateIdle:
-            wake_reply_pending_ = false;
             // Keep a just-raised network error visible. SetDeviceState(idle)
             // queues STATE_CHANGED after Alert(), and the idle handler would
             // otherwise wipe the status, emotion, and chat message.
@@ -1091,15 +1099,24 @@ void Application::HandleStateChangedEvent() {
             display->SetStatus(Lang::Strings::LISTENING);
             display->SetEmotion("neutral");
 
+            if (wake_preroll_) {
+                if (audio_service_.IsAudioProcessorRunning()) {
+                    // Already recording since the wake reply, which may still be playing:
+                    // the audio service drops what is recorded until it ends.
+                    StartListeningAudio();
+                    break;
+                }
+                // Recording never started; listen the usual way.
+                DropWakePreroll();
+            }
+
             // Make sure the audio processor is running
             if (play_popup_on_listening_ || !audio_service_.IsAudioProcessorRunning()) {
                 // For auto mode, wait for the playback queue to drain before enabling
                 // voice processing. This prevents audio truncation when STOP arrives
                 // late due to network jitter. Instead of blocking the main loop here,
                 // defer the start until MAIN_EVENT_PLAYBACK_DRAINED arrives.
-                // A stored wake reply still playing must finish too, or ResetDecoder cuts it.
-                if ((listening_mode_ == kListeningModeAutoStop || wake_reply_pending_) &&
-                    !audio_service_.IsPlaybackIdle()) {
+                if (listening_mode_ == kListeningModeAutoStop && !audio_service_.IsPlaybackIdle()) {
                     pending_listening_start_ = true;
                 } else {
                     StartListeningAudio();
@@ -1207,10 +1224,17 @@ void Application::StartListeningAudio() {
     if (GetDeviceState() != kDeviceStateListening) {
         return;
     }
-    wake_reply_pending_ = false;
 
     // Send the start listening command
     protocol_->SendStartListening(listening_mode_);
+    if (wake_preroll_) {
+        // Voice processing has run since the wake reply; enabling it again would
+        // reset the decoder and cut a reply that is still playing.
+        wake_preroll_ = false;
+        ConfigureWakeWordForListening();
+        SendQueuedAudio();
+        return;
+    }
     audio_service_.EnableVoiceProcessing(true);
 
     ConfigureWakeWordForListening();
@@ -1219,6 +1243,23 @@ void Application::StartListeningAudio() {
     if (play_popup_on_listening_) {
         play_popup_on_listening_ = false;
         audio_service_.PlaySound(Lang::Sounds::OGG_POPUP);
+    }
+}
+
+void Application::DropWakePreroll() {
+    wake_preroll_ = false;
+    while (audio_service_.PopPacketFromSendQueue())
+        ;
+}
+
+void Application::SendQueuedAudio() {
+    while (auto packet = audio_service_.PopPacketFromSendQueue()) {
+        if (protocol_ && !protocol_->SendAudio(std::move(packet))) {
+            // The channel is gone: drop the rest instead of sending it later.
+            while (audio_service_.PopPacketFromSendQueue())
+                ;
+            break;
+        }
     }
 }
 

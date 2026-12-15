@@ -1364,9 +1364,11 @@ menu "Narsil"
         default n
         help
             Play one of a few short recorded replies, such as "¿Sí?", as soon
-            as the wake word is heard, and start listening. The wake word is not
-            sent to the server, so the owner does not wait for the model and the
-            TTS to answer it. The replies live in main/narsil/sounds.
+            as the wake word is heard, and record from the end of the reply while
+            the audio channel opens, sending that audio once listening starts.
+            The wake word is not sent to the server, so the owner does not wait
+            for the model and the TTS to answer it. The replies live in
+            main/narsil/sounds.
 
     config NARSIL_ALARMS
         bool "Alarms that run a spoken request at a time"
