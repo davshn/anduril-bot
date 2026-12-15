@@ -41,7 +41,13 @@
 #define MAX_ENCODE_TASKS_IN_QUEUE 2
 #define MAX_PLAYBACK_TASKS_IN_QUEUE 2
 #define MAX_DECODE_PACKETS_IN_QUEUE (1200 / OPUS_FRAME_DURATION_MS)
+#if CONFIG_NARSIL_WAKE_REPLY
+// The belly records from the end of its wake reply and holds that audio until the
+// audio channel opens, which can take a few seconds.
+#define MAX_SEND_PACKETS_IN_QUEUE (6000 / OPUS_FRAME_DURATION_MS)
+#else
 #define MAX_SEND_PACKETS_IN_QUEUE (2400 / OPUS_FRAME_DURATION_MS)
+#endif
 #define AUDIO_TESTING_MAX_DURATION_MS 10000
 #define MAX_TIMESTAMPS_IN_QUEUE 3
 
@@ -144,6 +150,9 @@ public:
 
     bool PushPacketToDecodeQueue(std::unique_ptr<AudioStreamPacket> packet, bool wait = false);
     std::unique_ptr<AudioStreamPacket> PopPacketFromSendQueue();
+    // Drop recorded audio until the sounds queued for playback have finished,
+    // so they never reach the server. Disabling voice processing cancels it.
+    void DiscardInputUntilPlaybackDrains();
     void PlaySound(const std::string_view& sound);
     bool ReadAudioData(std::vector<int16_t>& data, int sample_rate, int samples);
     void ResetDecoder();
@@ -194,6 +203,11 @@ private:
     bool decode_in_flight_ = false;
     bool output_in_flight_ = false;
     bool playback_drained_notified_ = true;
+    bool discard_input_until_drained_ = false;
+    // Packets still dropped once playback has drained: the speaker, the AFE and the
+    // 60 ms frames lag behind the playback queue, so the sound's tail is in them.
+    static constexpr int kDiscardInputTailPackets = 2;
+    int discard_input_tail_packets_ = 0;
     uint32_t playback_generation_ = 0;
     // For server AEC
     FixedQueue<uint32_t, MAX_TIMESTAMPS_IN_QUEUE> timestamp_queue_;

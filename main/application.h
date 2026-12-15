@@ -171,7 +171,7 @@ private:
     bool pending_startup_wake_word_hint_ = false;
     bool aborted_ = false;
     bool assets_version_checked_ = false;
-    bool wake_reply_pending_ = false;  // A stored wake reply plays while the audio channel opens
+    bool wake_preroll_ = false;  // Recording since a wake reply, held until listening starts
     bool play_popup_on_listening_ = false;  // Flag to play popup sound after state changes to listening
     bool pending_listening_start_ = false;  // Waiting for playback to drain before starting listening (auto mode)
     int clock_ticks_ = 0;
@@ -193,6 +193,8 @@ private:
     void ContinueTextInvoke(const std::string& text, const std::string& source);
     void SendPendingText();
     void StartListeningAudio();
+    void SendQueuedAudio();
+    void DropWakePreroll();
     void ConfigureWakeWordForListening();
     void ShowStartupWakeWordHint();
     void HideStartupWakeWordHint();

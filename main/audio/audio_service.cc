@@ -490,16 +490,27 @@ void AudioService::OpusCodecTask() {
                     packet->payload.resize(out.encoded_bytes);
 
                     if (task.type == kAudioTaskTypeEncodeToSendQueue) {
+                        bool queued = false;
                         {
                             std::lock_guard<std::mutex> lock2(audio_queue_mutex_);
-                            /* Never let a full send queue stall encoding: stale realtime
-                             * audio is useless to the server, so drop the oldest packet. */
-                            if (audio_send_queue_.size() >= MAX_SEND_PACKETS_IN_QUEUE) {
-                                audio_send_queue_.pop_front();
+                            if (discard_input_until_drained_ && IsPlaybackDrainedLocked()) {
+                                if (discard_input_tail_packets_ > 0) {
+                                    --discard_input_tail_packets_;
+                                } else {
+                                    discard_input_until_drained_ = false;
+                                }
                             }
-                            audio_send_queue_.push_back(std::move(packet));
+                            if (!discard_input_until_drained_) {
+                                /* Never let a full send queue stall encoding: stale realtime
+                                 * audio is useless to the server, so drop the oldest packet. */
+                                if (audio_send_queue_.size() >= MAX_SEND_PACKETS_IN_QUEUE) {
+                                    audio_send_queue_.pop_front();
+                                }
+                                audio_send_queue_.push_back(std::move(packet));
+                                queued = true;
+                            }
                         }
-                        if (callbacks_.on_send_queue_available) {
+                        if (queued && callbacks_.on_send_queue_available) {
                             callbacks_.on_send_queue_available();
                         }
                     } else if (task.type == kAudioTaskTypeEncodeToTestingQueue) {
@@ -732,7 +743,17 @@ void AudioService::EnableVoiceProcessing(bool enable) {
             audio_engine_->EnableVoiceProcessing(false);
         }
         xEventGroupClearBits(event_group_, AS_EVENT_AUDIO_PROCESSOR_RUNNING);
+        std::lock_guard<std::mutex> lock(audio_queue_mutex_);
+        discard_input_until_drained_ = false;
     }
+}
+
+void AudioService::DiscardInputUntilPlaybackDrains() {
+    std::lock_guard<std::mutex> lock(audio_queue_mutex_);
+    // Whatever was encoded before the call is dropped too.
+    audio_send_queue_.clear();
+    discard_input_until_drained_ = true;
+    discard_input_tail_packets_ = kDiscardInputTailPackets;
 }
 
 void AudioService::EnableAudioTesting(bool enable) {
