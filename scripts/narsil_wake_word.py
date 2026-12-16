@@ -6,6 +6,10 @@ threshold and phrases come from the assets partition. Each candidate is a copy o
 the stock build/generated_assets.bin whose speech models are replaced. With
 --patch, only the threshold of an existing image changes, such as a copy read
 back from the board.
+
+MultiNet gives every sound it hears to the closest phrase it knows, so each
+candidate also lists decoys: words often said near the belly that sound close to
+Anduril. A decoy takes those sounds and wakes nothing.
 """
 
 import argparse
@@ -32,6 +36,8 @@ ASSETS_PARTITION_SIZE = 8 * 1024 * 1024
 LISTEN_WINDOW_MS = 3000
 RESTORE_IMAGE = "hiesp"
 
+DECOY_ACTION = "ignore"
+
 CANDIDATES = {
     "anduril-en": {
         "model": "mn7_en",
@@ -40,7 +46,14 @@ CANDIDATES = {
             ("anduril", "Anduril"),
             ("an do reel", "Anduril"),
             ("ahn doo rill", "Anduril"),
-            ("hi ESP", "Hi ESP"),
+        ],
+        "decoys": [
+            ("nar sil", "Narsil"),
+            ("an do bay", "anduve"),
+            ("an dora", "Andorra"),
+            ("android", "Android"),
+            ("and then", "and then"),
+            ("hello", "hello"),
         ],
     },
     "anduril-cn": {
@@ -50,19 +63,28 @@ CANDIDATES = {
             ("an du li er", "Anduril"),
             ("an du li", "Anduril"),
         ],
+        "decoys": [
+            ("na er xi er", "Narsil"),
+            ("an du bei", "anduve"),
+            ("an duo la", "Andorra"),
+            ("an zhuo", "Android"),
+            ("ni hao", "ni hao"),
+            ("hao de", "hao de"),
+        ],
     },
 }
 
 
 def multinet_model_info(candidate, threshold):
+    wake = [{"command": command, "text": text, "action": "wake"}
+            for command, text in candidate["commands"]]
+    decoys = [{"command": command, "text": text, "action": DECOY_ACTION}
+              for command, text in candidate["decoys"]]
     return {
         "language": candidate["language"],
         "duration": LISTEN_WINDOW_MS,
         "threshold": threshold,
-        "commands": [
-            {"command": command, "text": text, "action": "wake"}
-            for command, text in candidate["commands"]
-        ],
+        "commands": wake + decoys,
     }
 
 
@@ -171,8 +193,9 @@ def main(argv=None):
             print(f"{name}: {error}", file=sys.stderr)
             return 1
         phrases = ", ".join(command for command, _ in CANDIDATES[name]["commands"])
+        decoys = ", ".join(command for command, _ in CANDIDATES[name]["decoys"])
         print(f"{output} ({output.stat().st_size} bytes): {CANDIDATES[name]['model']}, "
-              f"threshold {args.threshold:.2f}, phrases: {phrases}")
+              f"threshold {args.threshold:.2f}, phrases: {phrases}; decoys: {decoys}")
     return 0
 
 

@@ -51,20 +51,34 @@ class NarsilWakeWordTest(unittest.TestCase):
 
             self.assertEqual(code, 0)
             self.assertEqual((out / "hiesp.bin").read_bytes(), base.read_bytes())
-            for name, language, phrases in (
-                ("anduril-en", "en", ["anduril", "an do reel", "ahn doo rill", "hi ESP"]),
-                ("anduril-cn", "cn", ["an du li er", "an du li"]),
+            for name, language, phrases, decoys in (
+                ("anduril-en", "en", ["anduril", "an do reel", "ahn doo rill"],
+                 ["nar sil", "an do bay", "an dora", "android", "and then", "hello"]),
+                ("anduril-cn", "cn", ["an du li er", "an du li"],
+                 ["na er xi er", "an du bei", "an duo la", "an zhuo", "ni hao", "hao de"]),
             ):
                 files = BUILD.read_assets_entries(str(out / f"{name}.bin"))
                 index = json.loads(files["index.json"][0])
                 model = index["multinet_model"]
                 self.assertEqual(model["language"], language)
                 self.assertEqual(model["threshold"], 0.15)
-                self.assertEqual([c["command"] for c in model["commands"]], phrases)
-                self.assertTrue(all(c["action"] == "wake" for c in model["commands"]))
+                commands = model["commands"]
+                self.assertEqual([c["command"] for c in commands], phrases + decoys)
+                self.assertEqual([c["action"] for c in commands],
+                                 ["wake"] * len(phrases) + ["ignore"] * len(decoys))
+                self.assertTrue(all(c["text"] == "Anduril" for c in commands[:len(phrases)]))
                 self.assertEqual(index["srmodels"], "srmodels.bin")
                 self.assertNotEqual(files["srmodels.bin"][0], b"wakenet")
                 self.assertEqual(files["font.bin"][0], b"font-data")
+
+    def test_only_anduril_wakes_the_belly(self):
+        for name, candidate in WAKE.CANDIDATES.items():
+            with self.subTest(candidate=name):
+                model = WAKE.multinet_model_info(candidate, 0.10)
+                woken = {c["text"] for c in model["commands"] if c["action"] == "wake"}
+                self.assertEqual(woken, {"Anduril"})
+                commands = [c["command"].lower() for c in model["commands"]]
+                self.assertEqual(len(commands), len(set(commands)))
 
     def test_missing_base_fails_without_writing(self):
         with tempfile.TemporaryDirectory() as directory:
