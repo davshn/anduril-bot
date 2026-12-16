@@ -1370,6 +1370,29 @@ menu "Narsil"
             for the model and the TTS to answer it. The replies live in
             main/narsil/sounds.
 
+    config NARSIL_WAKE_PAUSE
+        bool "Take the wake word only when it follows a pause"
+        default n
+        depends on USE_AUDIO_PROCESSOR
+        help
+            Ignore a wake word heard while the speech around it has gone on
+            for longer than the limit below without a pause, as a TV or people
+            talking nearby do. The owner says it after a pause and keeps it
+            short. The AFE's voice activity detection measures the speech, so
+            the check needs the audio processor.
+
+    config NARSIL_WAKE_PAUSE_MS
+        int "Silence that counts as a pause (ms)"
+        depends on NARSIL_WAKE_PAUSE
+        range 100 3000
+        default 600
+
+    config NARSIL_WAKE_PAUSE_MAX_SPEECH_MS
+        int "Longest speech, since the last pause, that may hold the wake word (ms)"
+        depends on NARSIL_WAKE_PAUSE
+        range 1000 10000
+        default 3000
+
     config NARSIL_ALARMS
         bool "Alarms that run a spoken request at a time"
         default n

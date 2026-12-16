@@ -18,6 +18,10 @@
 #include "audio_engine.h"
 #include "wake_words/wake_word_audio_cache.h"
 
+#if CONFIG_NARSIL_WAKE_PAUSE
+#include "narsil/wake_pause.h"
+#endif
+
 class CustomWakeWord;
 
 class AfeAudioEngine : public AudioEngine {
@@ -109,6 +113,13 @@ private:
     void OutputRawAudio(const std::vector<int16_t>& data);
     void HandleWakeWordResult(const afe_fetch_result_t* result);
     void HandleVoiceResult(const afe_fetch_result_t* result);
+
+#if CONFIG_NARSIL_WAKE_PAUSE
+    // Owned by ProcessingTask: it observes each frame and judges each detection there.
+    narsil::WakePause wake_pause_{CONFIG_NARSIL_WAKE_PAUSE_MS,
+                                  CONFIG_NARSIL_WAKE_PAUSE_MAX_SPEECH_MS};
+#endif
+    bool IsWakeOnPurpose(const std::string& wake_word);
 };
 
 #endif

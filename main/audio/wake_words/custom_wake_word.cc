@@ -139,6 +139,10 @@ void CustomWakeWord::OnWakeWordDetected(std::function<void(const std::string& wa
     wake_word_detected_callback_ = callback;
 }
 
+void CustomWakeWord::SetDetectionFilter(std::function<bool(const std::string& wake_word)> filter) {
+    detection_filter_ = std::move(filter);
+}
+
 std::vector<std::string> CustomWakeWord::GetWakeWords() const {
     std::vector<std::string> words;
     if (multinet_model_data_ == nullptr) {
@@ -206,6 +210,9 @@ void CustomWakeWord::FeedSamples(const int16_t* data, size_t samples, bool mono)
                         mn_result->command_id[i], mn_result->string, mn_result->prob[i]);
                 auto& command = commands_[mn_result->command_id[i] - 1];
                 if (command.action == "wake") {
+                    if (detection_filter_ && !detection_filter_(command.text)) {
+                        continue;
+                    }
                     last_detected_wake_word_ = command.text;
                     running_ = false;
                     input_buffer_.clear();
