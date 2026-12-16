@@ -654,11 +654,15 @@ Leave the monitor with `Ctrl+]`. For the head, share `COM6` instead and use `-w 
 
 The app is the same for every wake word: the detector, its phrases, and its threshold live in the `assets` partition, at `0x1000000` on the `esp32-p4-wifi6-touch-lcd-4.3` variant and at `0x800000` on the `p4x` one (see [Memory layout](#memory-layout)). `scripts/narsil_wake_word.py` turns the build's `build/generated_assets.bin` into one image per candidate, so switching candidates only rewrites that partition.
 
-| Image | Model | Phrases |
-| ----- | ----- | ------- |
-| `build/anduril/anduril-en.bin` | MultiNet7 English | `anduril`, `an do reel`, `ahn doo rill`, `hi ESP` |
-| `build/anduril/anduril-cn.bin` | MultiNet7 Chinese | `an du li er`, `an du li` |
-| `build/anduril/hiesp.bin` | WakeNet (stock) | Hi ESP |
+| Image | Model | Phrases | Decoys |
+| ----- | ----- | ------- | ------ |
+| `build/anduril/anduril-en.bin` | MultiNet7 English | `anduril`, `an do reel`, `ahn doo rill` | `nar sil`, `an do bay`, `an dora`, `android`, `and then`, `hello` |
+| `build/anduril/anduril-cn.bin` | MultiNet7 Chinese | `an du li er`, `an du li` | `na er xi er`, `an du bei`, `an duo la`, `an zhuo`, `ni hao`, `hao de` |
+| `build/anduril/hiesp.bin` | WakeNet (stock) | Hi ESP | |
+
+MultiNet hands every sound it hears to the closest phrase it knows. With only the Anduril phrases to choose from, words that sound a little like it ("Narsil", "anduve", "Andorra") wake her. The decoys are those words: MultiNet gives them their sounds and they wake nothing.
+
+Both belly variants also set `CONFIG_NARSIL_WAKE_PAUSE`: the belly takes the wake word only if the speech around it has gone on for no more than 3 seconds since the last pause of 0.6 seconds. Say "Anduril" after a moment of silence, alone or followed by the request ("Anduril, pon música"). A TV, or "Anduril" in the middle of a sentence, talks on without a pause and is ignored. The AFE's voice detection measures the speech after echo cancellation, so "Anduril" said over her own voice still wakes her when the echo is cancelled well. `CONFIG_NARSIL_WAKE_PAUSE_MS` and `CONFIG_NARSIL_WAKE_PAUSE_MAX_SPEECH_MS` change the two lengths.
 
 After a [belly build](#build-the-belly), run the script in the same container. It writes the three images with threshold 0.10, the value measured on the belly at 36 dB of microphone gain:
 
@@ -717,12 +721,18 @@ Open the [logs](#logs). At boot they list the model (`Model 0: mn7_en`) and the 
 Custom wake word detected: command_id=1, string=anduril, prob=0.412345
 ```
 
-`command_id` is the position of the phrase in the image's **Phrases** cell above, starting at 1: in `anduril-en.bin`, 1 is `anduril` and 4 is `hi ESP`.
+`command_id` is the position of the phrase in the image's **Phrases** cell above, starting at 1, followed by the **Decoys**: in `anduril-en.bin`, 1 is `anduril` and 4 is the decoy `nar sil`. A decoy's detection wakes nothing. When the pause check ignores a detection, the log adds:
+
+```text
+Wake word Anduril ignored: 4320 ms of speech without a pause
+```
+
+and a detection it takes prints `Wake word Anduril after 960 ms of speech`.
 
 ### 3. Test
 
 1. Say "Andúril" 20 times at 1 m and 20 times at 3 m. Note how many are detected and which `command_id` fires.
-2. Talk for 10 minutes as usual, in Spanish, to people and to Claude, with the TV on, and say "Narsil", "anduve", and "Andorra". Note every detection.
+2. Talk for 10 minutes as usual, in Spanish, to people and to Claude, with the TV on, and say "Narsil", "anduve", and "Andorra". Note every detection, and which ones the pause check ignored. If a decoy takes real "Anduril"s in step 1, remove it from `CANDIDATES` in the script and rebuild.
 3. Repeat with `anduril-cn.bin`, and with a lower threshold if the word is missed or a higher one if it wakes by mistake.
 
 ### 4. Go back

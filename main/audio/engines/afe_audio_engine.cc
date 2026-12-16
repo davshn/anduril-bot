@@ -91,6 +91,8 @@ bool AfeAudioEngine::Initialize(AudioCodec* codec, int frame_duration_ms,
                 wake_word_detected_callback_(wake_word);
             }
         });
+        custom_wake_word_->SetDetectionFilter(
+            [this](const std::string& wake_word) { return IsWakeOnPurpose(wake_word); });
         if (!custom_wake_word_->Initialize(codec_, models_)) {
             ESP_LOGE(TAG, "Failed to initialize MultiNet wake-word detector");
             custom_wake_word_.reset();
@@ -411,6 +413,9 @@ void AfeAudioEngine::ApplyPendingReset() {
     std::lock_guard<std::mutex> lock(input_buffer_mutex_);
     input_buffer_.clear();
     afe_iface_->reset_buffer(afe_data_);
+#if CONFIG_NARSIL_WAKE_PAUSE
+    wake_pause_.Reset();
+#endif
 }
 
 void AfeAudioEngine::ProcessingTask() {
@@ -451,7 +456,23 @@ void AfeAudioEngine::ProcessingTask() {
     }
 }
 
+bool AfeAudioEngine::IsWakeOnPurpose(const std::string& wake_word) {
+#if CONFIG_NARSIL_WAKE_PAUSE
+    if (!wake_pause_.IsOnPurpose()) {
+        ESP_LOGI(TAG, "Wake word %s ignored: %d ms of speech without a pause", wake_word.c_str(),
+                 wake_pause_.SpeechMs());
+        return false;
+    }
+    ESP_LOGI(TAG, "Wake word %s after %d ms of speech", wake_word.c_str(), wake_pause_.SpeechMs());
+#endif
+    return true;
+}
+
 void AfeAudioEngine::HandleWakeWordResult(const afe_fetch_result_t* result) {
+#if CONFIG_NARSIL_WAKE_PAUSE
+    wake_pause_.Observe(result->vad_state == VAD_SPEECH,
+                        static_cast<int>(result->data_size / sizeof(int16_t) / 16));
+#endif
     if (wake_detector_ == WakeDetector::kMultiNet) {
         custom_wake_word_->FeedMono(result->data, result->data_size / sizeof(int16_t));
         return;
@@ -467,6 +488,9 @@ void AfeAudioEngine::HandleWakeWordResult(const afe_fetch_result_t* result) {
     int model_index = result->wakenet_model_index - 1;
     if (model_index < 0 || model_index >= static_cast<int>(wake_words_.size())) {
         ESP_LOGE(TAG, "Invalid WakeNet model index: %d", result->wakenet_model_index);
+        return;
+    }
+    if (!IsWakeOnPurpose(wake_words_[model_index])) {
         return;
     }
 
